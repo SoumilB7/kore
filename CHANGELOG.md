@@ -2,6 +2,85 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
+## [0.3.14] - 2026-12-12
+
+### Added
+- Arsenal's popup lists the Always rules other chats' agents kept that a chat follows: the line,
+  who kept it, at what tier and when, with Revoke. Kore keeps that record beside Claude's
+  `.claude/settings.local.json` (in `.claude/kore-agent-rules.json`) without changing the settings;
+  Revoke takes the rule out of them when the agent's Always put it there. A box chat's are the
+  box's, revoked on the box.
+- A box owns its own layout now: its windows, tabs, groups, boards and reminders live on the box,
+  and the Mac and the phone show and change them there. The first time a Mac links a box after the
+  update, it hands the box its layout (a dry run first, then a commit you can roll back). The Mac
+  keeps its old copy for 30 days, then saves a backup and drops it. Needs the box updated.
+- A box chat can ask another chat on the same box, and the answer comes back to it, with or
+  without the Mac linked. A box chat's waiting, finished and failed states show on the Mac's tabs.
+
+### Changed
+- Syncing a folder with a box compares hash trees first and sends only the files that differ.
+  Files over 256 MB and folders over 50,000 entries are compared as before.
+- A fork or a copy of a chat keeps its context ring, auto-compact limit, model, thinking, and mode,
+  on the Mac and on a box.
+- Dragging a file or folder under another folder in the explorer moves it again; before, the drop
+  did nothing. Rows of a folder opened through a link move too, instead of being copied.
+- A report from a box chat reaches the chat that asked for it. If that chat is closed or its
+  Arsenal is off, the report waits up to a day and a dot on its tab says so.
+- A streaming chat's updates follow the link: up to 30 a second on a good one, 4 on a slow one,
+  2 on a flaky one. After a drop, a box sends only what changed since the revision you had.
+- A box window no longer runs its on-screen check while the box is already talking.
+- Kore wakes less often while idle, and its stall check no longer runs on the main thread. A stall
+  after Kore comes forward now records the whole stack, including system frames.
+- Arsenal commands work the same on a box as on the Mac: both now share one set, and a box with no
+  Mac linked says why when a command needs the Mac.
+- Resizing a window is lighter with several chats open: only the chat on screen lays out again
+  (about a quarter less work with three tabs), and the History clock no longer redraws the window
+  as it moves. Dragging the explorer's edge saves its width once, as you let go; the explorer's
+  rows and the box's file tree take right-clicks without a view per row; a tab switch no longer
+  rebuilds the menu bar; a compacted chat's earlier messages are read once, not on each switch.
+- Moving a box's link from SSH to KoreNet no longer drops it: KoreNet is dialled beside the
+  working SSH link and used only once it answers, chats streaming on as they were. If KoreNet
+  doesn't answer, SSH carries on untouched and KoreNet is tried again later, a little later each
+  time, so the link no longer flips back and forth after a network change. Needs the box updated.
+- A box that moves to another tailnet node while Kore is still dialling its old one is dialled
+  again at once on the new node, instead of KoreNet waiting 30 s.
+- A picture you paste or attach in a chat's composer shows in that chat's composer on your phone
+  too, and one you add on the phone shows on the Mac, for the Mac's chats and a box's. Each
+  picture crosses the network once (the phone gets a small thumbnail of yours), and removing one
+  anywhere removes it everywhere.
+- Your phone can raise a chat all the way to Full access (Claude's bypass mode, Codex's Full
+  access) with your fingerprint, on the Mac and on a box. Reopening such a chat from the phone
+  keeps it in Full access. Arsenal's Device still needs Touch ID on the Mac.
+- Your phone lays out a box's windows as the Mac does (moving tabs, groups, boards, reopening a
+  closed window) and sets a box chat's reminder, a dot on the chat's row when it comes. While the
+  box is out of reach, a message waits for it a day; a layout change or a close is refused at once.
+- A box chat's Finished or Failed alert on your phone goes once you've seen the chat on any
+  device, and opening it on the phone counts as seen everywhere. A board closes from your phone
+  too: long-press its title.
+- Your phone uses less data coming back to Kore: it takes the chat you're looking at, and each
+  other open chat only when you look at it, with just what changed meanwhile.
+- The link to a box and to the phone sends large frames deflated (raw DEFLATE over 2 KB, only
+  when smaller): a reconnect's welcome and snapshot and a streaming chat's events cost a fraction
+  of the bytes on a slow or flaky network. Both ends say they read it first; a box, Mac or phone
+  from before gets plain frames as ever.
+- A box keeps its own list of devices. A phone you allowed keeps working there however long your
+  Mac is away; it no longer drops to read-only after three days without the Mac. A device
+  removed on the box stays out until you allow it again: Devices on the Mac says "removed on
+  <box> · Allow again" (Touch ID), or run `kore-host devices allow <code>` on the box. An older
+  Mac's push no longer undoes what the box learned about a device, such as a Mac's new key.
+- Every later use of an agent's Always rule is checked again: a command it matches that removes or
+  overwrites the working folder, a home folder, a system path or a disk, or whose target Kore
+  can't read, is asked about again, as is one whose agent's Arsenal tier has dropped since or that
+  you took back. Codex's are Kore's: it allows that chat's later card for the line only after the
+  same checks.
+- An agent's Always allow is kept only for a chat on its own device; across devices it allows once.
+- What an agent never allows in another chat's card now covers destruction without `rm`: `rsync
+  --delete`, `mv`, `dd` or a redirect onto a disk, `truncate`, `shred` and `git clean` reaching the
+  working folder or above, a home folder or a system path, and an interpreter's one-line removal
+  (`python3 -c`, `perl -e`, `node -e`, …).
+- A box you rename on the Mac goes by that name on your phone too, even while the Mac is away:
+  the box keeps the name the Mac sent it.
+
 ## [0.3.13] - 2026-12-08
 
 ### Added

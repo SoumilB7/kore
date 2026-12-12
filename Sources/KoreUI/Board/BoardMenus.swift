@@ -1,17 +1,14 @@
 import AppKit
 import Foundation
+import KoreModel
 import src
 
 extension StoryID {
-    /// The board: tiles, sections and gutters by their layout ids.
     package enum Board {
         package static func board(_ tab: UUID) -> StoryID { StoryID(.board, "board", key: tab.uuidString) }
-        /// A tile; `.part(.allow)` / `.part(.deny)` its card's approval, `.part(.field)` its
-        /// one-line composer, `.part(.stop)` its Stop.
         package static func tile(_ id: UUID) -> StoryID { StoryID(.board, "tile", key: id.uuidString) }
         package static func tileHeader(_ id: UUID) -> StoryID { StoryID(.board, "tile.header", key: id.uuidString) }
         package static func tileMenu(_ id: UUID) -> StoryID { StoryID(.board, "tile.menu", key: id.uuidString) }
-        /// The density a tile draws at, and its state's cue, as marks keyed by the tile.
         package static func density(_ id: UUID, _ density: Density) -> StoryID { StoryID(.board, "tile.\(density.rawValue)", key: id.uuidString) }
         static func state(_ id: UUID, _ state: BoardTileState) -> StoryID { StoryID(.board, "tile.state.\(state)", key: id.uuidString) }
         package static func section(_ id: UUID) -> StoryID { StoryID(.board, "section", key: id.uuidString) }
@@ -19,40 +16,29 @@ extension StoryID {
         package static func sectionName(_ id: UUID) -> StoryID { StoryID(.board, "section.name", key: id.uuidString) }
         package static func sectionAdd(_ id: UUID) -> StoryID { StoryID(.board, "section.add", key: id.uuidString) }
         package static func sectionMenu(_ id: UUID) -> StoryID { StoryID(.board, "section.menu", key: id.uuidString) }
-        /// A section's name as drawn (double-click renames it), and a chip's handle (its mark and name).
         package static func sectionTitle(_ id: UUID) -> StoryID { StoryID(.board, "section.title", key: id.uuidString) }
         package static func chipHandle(_ id: UUID) -> StoryID { StoryID(.board, "chip.handle", key: id.uuidString) }
-        /// A slot's (or an empty section's) New Claude / New Codex, and a strip chat in its list.
         package static func slotProvider(_ id: UUID, _ provider: String) -> StoryID { StoryID(.board, "slot.provider", key: "\(id.uuidString):\(provider)") }
         package static func slotChat(_ id: UUID, _ tab: UUID) -> StoryID { StoryID(.board, "slot.chat", key: "\(id.uuidString):\(tab.uuidString)") }
-        /// A gutter by its split's place: "-" between sections, else the section's id; then the
-        /// split's path and the child it follows.
         package static func gutter(_ id: GutterID) -> StoryID {
             StoryID(.board, "gutter", key: "\(id.section?.uuidString ?? "-"):\(id.path.map(String.init).joined(separator: ".")):\(id.index)")
         }
         package static func snap(_ label: String) -> StoryID { StoryID(.board, "snap", key: label) }
-        /// A tile divider's grip: pulled, it opens room for a slot.
         package static func grip(_ id: GutterID) -> StoryID {
             StoryID(.board, "grip", key: "\(id.section?.uuidString ?? "-"):\(id.path.map(String.init).joined(separator: ".")):\(id.index)")
         }
-        /// A slot tile's ＋ (the picker) and × (closes it).
         package static func slotAdd(_ id: UUID) -> StoryID { StoryID(.board, "slot.add", key: id.uuidString) }
         package static func slotClose(_ id: UUID) -> StoryID { StoryID(.board, "slot.close", key: id.uuidString) }
-        /// The room a pulled grip shows; keyed "open" once letting go makes a slot.
         package static func room(_ opens: Bool) -> StoryID { StoryID(.board, "room", key: opens ? "open" : "closed") }
         package static let dropZone = StoryID(.board, "drop")
-        /// The tile a drop lands on, outlined where it would be after.
         package static let dropTarget = StoryID(.board, "drop.target")
-        /// The strip's ghost of a tile's chat a drop would send there.
         package static let ghostTab = StoryID(.board, "ghost.tab")
         package static let zoomed = StoryID(.board, "zoomed")
     }
 }
 
-/// The board's Kore popups: a section's ⋯ and ＋, and a tile's ⋯.
 @MainActor
 package enum BoardMenus {
-    /// Storylines: the open popup's entries.
     package static var storyTitles: [String] { OptionsMenu.shared.items.map(\.title) }
 
     static func section(_ id: UUID, model: BoardModel, workspace: Workspace, tab: ChatTab) -> [OptionItem] {
@@ -78,21 +64,18 @@ package enum BoardMenus {
         ]
     }
 
-    /// A new, empty section beside one, with its name field up.
     static func split(_ id: UUID, _ edge: DropEdge, model: BoardModel) {
         let section = BoardSection(name: "Section \(model.board.sections.count + 1)")
         model.edit { $0.addSection(edge, of: id, section) }
         model.renaming = section.id
     }
 
-    /// A slot beside a tile, focused for its choice (⌘\ and ⌘⇧\, the tile's Split Right / Down).
     static func splitTile(_ tile: UUID, _ edge: DropEdge, model: BoardModel) {
         let slot = UUID()
         model.edit { $0.split(tile, edge, new: slot) }
         model.focus(slot)
     }
 
-    /// ＋: a new chat, or one of this window's strip chats, into the section.
     static func attach(_ section: UUID, workspace: Workspace, tab: ChatTab) -> [OptionItem] {
         let chats = workspace.stripChats.map { other in
             OptionItem(other.title) { workspace.attach(other, to: tab, section: section, slot: nil) }
@@ -102,7 +85,6 @@ package enum BoardMenus {
         }
     }
 
-    /// A slot's ＋ (or Return on it): a new chat first, then this window's strip chats.
     static func slot(_ tile: UUID, workspace: Workspace, tab: ChatTab) -> [OptionItem] {
         let new = Provider.allCases.map { provider in
             OptionItem("New \(provider.name) Chat") { workspace.startChat(provider, on: tab, section: nil, slot: tile) }
@@ -116,7 +98,6 @@ package enum BoardMenus {
         let current = model.board.solve(in: size).tiles[tile].map { Density.of($0.size) }
         let here = model.board.section(of: tile)?.id
         let sections = model.board.sections.filter { $0.id != here }
-        // Split first, with their keys (⌘\ and ⌘⇧\ do the same on the focused tile).
         let splits = [
             OptionItem("Split Right", glyph: "rectangle.split.2x1", key: "⌘\\") { splitTile(tile, .right, model: model) },
             OptionItem("Split Down", glyph: "rectangle.split.1x2", key: "⌘⇧\\") { splitTile(tile, .bottom, model: model) },
@@ -137,12 +118,8 @@ package enum BoardMenus {
     }
 }
 
-/// The board's keys, while it's the window's tab (dynamic-tab.html §5): focus and move tiles by
-/// direction, move a boundary, step density, split, zoom, detach, and layout undo when the keys
-/// aren't in a text field.
 @MainActor
 package enum BoardKeys {
-    /// For a storyline's failure line: the board key monitors installed now, and keys they had.
     package static var storyMonitors = 0
     package static var storyHandled = 0
 
@@ -205,7 +182,6 @@ package enum BoardKeys {
         return true
     }
 
-    /// ⌃⌘= and ⌃⌘−: chip ↔ card ↔ full, by resizing.
     private static func step(_ tile: UUID, up: Bool, model: BoardModel) {
         let size = model.size
         guard let rect = model.board.solve(in: size).tiles[tile] else { return }
@@ -216,8 +192,6 @@ package enum BoardKeys {
         model.edit { $0.setDensity(tile, next, in: size) }
     }
 
-    /// ⌃⌘ arrows: the focused tile's boundary on that side to the next snap point, else
-    /// `keyStep`; with ⇧, its section's.
     private static func moveBoundary(of tile: UUID, _ edge: DropEdge, sections: Bool, model: BoardModel, frames: BoardFrames) {
         guard let section = model.board.section(of: tile) else { return }
         let rect = (sections ? frames.sections[section.id] : frames.tiles[tile]) ?? .zero
@@ -232,7 +206,6 @@ package enum BoardKeys {
             }
         }
         guard let gutter = candidates.first else { return }
-        // Arrow right or down moves the boundary that way.
         let sign: CGFloat = edge == .right || edge == .bottom ? 1 : -1
         let lines = frames.gutters.filter { $0.axis == gutter.axis && $0.id != gutter.id }.map(\.position)
         let (lengths, _) = GutterDrag.lengths(gutter, delta: sign * Size.Board.keyStep, lines: lines)

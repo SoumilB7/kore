@@ -5,7 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Chat code blocks and notebook cells in the editor's colours (`SyntaxText`).
 @MainActor
 @Suite("Syntax text: coloured blocks")
 struct SyntaxTextTests {
@@ -21,7 +20,6 @@ struct SyntaxTextTests {
         #expect(colors(first).count >= 3)
         #expect(SyntaxText.isCached(code, .named("swift")))
         #expect(SyntaxText.attributed(code, .named("swift")) == first)
-        // The same text in another language is its own entry.
         #expect(!SyntaxText.isCached(code, .named("ts")))
     }
 
@@ -32,10 +30,8 @@ struct SyntaxTextTests {
     }
 
     @Test func punctuationStaysPlainSoABlockIsFewRuns() {
-        // `f(a, b)`: a call, its brackets and commas all plain, one run.
         let call = SyntaxText.attributed("f(a, b)", .named("swift"))
         #expect(call.runs.count == 1)
-        // `let x = (1)`: the keyword, a plain stretch, the number, a plain bracket.
         let line = SyntaxText.attributed("let x = (1)", .named("swift"))
         #expect(line.runs.count == 4)
     }

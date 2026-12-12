@@ -3,8 +3,6 @@ import KoreCore
 import LinkProtocol
 
 extension BoxAgent {
-    /// The script that installs (or updates) it there, run as `sh -s`; or why Kore can't, in a
-    /// line with what to add first.
     package func install(on machine: BoxMachine, name: String) -> Result<String, BoxSetup.Failure> {
         switch script(on: machine) {
         case .success(let script):
@@ -20,7 +18,6 @@ extension BoxAgent {
     }
 }
 
-/// Who a CLI is signed in as, on one side: nil `who` when it's signed in without saying.
 package struct BoxLogin: Equatable, Sendable {
     package var signedIn: Bool
     package var who: String?
@@ -30,7 +27,6 @@ package struct BoxLogin: Equatable, Sendable {
         self.who = who
     }
 
-    /// From the box's line ("Signed in as a@b.c.", "codex isn't signed in.").
     package static func said(_ line: BoxAccounts.Line) -> BoxLogin? {
         guard let on = line.signedIn else { return nil }
         let who = line.said.flatMap { said -> String? in
@@ -42,21 +38,13 @@ package struct BoxLogin: Equatable, Sendable {
     }
 }
 
-/// What a box lacks next to this Mac, so its chats behave the same: each CLI there and its
-/// version, each login, the CLIs' MCP servers, claude's skills, plugins and agents (names only),
-/// the git identity and the default models. Compared once from what each side says, read only;
-/// nothing of the Mac's setup is copied (a server's entry can carry a secret).
+// Never copy the Mac's MCP server entries to a box: an entry can carry a secret.
 package struct BoxParity: Equatable, Sendable {
     package enum Fix: Equatable, Sendable {
-        /// Install or update the CLI there (`BoxAgent`).
         case install(BoxAgent)
-        /// Sign the CLI in there.
         case signIn(BoxAgent)
-        /// The Mac's git name and email, set on the box (`git config --global`).
         case gitIdentity(name: String?, email: String?)
-        /// A tool that needs no password to install there (Homebrew).
         case tool(String)
-        /// A command for the user's own Terminal (it needs sudo).
         case copy(String)
     }
 
@@ -72,12 +60,7 @@ package struct BoxParity: Equatable, Sendable {
         }
     }
 
-    /// What Fix does: each line has a fix Kore runs itself (install or update a CLI that's older
-    /// there, sign one in, set the git identity, a tool that needs no password). The count.
     package var differences: [Difference] = []
-    /// Quiet lines, not counted: a newer CLI there, a tool Kore can't update (git, node), a
-    /// command only the user runs (Copy), and the setup that's listed, never copied (MCP servers,
-    /// skills, plugins, agents, default models).
     package var notes: [Difference] = []
 
     package init(differences: [Difference] = [], notes: [Difference] = []) {
@@ -87,7 +70,6 @@ package struct BoxParity: Equatable, Sendable {
 
     package var isEmpty: Bool { differences.isEmpty }
 
-    /// A fix Kore runs itself, so a difference Fix counts.
     package static func counts(_ fix: Fix?) -> Bool {
         switch fix {
         case .install?, .signIn?, .gitIdentity?, .tool?: true
@@ -95,8 +77,6 @@ package struct BoxParity: Equatable, Sendable {
         }
     }
 
-    /// The box against this Mac. `logins` are each side's by CLI (`claude`, `codex`, `gh`), when
-    /// known; a side that hasn't said is left out of that compare.
     package static func compare(
         mac: BoxMachine, box: BoxMachine, name: String, macLogins: [String: BoxLogin] = [:], boxLogins: [String: BoxLogin] = [:]
     ) -> BoxParity {
@@ -118,11 +98,9 @@ package struct BoxParity: Equatable, Sendable {
                 add("tool." + tool, "\(tool) isn't on \(name)", fix)
                 continue
             }
-            // rsync's builds differ by kind (openrsync on a Mac): there only presence counts.
             guard tool != "rsync", let macLine = mac.versions[tool], let boxLine = box.versions[tool],
                 let mine = BoxMachine.majorMinor(macLine), let theirs = BoxMachine.majorMinor(boxLine), mine != theirs
             else { continue }
-            // Only an older CLI there is Kore's to update; the same or newer is said, not fixed.
             let older = BoxMachine.older(boxLine, than: macLine)
             add("version." + tool, "\(tool) \(theirs) on \(name), \(mine) here", older ? agent.map { .install($0) } : nil)
         }
@@ -164,12 +142,9 @@ package struct BoxParity: Equatable, Sendable {
         return BoxParity(differences: out, notes: notes)
     }
 
-    /// The git identity set on the box: `git config --global` for each, quoted.
     package static func gitScript(name: String?, email: String?) -> String { BoxMachine.gitScript(name: name, email: email) }
 }
 
-/// This Mac, found the same way as a box (the same script, run here) with its CLIs' setup read
-/// in place: what a box is compared with.
 package enum MacMachine {
     package static func find() async -> BoxMachine? {
         let ran = await BoxShell.local(BoxMachine.script(deep: true))
@@ -180,7 +155,6 @@ package enum MacMachine {
 }
 
 extension BoxShell {
-    /// An sh script run on this Mac.
     package static func local(_ script: String) async -> BoxRan {
         await BoxShell(ssh: "/bin/sh").process(["-s"], input: script)
     }

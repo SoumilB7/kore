@@ -9,58 +9,41 @@ import dev.kore.link.trust.secureRandom
 import java.util.UUID
 import kotlinx.serialization.json.JsonObject
 
-/** This phone as a session sees it. */
-class NetLocal(val device: UUID, /** This node's key from its own Status. */ val nodeKey: String, val signer: IdentitySigner)
+class NetLocal(val device: UUID,  val nodeKey: String, val signer: IdentitySigner)
 
-/** The peer as this side's own WhoIs saw it, never as the peer says. */
-class NetPeerFacts(val nodeKey: String, /** Its WhoIs user is this phone's own (a node key may be appended). */ val sameUser: Boolean)
+class NetPeerFacts(val nodeKey: String,  val sameUser: Boolean)
 
-/**
- * One link 2.0 connection, the client's half (phase 18 §1): the server's challenge → this hello
- * signed over B (with only a resume ticket) → the server's welcome signed over B; then the cursors
- * as the first message, and messages both ways through the two-queue scheduler under stream
- * credit. A pure state machine: bytes in ([receive]), frames out ([nextFrame]); [NetConnection]
- * moves the bytes. Not thread-safe: its owner holds one lock round every call.
- */
 class NetClientSession(
     private val local: NetLocal,
     private val route: String,
     private val peer: NetPeerFacts,
-    /** The device this side dialled: the challenge must name it. Null on first contact (any Mac). */
     private val expected: UUID?,
-    /** Its record as this phone knows it; null on first contact, when [enroll] says who this is. */
     private val record: Device?,
     private val service: String = "link",
     private val ticket: ByteArray? = null,
     private val cursors: JsonObject? = null,
     private val enroll: NetControl.Enroll? = null,
+    private val linkCaps: List<String>? = null,
     private val credit: Long = INITIAL_CREDIT,
     private val random: (Int) -> ByteArray = ::secureRandom,
-    /** 0.3.13: the "/" lists this phone holds, said in the hello ([NetControl.Hello.commandLists]). */
     private val commandLists: List<String>? = null,
 ) {
     sealed class State {
         data object Handshaking : State()
-        /** The hello went out; the welcome is awaited (on first contact: the owner's Allow). */
         data object HelloSent : State()
         data class Established(val peer: Established.Peer) : State() {
-            /** [record]: the server, as now pinned (a node key it gained, or its first record). */
             class Peer(val record: Device, val abilities: List<String>, val resumed: Boolean, val ticket: ByteArray, val devicesRev: Int?, val directory: List<JsonObject>?)
         }
-        /** Ended: the reason this side gave, or `bye <reason>` for the peer's. */
         data class Closed(val reason: String) : State()
     }
 
     var state: State = State.Handshaking
         private set
-    /** B, once the challenge came: what a raise signs over. */
     var binding: Binding? = null
         private set
-    /** The server's device id, as its challenge named it. */
     var server: UUID? = expected
         private set
     private val decoder = NetFrameDecoder(preAuth = true)
-    /** The `n` of the last ping this side sent, and of the last pong heard. */
     private var lastPing = 0L
     var lastPong = 0L
         private set
@@ -69,7 +52,6 @@ class NetClientSession(
     val isClosed: Boolean get() = state is State.Closed
     val established: State.Established? get() = state as? State.Established
 
-    /** Bytes off the socket; the messages for the service above. */
     fun receive(bytes: ByteArray, length: Int = bytes.size): List<NetMessage> {
         if (isClosed) return emptyList()
         val messages = try {
@@ -92,7 +74,6 @@ class NetClientSession(
         return inbox
     }
 
-    /** Queues a message for the service above on a non-zero [stream]. */
     fun send(payload: ByteArray, queue: NetFrame.Queue, stream: Long) {
         check(state is State.Established) { "not established" }
         require(stream != NetFrame.CONTROL_STREAM) { "control stream" }
@@ -101,7 +82,6 @@ class NetClientSession(
         scheduler.enqueue(payload, queue, stream)
     }
 
-    /** An on-demand probe (`{"t":"ping","n":…}` on stream 0): its `n`, answered by the peer's pong. */
     fun ping(): Long? {
         if (state !is State.Established) return null
         lastPing += 1
@@ -109,16 +89,13 @@ class NetClientSession(
         return lastPing
     }
 
-    /** The next frame's bytes for the socket, or null. */
     fun nextFrame(): ByteArray? = scheduler.next()?.encoded()
 
     val wantsWrite: Boolean get() = !scheduler.isEmpty
     val backlog: Long get() = scheduler.queuedBytes
 
-    /** Says `bye` (as far as the socket takes it) and ends. */
     fun close(reason: String) = fail(reason)
 
-    /** The socket ended under it. */
     fun ended(reason: String) {
         if (!isClosed) state = State.Closed(reason)
     }
@@ -157,8 +134,7 @@ class NetClientSession(
         val b = runCatching { Binding(route, c.nonce, nonceC, local.device, c.device, local.nodeKey, peer.nodeKey) }.getOrElse { return fail(NetControl.Companion.Reason.PROOF) }
         val sig = runCatching { IdentityProof.sign(b, local.signer) }.getOrElse { return fail(NetControl.Companion.Reason.PROOF) }
         binding = b
-        queueControl(NetControl.Hello(service, local.device, nonceC, sig, credit, ticket, enroll, commandLists = commandLists))
-        // The welcome and the service's first messages may come in one read.
+        queueControl(NetControl.Hello(service, local.device, nonceC, sig, credit, ticket, enroll, commandLists = commandLists, linkCaps = linkCaps))
         decoder.preAuth = false
         state = State.HelloSent
     }
@@ -167,19 +143,13 @@ class NetClientSession(
         val b = binding ?: return fail(NetControl.Companion.Reason.PROTOCOL)
         val server = b.deviceS
         if (w.v != NetControl.VERSION) return fail(NetControl.Companion.Reason.VERSION)
-        // First contact: the server's record comes in its directory and is pinned now.
         val known = record ?: w.directory?.mapNotNull(Device::fromJson)?.firstOrNull { it.id == server }
             ?: return fail(NetControl.Companion.Reason.PROOF)
-        // Only a Mac takes a phone in (its Add device window); a box learns of it from the Mac.
         if (record == null && known.kind != NodeKind.MAC) return fail(NetControl.Companion.Reason.PROOF)
         if (known.id != server) return fail(NetControl.Companion.Reason.PROOF)
         if (!IdentityProof.verify(w.sig, b.digest, known.identityKey)) {
-            // A Mac this phone pinned, answering with another key: it was given a new one, and this
-            // phone pairs again (its Add device window). Never trusted as it is.
             return fail(if (record != null && known.kind == NodeKind.MAC) NetControl.Companion.Reason.KEY_CHANGED else NetControl.Companion.Reason.PROOF)
         }
-        // Its node key as this side's WhoIs saw it: one its record holds, or (rotation, or the
-        // first pin) appended after the proof held and the WhoIs said it's this phone's own user.
         val pinned = when {
             peer.nodeKey in known.nodeKeys -> known
             peer.sameUser -> known.withNodeKey(peer.nodeKey)
@@ -194,9 +164,7 @@ class NetClientSession(
     companion object {
         const val INITIAL_CREDIT = 512L shl 10
         const val MAX_CREDIT = 64L shl 20
-        /** How long the welcome may take (as the SSH route's 20 s handshake). */
         const val CLIENT_WINDOW_MS = 20_000L
-        /** First contact: the owner reads the Allow card on the Mac. */
         const val ENROLL_WINDOW_MS = 120_000L
     }
 }

@@ -18,21 +18,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-/**
- * The first run (korenet-first-connect.html E): Join KoreNet → Tailscale's sign-in in a Custom Tab
- * → Finding your Mac… → Allow on the Mac → Home. One primary action per screen at most. The
- * knocking on Macs runs only while this screen shows ([dev.kore.link.node.JoinFlow]).
- */
 class JoinActivity : Activity() {
     private lateinit var root: LinearLayout
     private var watch: Job? = null
-    /** The sign-in URL no browser here could open: the screen offers it to copy. */
     private var unopened: String? = null
     private val flow get() = kore.mesh.join
 
-    /** Opened from a removed or refused device's row (Join again, Ask again): knocks though joined. */
     private val again get() = intent?.getBooleanExtra(AGAIN, false) == true
-    /** The knock [again] asked for has started (once per screen). */
     private var knocked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,7 +49,6 @@ class JoinActivity : Activity() {
             knocked = true
             flow.again()
         }
-        // "Sign in" from a signed-out device (A1): the sign-in again, whatever an earlier Join left.
         if (intent?.getBooleanExtra("signIn", false) == true && !knocked) {
             knocked = true
             flow.signInAgain()
@@ -78,10 +69,8 @@ class JoinActivity : Activity() {
         root.removeAllViews()
         if (s !is Step.SigningIn) unopened = null
         flow.tab.toOpen(s)?.let { if (!signIn(it)) unopened = it }
-        // Mid sign-in with no network: one quiet line; it goes on by itself once back.
         val noNet = if (offline) "\nNo internet on this phone; Kore goes on once it's back." else ""
         when (s) {
-            // Cancel on a Join again: back to the devices.
             is Step.Join -> if (again && kore.mesh.joined) home() else {
                 screen(logo(), "Kore", if (s.failed) "Tailscale didn't start on this phone. Try again." else "Your Mac's chats, from here.") {
                     primary(if (s.failed) "Try again" else "Join KoreNet") { kore.mesh.beginJoin() }
@@ -98,7 +87,6 @@ class JoinActivity : Activity() {
                 }
             }
             is Step.Finding -> {
-                // Signed in again after a lapse: the devices are known, Home picks up from here.
                 if (kore.mesh.joined && !again) {
                     kore.mesh.nodes.value.forEach { it.post(dev.kore.link.node.NodeMachine.Event.SignedIn) }
                     return home()
@@ -151,11 +139,6 @@ class JoinActivity : Activity() {
         }
     }
 
-    /**
-     * Tailscale's own page in a Custom Tab over the app (no library: the session extra is enough;
-     * a browser without Custom Tabs opens it as a plain tab). No browser at all: a plain VIEW in a
-     * new task, then the link to copy.
-     */
     private fun signIn(url: String): Boolean {
         val uri = Uri.parse(url)
         val tab = Intent(Intent.ACTION_VIEW, uri).apply {
@@ -184,10 +167,7 @@ class JoinActivity : Activity() {
         finish()
     }
 
-    // MARK: the screen's parts (360 dp mockup: a centred middle, actions at the foot)
-
     private fun screen(top: View, big: String, small: String, foot: LinearLayout.() -> Unit) {
-        // The middle scrolls when it can't fit (landscape, large text); centred otherwise.
         val mid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -198,7 +178,6 @@ class JoinActivity : Activity() {
         }
         root.addView(android.widget.ScrollView(this).apply {
             isFillViewport = true
-            // Nothing in the middle takes a tap: no keyboard-focus wash over it.
             defaultFocusHighlightEnabled = false
             addView(mid, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT))
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -209,13 +188,10 @@ class JoinActivity : Activity() {
         })
     }
 
-    /** The Kore mark on a 104 tile, radius 32 (spec §6 Join). */
     private fun logo(): View = stateTile(R.drawable.kore_mark, waiting = false, size = 104, radius = 32, glyph = 52, tint = false)
 
-    /** The halo's glow while something is under way; one at a time, stopped off screen. */
     private var pulse: android.animation.ValueAnimator? = null
 
-    /** A step's tile (spec §6): its icon on the state tile; the waiting steps breathe. */
     private fun halo(glyph: Int, pulse: Boolean = false): View = stateTile(glyph, waiting = pulse)
 
     private fun facts(rows: List<Pair<String, String>>): View = LinearLayout(this).apply {
@@ -230,7 +206,6 @@ class JoinActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) }
     }
 
-    // The foot's buttons (spec §5): primary, secondary and quiet, full width.
     private fun LinearLayout.primary(text: String, go: () -> Unit) = addView(button(text, Btn.Primary, go).apply { tag = text },
         LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
 
@@ -242,7 +217,6 @@ class JoinActivity : Activity() {
 
     companion object {
         const val KORE_FOR_MAC = "https://github.com/SoumilB7/kore"
-        /** Extra: Join again / Ask again from a device's row. */
         const val AGAIN = "again"
     }
 }

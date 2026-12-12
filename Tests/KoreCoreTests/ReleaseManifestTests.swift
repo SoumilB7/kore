@@ -78,7 +78,6 @@ struct ReleaseManifestTests {
         #expect(!ReleaseManifest.newer("0.2.2", than: "0.2.10"))
     }
 
-    /// kore-host.sh and install.sh check releases with the same key Kore.app and kore-host carry.
     @Test func theScriptsCarryTheCompiledKey() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         for script in ["scripts/kore-host.sh", "install.sh"] {

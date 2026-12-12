@@ -2,9 +2,6 @@ import Foundation
 import LinkProtocol
 import src
 
-/// When each chat last did something and its last word, as a phone's list shows them
-/// (`ChatMeta.lastAt` / `last`). Moved only by a message or a turn's start or end, never by a
-/// streamed token; a chat first seen takes its session's time and its transcript's last word.
 @MainActor
 final class LinkRecency {
     private var seen: [String: (at: Int64?, line: String?)] = [:]
@@ -16,7 +13,6 @@ final class LinkRecency {
         return made
     }
 
-    /// An event the chat applied: whether its recency moved.
     func noted(_ chat: Chat, _ event: ChatEvent, now: Date = Date()) -> Bool {
         let id = chat.id.uuidString
         switch event {
@@ -34,7 +30,6 @@ final class LinkRecency {
 
     func reset() { seen = [:] }
 
-    /// The transcript's last message or answer, as one line.
     static func line(_ chat: Chat) -> String? {
         for entry in chat.transcript.entries.reversed() {
             switch entry.kind {

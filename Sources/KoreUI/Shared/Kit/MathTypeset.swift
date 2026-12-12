@@ -2,22 +2,15 @@ import AppKit
 import SwiftMath
 import SwiftUI
 
-/// LaTeX typeset as VS Code shows a notebook's math (the owner via Kore-main, 2026-12-03):
-/// fractions, roots, sums and integrals with limits, matrices, `aligned`, `cases`, accents and
-/// colours. SwiftMath lays a formula out in the Latin Modern math font with CoreText; the picture
-/// draws from that layout at whatever scale the screen asks, so it stays sharp at any zoom. A
-/// formula is laid out once per size and colour and kept; only formulas on screen are asked for.
 package enum MathTypeset {
     struct Drawn {
         let image: NSImage
-        /// Above and below the baseline, in points: an inline formula sits on its line's baseline.
         let ascent: CGFloat
         let descent: CGFloat
     }
 
     enum Outcome {
         case drawn(Drawn)
-        /// SwiftMath's reason (an unknown command, an unclosed brace).
         case failed(String)
     }
 
@@ -32,15 +25,11 @@ package enum MathTypeset {
         return cache
     }()
 
-    /// How many formulas were laid out (not found kept): for tests.
     @MainActor static var laidOut = 0
-    /// The last formulas typeset (a storyline's check for ones inside a line of text).
     @MainActor private static var recent: [String] = []
 
-    /// Whether `tex` was typeset lately.
     @MainActor package static func typesetLately(_ tex: String) -> Bool { recent.contains(tex) }
 
-    /// `tex` (no `$` around it) typeset: `display` as a block, else as text in a line.
     @MainActor static func render(_ tex: String, display: Bool, size: CGFloat, color: Color.Resolved) -> Outcome {
         let key = "\(display ? "d" : "t")|\(size)|\(color.red),\(color.green),\(color.blue),\(color.opacity)|\(tex)" as NSString
         if let found = kept.object(forKey: key) { return found.outcome }
@@ -60,7 +49,6 @@ package enum MathTypeset {
         guard !body.isEmpty else { return .failed("an empty formula") }
         _ = asKaTeXDoes
         var image = MathImage(latex: named(body), fontSize: size, textColor: color, labelMode: display ? .display : .text, textAlignment: .left)
-        // The one font Kore.app ships of SwiftMath's (scripts/build-app.sh leaves the others out).
         image.font = .latinModernFont
         let (error, picture, layout) = image.asImage()
         if let error { return .failed(error.localizedDescription) }
@@ -68,7 +56,6 @@ package enum MathTypeset {
         return .drawn(Drawn(image: picture, ascent: layout.ascent, descent: layout.descent))
     }
 
-    /// The colours KaTeX knows by name (CSS's), as the hex SwiftMath reads.
     static let colours: [String: String] = [
         "black": "#000000", "white": "#ffffff", "red": "#ff0000", "green": "#008000", "blue": "#0000ff",
         "cyan": "#00ffff", "magenta": "#ff00ff", "yellow": "#ffff00", "orange": "#ffa500", "purple": "#800080",
@@ -82,7 +69,6 @@ package enum MathTypeset {
         "forestgreen": "#228b22", "seagreen": "#2e8b57", "slategray": "#708090", "chocolate": "#d2691e",
     ]
 
-    /// `\color{red}` and the like with the name as hex (`#f00` written out too); others as they are.
     static func named(_ tex: String) -> String {
         guard tex.contains("color") else { return tex }
         var out = tex
@@ -104,13 +90,8 @@ package enum MathTypeset {
         return out
     }
 
-    /// TeX's conventions, as KaTeX (and so VS Code) sets them: in a line, a sum's limits go to its
-    /// side and a fraction's parts are a size smaller, so a formula keeps close to the text's height.
     private static let asKaTeXDoes: Void = { MTLayoutConventions.current = .tex }()
 
-    /// SwiftMath stops the app when its bundle or font isn't found: without them a formula shows as
-    /// written. The places are the ones SwiftPM's lookup tries (Kore.app's Resources, the code's own
-    /// bundle's, beside a command-line binary), and the font is Latin Modern, the one Kore.app keeps.
     private static let fontsShipped: Bool = {
         var places = [Bundle.main.resourceURL, Bundle(for: Kept.self).resourceURL, Bundle.main.bundleURL]
         #if DEBUG
@@ -123,9 +104,6 @@ package enum MathTypeset {
             && fonts.url(forResource: MathFont.latinModernFont.rawValue, withExtension: "plist") != nil
     }()
 
-    /// A formula's LaTeX without the delimiters around it (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`), and
-    /// whether those asked for a display; `nil` when the text holds more than one formula, or
-    /// words around one (it then reads as Markdown with math in it).
     static func formula(_ source: String) -> (tex: String, display: Bool)? {
         let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
         for (open, close, display) in [("$$", "$$", true), ("\\[", "\\]", true), ("\\(", "\\)", false), ("$", "$", false)]
@@ -133,17 +111,13 @@ package enum MathTypeset {
             let inner = String(text.dropFirst(open.count).dropLast(close.count))
             return MarkdownMath.hasDollar(inner) ? nil : (inner, display)
         }
-        // Bare LaTeX (an environment, or a command with no delimiters) is one formula.
         return MarkdownMath.hasDollar(text) ? nil : (text, true)
     }
 }
 
-/// A formula as a block: typeset, sideways when wider than the column, or as written with a
-/// quiet line saying it couldn't be.
 struct MathBlock: View {
     let tex: String
     var size: CGFloat
-    /// Display style (limits above and below, full-size fractions), else text style.
     var display = true
     var color: Color = Theme.text
     @Environment(\.self) private var environment
@@ -164,7 +138,6 @@ struct MathBlock: View {
     }
 }
 
-/// LaTeX that couldn't be typeset: as written, in the editor's font, and why, quietly.
 struct MathAsWritten: View {
     let tex: String
     let why: String

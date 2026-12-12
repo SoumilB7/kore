@@ -74,7 +74,6 @@ struct CassetteTests {
         StdioProcess.recorder.value = try CassetteRecorder(url: file, work: dir, model: "haiku")
         defer { StdioProcess.recorder.value = nil }
 
-        // Echoes one stdin line back with the folder in it, writes a stderr line, then exits 3.
         let script = #"read line; printf '{"got":%s,"cwd":"%s"}\n' "$line" "$(pwd -P)"; echo oops >&2; exit 3"#
         let io = try StdioProcess(
             executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script], cwd: dir,
@@ -85,8 +84,6 @@ struct CassetteTests {
         #expect(status == 3)
         StdioProcess.recorder.value = nil
 
-        // The recorder is process-wide: CLIs other tests start meanwhile land in this file too,
-        // other `sh` ones among them under load. This one is told by its own script.
         let cassette = try KoreCore.Cassette(contentsOf: file)
         let process = try #require(cassette.processes.first { $0.cli == "sh" && $0.args.last == script })
         let lines = process.lines

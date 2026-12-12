@@ -1,8 +1,6 @@
 import src
 import SwiftUI
 
-/// The look of each step on the mode ladder (`Rung`): how strongly the composer outline signals
-/// a mode.
 extension Rung {
     var color: Color {
         switch self {
@@ -13,7 +11,6 @@ extension Rung {
         }
     }
 
-    /// Outline opacity when focused (×0.65 unfocused).
     var opacity: Double {
         switch self {
         case .plan: 0.55

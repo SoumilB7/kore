@@ -3,13 +3,9 @@ import KoreCore
 import LinkProtocol
 import src
 
-/// A chat's transcript on the box: the log only, no rows. Every change marks where the entries
-/// changed from; the chat sends them on as deltas once the change is done.
 @MainActor
 package final class HostTranscript: ChatTranscript, TranscriptLogView {
     package let log = TranscriptLog()
-    /// Told once per burst of changes (the next turn of the main queue), with the lowest entry
-    /// that changed, or `reset` when the whole history was read in again.
     package var onChange: ((_ from: Int, _ reset: Bool) -> Void)?
     private var dirtyFrom: Int?
     private var reset = false
@@ -18,8 +14,6 @@ package final class HostTranscript: ChatTranscript, TranscriptLogView {
     package private(set) var loadingEarlier = false
 
     package init() { log.view = self }
-
-    // MARK: What the chat asks
 
     package var entries: [TranscriptLog.Entry] { log.entries }
     package var providerName: String {
@@ -61,7 +55,6 @@ package final class HostTranscript: ChatTranscript, TranscriptLogView {
         earlierAvailable = more
     }
     package func earlierMessages(_ messages: [EarlierMessage]) {}
-    /// Nothing leaves memory on the box: a chat's whole history is what its log holds.
     package func unloadPoint(opening: Bool) -> TranscriptLog.Entry? { nil }
     package func unload(before id: UUID, earlier marks: [EarlierMessage]) {}
 
@@ -74,12 +67,9 @@ package final class HostTranscript: ChatTranscript, TranscriptLogView {
         log.loadingHistory = false
     }
 
-    /// A message's files as the projector reads them: by name and kind, no pictures.
     package static func files(_ entry: TranscriptLog.Entry) -> [Attachment] {
         entry.attachments.map { Attachment(name: $0.name, kind: $0.kind, url: $0.url, imageData: nil, look: nil) }
     }
-
-    // MARK: What the log tells
 
     package func changed(at index: Int?) {
         mark(index)
@@ -107,11 +97,9 @@ package final class HostTranscript: ChatTranscript, TranscriptLogView {
         log.pendingSendSince = on ? date : nil
     }
 
-    /// A past session's history, read in whole: it replaces what the chat showed.
     package func replay(_ events: [ChatEvent]) {
         batch {
             events.forEach(log.apply)
-            // A past compaction that never finished isn't still running.
             log.compactingSince = nil
             log.compactingAt = nil
             log.endUnfinishedAgents()
@@ -124,7 +112,6 @@ package final class HostTranscript: ChatTranscript, TranscriptLogView {
         log.batching = true
         changes()
         log.batching = false
-        // Replayed thinking has no timing, and replayed text isn't streaming; both are finished.
         for i in log.entries.indices where log.entries[i].startedAt == nil && (log.entries[i].kind == .thinking || log.entries[i].kind == .answer) {
             log.entries[i].done = true
         }
@@ -141,9 +128,7 @@ package final class HostTranscript: ChatTranscript, TranscriptLogView {
     }
 }
 
-/// The projector's reads on the box: a message's files by name, and no rendering (`blocks` is
-/// nil), so the client renders the text.
-package struct HostReading: LinkReading {
+struct HostReading: LinkReading {
     package init() {}
     package func chips(_ entry: TranscriptLog.Entry) -> [Attachment] { HostTranscript.files(entry) }
     package func blocks(_ markdown: String) -> [Block]? { nil }

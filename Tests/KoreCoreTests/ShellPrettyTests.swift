@@ -2,8 +2,6 @@ import Testing
 
 @testable import KoreCore
 
-/// `ShellPretty` breaks only where the shell itself would end a command: never inside quotes,
-/// substitutions, groups or heredocs, and never changes a character it keeps.
 @Suite("Laying out a shell command to read")
 struct ShellPrettyTests {
     private func lines(_ command: String, width: Int = 20) -> [String] { ShellPretty.text(command, width: width) }

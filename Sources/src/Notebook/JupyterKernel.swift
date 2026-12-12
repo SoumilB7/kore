@@ -1,10 +1,7 @@
-#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
+#if canImport(Darwin)
 import Foundation
 
-/// One kernel on a Jupyter server (Kore's own or one the owner runs), over its channels WebSocket (URLSessionWebSocketTask,
-/// JSON frames, protocol 5.3; no ZMQ). One task reads every frame for the socket's life
-/// (`receive()` can't be cancelled), and the main actor routes each to the running cell, the
-/// kernel's state or its widgets.
+// URLSessionWebSocketTask.receive() can't be cancelled, so one task reads every frame for the socket's life.
 @MainActor
 package final class JupyterKernel: KernelSession {
     package let id: String
@@ -16,16 +13,12 @@ package final class JupyterKernel: KernelSession {
     package let widgets = WidgetStore()
 
     private let api: JupyterAPI
-    /// Whether Kore started this kernel (its session); a kernel Kore joined is never shut down.
     package let owned: Bool
-    /// Whether the server process is still there (Kore's own); a remote server counts as alive.
     private let serverAlive: () -> Bool
     private let session = UUID().uuidString.lowercased()
     private var socket: URLSessionWebSocketTask?
     private var reader: Task<Void, Never>?
-    /// The running cell.
     private var current: Execution?
-    /// Requests waiting for their reply frame (kernel_info, variables).
     private var waiting: [String: CheckedContinuation<KernelProtocol.Frame?, Never>] = [:]
     private var lastInputRequest: String?
 
@@ -44,10 +37,7 @@ package final class JupyterKernel: KernelSession {
         self.serverAlive = serverAlive
     }
 
-    // MARK: Connection
-
-    /// Opens the socket and waits until the kernel answers `kernel_info_request` (REST says
-    /// "starting" until a client connects, so the reply is the readiness signal).
+    // Jupyter REST says "starting" until a client connects; the kernel_info reply is the readiness signal.
     func connect(timeout: Double = 60) async throws {
         let socket = api.channels(id, session: session)
         self.socket = socket
@@ -84,7 +74,6 @@ package final class JupyterKernel: KernelSession {
         throw NotebookEngineError("The kernel didn't start within \(Int(timeout)) seconds.")
     }
 
-    /// The socket is closed (the tab closed, or Kore is stopping the server).
     func disconnect() {
         reader?.cancel()
         socket?.cancel(with: .goingAway, reason: nil)
@@ -107,7 +96,6 @@ package final class JupyterKernel: KernelSession {
         socket?.send(.string(String(decoding: data, as: UTF8.self))) { _ in }
     }
 
-    /// Sends a request and waits up to `wait` seconds for the frame that answers it.
     private func request(_ type: String, content: [String: NotebookJSON], channel: String = "shell", wait: Double) async throws -> KernelProtocol.Frame? {
         let (id, data) = KernelProtocol.request(type, content: content, channel: channel, session: session)
         return await withCheckedContinuation { c in
@@ -119,8 +107,6 @@ package final class JupyterKernel: KernelSession {
             }
         }
     }
-
-    // MARK: Frames
 
     private func handle(_ f: KernelProtocol.Frame) {
         if let parent = f.parentID, f.msgType.hasSuffix("_reply"), let w = waiting.removeValue(forKey: parent) {
@@ -158,8 +144,6 @@ package final class JupyterKernel: KernelSession {
         exec.continuation.finish()
         current = nil
     }
-
-    // MARK: KernelSession
 
     package func execute(_ code: String) -> AsyncStream<KernelEvent> {
         let (stream, continuation) = AsyncStream<KernelEvent>.makeStream()
@@ -210,7 +194,6 @@ package final class JupyterKernel: KernelSession {
 
     private var isPython: Bool { spec.language.lowercased() == "python" || spec.language.isEmpty }
 
-    /// A silent execute (no count, no outputs) whose `user_expressions` come back in its reply.
     private func silent(_ code: String, expressions: [String: String], wait: Double) async -> KernelProtocol.Frame? {
         let (msgID, data) = KernelProtocol.execute(code, session: session, silent: true, userExpressions: expressions)
         return await withCheckedContinuation { c in
@@ -223,7 +206,6 @@ package final class JupyterKernel: KernelSession {
         }
     }
 
-    /// Ends the kernel when Kore started it; a kernel Kore joined only loses this connection.
     package func shutdown() async {
         disconnect()
         if owned { try? await api.deleteKernel(id) }

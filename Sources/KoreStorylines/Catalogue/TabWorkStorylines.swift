@@ -2,8 +2,6 @@ import Foundation
 import KoreUI
 import src
 
-/// The root turn finishes while a helper and then a shell continue. Its tab stays marked
-/// while a new empty tab shows Kore's muted mark; an armed schedule alone never spins.
 final class TabBackgroundWork: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents, .gate] }
 
@@ -33,7 +31,6 @@ final class TabBackgroundWork: ChatStoryline {
             Expect("the background shell to start in the hidden chat") { story in
                 story.events.contains { if case .commandStarted(let command) = $0.event { command.id == "shell" } else { false } }
             },
-            // Only the shell runs now: ">_" in the spinner's place.
             ExpectElement(.tab(1).action(.background)),
             ExpectElement(.tab(1).action(.working), .absent),
             Do("Finish the shell, leaving only an armed schedule") { _ in ScriptedWorld.shared.backends.last?.release() },
@@ -48,9 +45,6 @@ final class TabBackgroundWork: ChatStoryline {
     }
 }
 
-/// bg-command-cue.html C: a build outlives its turn. The tab's spinner becomes ">_", in the CLI's
-/// colour as the spinner was, while only the build runs, takes the amber point while an approval waits beside it, and the logo comes
-/// back once the build ends. One scripted run per CLI (`--provider claude|codex`).
 final class TabBackgroundPromptStates: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -101,9 +95,6 @@ final class TabBackgroundPromptStates: ChatStoryline {
     }
 }
 
-/// The title row's ">_ N" and the chat's tab mark say the same (owner, 2026-12-09: ">_ 1" in the
-/// title row over a tab with its plain logo, no turn running). Idle with a background command
-/// running: ">_" on both. Left with only an armed job, which waits rather than runs: neither.
 final class TabMarkAgreesWithCount: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -119,7 +110,6 @@ final class TabMarkAgreesWithCount: ChatStoryline {
     override func steps() -> [any Step] {
         super.steps() + [
             Send("Watch the build"), TurnFinished(1), WaitIdle(),
-            // Idle, one command running: the tab's ">_" and the title row's ">_ 1".
             ExpectElement(.tab(1).action(.background)),
             ExpectElement(.id(StoryID.Titlebar.commands)),
             Expect("the title row counts one", found: { story in "\((try? story.activeChat())?.storyLiveCommands ?? -1) live" }) { story in
@@ -131,7 +121,6 @@ final class TabMarkAgreesWithCount: ChatStoryline {
             Expect("the armed job in the chat") { story in
                 story.events.contains { if case .commandStarted(let command) = $0.event { command.id == "later" } else { false } }
             },
-            // Nothing runs: the plain logo, and no count over it.
             ExpectElement(.tab(1).action(.background), .absent),
             ExpectElement(.id(StoryID.Titlebar.commands), .absent),
             Snapshot("count-and-mark-armed-only"),

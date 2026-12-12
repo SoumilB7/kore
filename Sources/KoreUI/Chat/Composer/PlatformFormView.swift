@@ -4,10 +4,6 @@ import src
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A cloud platform's form, in the whole Account card (account-popup.html §7.3): the platform's
-/// name, two to five rows (a label column, then a field, picker or file), and a footer saying
-/// where Save puts it, with Save and Cancel. A picker's choices unfold under it in the card. The secrets are this view's alone: cleared as Save
-/// sends them, and gone when the form closes. Every other value is `AccountState.form`'s.
 struct PlatformFormView: View {
     let state: AccountState
     let platform: ClaudeSettings.Platform
@@ -48,8 +44,6 @@ struct PlatformFormView: View {
         .onChange(of: form.bedrock) { focusFirstEmpty() }
         .onChange(of: form.vertex) { focusFirstEmpty() }
     }
-
-    // MARK: Rows
 
     @ViewBuilder private var rows: some View {
         switch platform {
@@ -112,15 +106,12 @@ struct PlatformFormView: View {
         Binding(
             get: { state.form[keyPath: path] },
             set: {
-                // A field hands its text back as focus moves: only a change is an edit.
                 guard $0 != state.form[keyPath: path] else { return }
                 state.form[keyPath: path] = $0
                 state.editedForm()
             })
     }
 
-    /// A field that stops following its default (the profile's region, the key file's
-    /// project) once it's typed in.
     private func edited(_ path: WritableKeyPath<PlatformForm, String>, flag: WritableKeyPath<PlatformForm, Bool>) -> Binding<String> {
         Binding(
             get: { state.form[keyPath: path] },
@@ -140,8 +131,6 @@ struct PlatformFormView: View {
             .storyID(StoryID.Composer.accountField(name))
     }
 
-    /// A masked field. With the secret already saved, it reads "Unchanged", and left empty it
-    /// keeps it.
     private func secret(_ field: Field, _ name: String, _ value: Local<String>, prompt: String, saved: PlatformForm.Secret?) -> some View {
         let kept = saved.map { form.savedSecrets.contains($0.rawValue) } ?? false
         return SecureField("", text: Binding(get: { value.value }, set: { new in
@@ -155,7 +144,6 @@ struct PlatformFormView: View {
             .storyID(StoryID.Composer.accountField(name))
     }
 
-    /// The short choice and a ⌄ (⌃ while its choices show under it).
     private func picker(_ name: String, _ choice: String) -> some View {
         let open = state.formPicker == name
         return Button {
@@ -173,12 +161,9 @@ struct PlatformFormView: View {
         .storyID(name == "credentials" ? StoryID.Composer.account.part(.credentials) : StoryID.Composer.accountField(name))
     }
 
-    /// A picker's choices, unfolded under its row: the CLI's full labels, the current one checked,
-    /// in the methods' rows.
     @ViewBuilder private func choices(_ name: String, _ choices: [Choice]) -> some View {
         if state.formPicker == name {
             GridRow {
-                // The whole card's width, so the CLI's full labels fit.
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(choices, id: \.id) { choice in
                         ChoiceRow(choice: choice) {
@@ -194,7 +179,6 @@ struct PlatformFormView: View {
         }
     }
 
-    /// The key file's name (its path on hover), or "No file", then Choose….
     @ViewBuilder private var keyFile: some View {
         if let path = form.keyFile {
             Text(URL(fileURLWithPath: path).lastPathComponent).font(TextStyle.label).foregroundStyle(Theme.text).lineLimit(1)
@@ -208,8 +192,6 @@ struct PlatformFormView: View {
             .storyID(StoryID.Composer.account.part(.choose))
     }
 
-    /// An open panel for the key file, as a sheet on the window (the popup's monitor leaves the
-    /// sheet's clicks alone). A storyline host is asked instead.
     private func choose() {
         if StoryHost.installed {
             if let url = StorylineSeams.chooseFile?() { pick(url) }
@@ -230,8 +212,6 @@ struct PlatformFormView: View {
         state.editedForm()
     }
 
-    // MARK: Footer
-
     private var footer: some View {
         HStack(spacing: Space.md) {
             if state.saving {
@@ -243,7 +223,6 @@ struct PlatformFormView: View {
             } else {
                 let error = state.formError
                 let words = error ?? form.caption(platform, keyTyped: !foundryKey.value.isEmpty)
-                // A key kept in plain text is a fact to read before Save, not a hint.
                 let plain = error == nil && words == AccountText.savedPlainSecret
                 HStack(spacing: Space.xs) {
                     if plain {
@@ -269,7 +248,6 @@ struct PlatformFormView: View {
         .frame(minHeight: Size.usageResetRow, maxHeight: Size.usageResetRow)
     }
 
-    /// Return and Save: the secrets go once, and are cleared at once.
     private func save() {
         guard canSave else { return }
         let sent = secrets
@@ -277,7 +255,6 @@ struct PlatformFormView: View {
         state.save(platform, sent)
     }
 
-    /// The first field with nothing in it takes the keys.
     private func focusFirstEmpty() {
         let order: [(Field, Bool)]
         switch platform {
@@ -295,8 +272,6 @@ struct PlatformFormView: View {
     }
 }
 
-/// One of a form picker's choices: its id (the case's name, a profile's), its label, whether it's
-/// the current one, and what picking it sets.
 private struct Choice {
     let id: String
     let label: String
@@ -308,7 +283,6 @@ private struct Choice {
     }
 }
 
-/// A choice's row, as tall as a sign-in method's; the current one checked.
 private struct ChoiceRow: View {
     let choice: Choice
     let action: () -> Void

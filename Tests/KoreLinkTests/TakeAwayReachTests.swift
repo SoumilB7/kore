@@ -8,11 +8,7 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// Stopping, closing and lowering a chat's mode only take power away: a chat at Auto with Window
-/// does them to a chat told Always allow, or in a mode above its own, while a message
-/// or an answer stays out of reach (the owner, 2026-11-28).
 extension AgentChannelTests.SendWakeTests {
-    /// A chat of `cli` in the rig's window, named `title`, in `mode`.
     func target(_ rig: Rig, _ cli: String, _ title: String, mode: String) throws -> Chat {
         let tab = ChatTab()
         let chat = Chat(provider: try #require(Registry.provider(cli)), folder: rig.home.folder)
@@ -23,7 +19,6 @@ extension AgentChannelTests.SendWakeTests {
         return chat
     }
 
-    /// One call as the caller's agent makes it.
     func call(_ rig: Rig, _ command: String, _ args: [String: Any]) async throws -> (ok: Bool, code: String?, message: String, short: String?) {
         let channel = try #require(AgentChannel.current)
         return Rig.said(await channel.boxCall(chat: rig.caller.id.uuidString, command, args))
@@ -38,12 +33,10 @@ extension AgentChannelTests.SendWakeTests {
         chat.alwaysAllowed = true
         let id = chat.id.uuidString
         let freer = "That chat was told Always allow and this one wasn't: only you drive it."
-        // A message and an answer stay out of reach, said as before.
         let sent = try await rig.send("Remote rig", "hello")
         #expect(!sent.ok && sent.code == "not_own" && sent.message == freer, "\(cli): \(sent)")
         let answered = try await call(rig, AgentCommand.answer.name, ["chat": id, "card": "c1", "deny": true])
         #expect(!answered.ok && answered.code == "not_own" && answered.message == freer, "\(cli): \(answered)")
-        // A stop, a lower mode and a close reach it.
         let stopped = try await call(rig, "chat.stop", ["chat": id])
         #expect(stopped.ok && stopped.message == "Nothing was running.", "\(cli): \(stopped)")
         let lowered = try await call(rig, "chat.mode", ["chat": id, "to": lower])
@@ -54,8 +47,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(!rig.tabs.contains { $0 === chat })
     }
 
-    /// A chat whose mode is above the caller's: a message stays refused, a stop, a close and a
-    /// lower mode reach it; a raise never does.
     @Test(arguments: [("claude", "bypassPermissions"), ("codex", "fullAccess")])
     func aChatInAHigherModeIsStoppedAndClosedNotSent(cli: String, mode: String) async throws {
         let rig = try Rig([])
@@ -71,8 +62,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(closed.ok && closed.message.hasPrefix("Closed"), "\(cli): \(closed)")
     }
 
-    /// A chat told Always allow in a mode below the caller's is reached by a lower mode only: a
-    /// raise, even to the caller's own mode, stays out of reach, said as before.
     @Test func anAlwaysAllowedChatIsNeverRaised() async throws {
         let rig = try Rig([])
         defer { rig.finish() }
@@ -88,7 +77,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(await until { chat.controls.activeMode.id == "plan" }, "\(chat.controls.activeMode.id)")
     }
 
-    /// Below Window a stop or a close of another chat is still refused.
     @Test func readStopsAndClosesNoOtherChat() async throws {
         let rig = try Rig([])
         defer { rig.finish() }

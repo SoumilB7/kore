@@ -2,12 +2,6 @@ import AppKit
 import Foundation
 import KoreUI
 
-// A file far past what Kore holds in memory (owner, 0.3.12: "any file bigger than a certain amount
-// shouldn't be loaded inside memory"): 5 GB, sparse, so it costs no disk.
-
-/// Two 5 GB files open at once without the interface stalling: a text one in its too-large
-/// state, a model's weights in the hex view (read a page at a time). Open Anyway shows the text
-/// file's first 16 MB, read-only, without a stall either. The app's memory stays flat throughout.
 final class BigFileOpensAtOnce: FilesStoryline {
     override class var tags: Set<Tag> { [.files, .gate] }
     override class var variants: [Variant] { [.claude] }
@@ -60,8 +54,6 @@ final class BigFileOpensAtOnce: FilesStoryline {
     }
 }
 
-/// The main thread's longest wait for a ping sent every 20 ms from another queue, and the rise of
-/// the app's peak footprint (the kernel's own figure) since `start`.
 final class BigFileProbe: @unchecked Sendable {
     private let lock = NSLock()
     private var timer: DispatchSourceTimer?
@@ -76,7 +68,6 @@ final class BigFileProbe: @unchecked Sendable {
     }
     var riseText: String { "peak rose \(rise >> 20) MB" }
 
-    /// Watches from now; `memory`: the peak's rise counts from now too.
     func start(memory: Bool = true) {
         lock.withLock { worstWait = 0 }
         if memory { peakAtStart = Self.peak() }

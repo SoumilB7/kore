@@ -1,29 +1,16 @@
 import src
 import SwiftUI
 
-/// Every agent the chat has spawned, over the chat area (phase 10 §6): a graph on the left with
-/// the chat as its root O and each agent an O whose wire drops from the bottom of its parent's,
-/// and the selected agent on the right with its prompt and its own timeline, live. Grouped by
-/// state: every running agent, of both kinds, hangs off the chat, and so does every failed one,
-/// red, never folded away; below a hairline, the finished and the stopped wait in two closed
-/// groups, Done and Stopped, each naming its split. ↑ ↓ select (a group's
-/// row is a stop), Return opens the agent in a tab or toggles the group, ← → fold and unfold, Esc
-/// closes. In a narrow tile the graph becomes a menu. An agent running commands in the background
-/// says how many in its caption (">_ 2"); a foot line under the tree names those still running
-/// after their agents ended, and selecting the chat's own row shows its own.
 struct AgentMapView: View {
     let chat: Chat
     let openAgent: (String) -> Void
-    /// Kept, never shown: setting them as the map appears doesn't build it again.
     @StateObject private var keyMonitor = Held<Any?>(nil)
     @StateObject private var window = Held<NSWindow?>(nil)
-    /// The right pane's width while the sash drags: it lays out once, as the drag ends.
     @StateObject private var heldPane = Local<CGFloat?>(nil)
 
     private var map: AgentMapState { chat.agentMap }
 
     var body: some View {
-        // Reading `agentsVersion` re-renders the map as agents and their work change.
         _ = chat.transcript.agentsVersion
         let rows = layout()
         let selected = rows.selection(map.selected)
@@ -33,19 +20,13 @@ struct AgentMapView: View {
         return GeometryReader { geometry in
             let narrow = geometry.size.width < Size.changesListMinWindow
             ZStack(alignment: .topTrailing) {
-                // Paint only: taking clicks, this fill took the title row's too while the map was
-                // open (its tabs, Agents, +), though its frame ends below the row. The tree, the
-                // sash and the pane take the map's own.
                 Theme.background.allowsHitTesting(false)
                 HStack(spacing: 0) {
                     if !narrow {
-                        // Every row counts, its group open or closed: opening one, or an agent
-                        // ending, doesn't move the divider.
                         let total = geometry.size.width
                         let width = treeWidth(rows.all, in: total)
                         tree(rows, highlight: highlight, commands: commands, pane: pane)
                             .frame(width: width)
-                            // Over the held pane, which reaches under it as it widens.
                             .background(Theme.background)
                             .zIndex(heldPane.value == nil ? 0 : 1)
                         PaneSash(
@@ -69,7 +50,6 @@ struct AgentMapView: View {
                     .storyMark(StoryID.AgentMap.pane)
                     .heldBesideSash(narrow ? nil : heldPane.value)
                 }
-                // The tree keeps its place at the left whatever is selected.
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 IconButton(symbol: "xmark", help: "Close (Esc)") { map.close() }.storyID(StoryID.AgentMap.close, press: map.close)
                     .padding(Layout.Viewer.closeInset)
@@ -90,8 +70,6 @@ struct AgentMapView: View {
         .onChange(of: map.reveal) { _, _ in reveal() }
     }
 
-    /// The chat's or the Still running pane in place of an agent's: picked, or the chat's when it
-    /// has no agents (the map opened for its commands). Still running gives way once none are.
     private func shownPane(_ rows: AgentMapRows, _ commands: CommandsStore.Summary) -> AgentMapState.Pane? {
         switch map.pane {
         case .outlived? where commands.outlived == 0: rows.all.isEmpty ? .chat : nil
@@ -104,13 +82,10 @@ struct AgentMapView: View {
         AgentMapRows(chat.transcript.agentTree(), folded: map.folded, open: map.openEnded)
     }
 
-    /// `map.open(selecting:)`: the group holding the agent opens.
     private func reveal() {
         guard let id = map.reveal else { return }
         map.revealed(in: layout().fold(of: id))
     }
-
-    // MARK: Tree
 
     private func tree(
         _ rows: AgentMapRows, highlight: AgentMapRows.Stop?, commands: CommandsStore.Summary, pane: AgentMapState.Pane?
@@ -132,7 +107,6 @@ struct AgentMapView: View {
                 .padding(.bottom, Space.xl)
                 .padding(.horizontal, Space.sm)
             }
-            // The one row commands add, pinned under the tree, only while any outlive their agents.
             if commands.outlived > 0 {
                 OutlivedLine(count: commands.outlived, selected: pane == .outlived) { map.show(.outlived) }
                     .padding([.horizontal, .bottom], Space.sm)
@@ -140,7 +114,6 @@ struct AgentMapView: View {
         }
     }
 
-    /// A group's closed row, and its agents while it's open.
     @ViewBuilder
     private func group(
         _ fold: AgentMapState.Fold, _ rows: AgentMapRows, highlight: AgentMapRows.Stop?, commands: CommandsStore.Summary
@@ -159,7 +132,6 @@ struct AgentMapView: View {
         }
     }
 
-    /// One group's rows shown (`shown`, of `all`), without its folded branches' descendants.
     private func agentRows(
         _ shown: [TranscriptStore.AgentNode], in all: [TranscriptStore.AgentNode], highlight: AgentMapRows.Stop?,
         commands: CommandsStore.Summary, dimmed: Bool
@@ -177,15 +149,12 @@ struct AgentMapView: View {
         }
     }
 
-    /// Where the sash was dragged to, as its share of this width (within what a drag may give),
-    /// else wide enough for the deepest label.
     private func treeWidth(_ nodes: [TranscriptStore.AgentNode], in width: CGFloat) -> CGFloat {
         guard let share = AgentMapPane.shared.share else { return paneWidth(nodes, in: width) }
         let range = AgentMapPane.range(in: width)
         return min(max((width * share).rounded(), range.lowerBound), range.upperBound)
     }
 
-    /// Wide enough for the deepest row's label, and never more than its share of the map.
     private func paneWidth(_ nodes: [TranscriptStore.AgentNode], in width: CGFloat) -> CGFloat {
         let depth = CGFloat((nodes.map(\.depth).max() ?? 0) + 1)
         let m = Layout.AgentMap.self
@@ -193,8 +162,6 @@ struct AgentMapView: View {
         return min(max(needed, m.paneMin), max(m.paneMin, width * m.paneShare))
     }
 
-    /// The chat, the running and the failed agents, then a submenu per group: "Done 20 · 2
-    /// foreground · 18 background"; last, while any, the commands still running after their agents.
     private func treeMenu(
         _ rows: AgentMapRows, selected: TranscriptStore.AgentNode?, commands: CommandsStore.Summary, pane: AgentMapState.Pane?
     ) -> some View {
@@ -228,8 +195,6 @@ struct AgentMapView: View {
         .storyID(StoryID.AgentMap.menu)
     }
 
-    /// An ended agent says how it ended after its name ("Watch the build — stopped"); one
-    /// running commands, how many (" · >_ 2").
     private func menuItems(_ nodes: [TranscriptStore.AgentNode], commands: CommandsStore.Summary) -> [OptionItem] {
         nodes.map { node in
             let state = AgentNodeMeter.state(node.info.status).map { " — \($0)" } ?? ""
@@ -239,14 +204,11 @@ struct AgentMapView: View {
         }
     }
 
-    /// A menu item's ">_ 2", as the tree's caption mark reads.
     static func cue(_ count: Int) -> String { count > 0 ? "  · >_ \(count)" : "" }
 
     private func waiting(_ id: String) -> Bool {
         (chat.transcript.agent(id)?.waiting ?? 0) > 0
     }
-
-    // MARK: Keys
 
     private func handleKey(_ event: NSEvent) -> NSEvent? {
         guard map.isOpen, let window = window.value, event.window === window else { return event }
@@ -262,7 +224,6 @@ struct AgentMapView: View {
             case .agent(let id):
                 map.select(id)
             case .fold(let fold):
-                // The agent stays selected; the group's row takes the highlight.
                 if map.selected == nil { map.selected = selected }
                 map.foldCursor = fold
             }
@@ -274,7 +235,6 @@ struct AgentMapView: View {
                 map.toggle(fold)
                 map.foldCursor = fold
             } else if map.pane != nil {
-                // The chat's or Still running pane: no agent to open.
                 return event
             } else if let selected {
                 openAgent(selected)
@@ -290,7 +250,6 @@ struct AgentMapView: View {
                 if rows.hasShownChildren(id) {
                     map.folded.insert(id)
                 } else if let fold = rows.fold(of: id) {
-                    // Up a level, to its group's row.
                     map.foldCursor = fold
                 }
             case nil: break
@@ -309,9 +268,6 @@ struct AgentMapView: View {
     }
 }
 
-/// The map's rows as ↑ ↓ meet them, grouped by state: the running and the failed agents, the
-/// Done row and its agents while it's open, then the Stopped row and its. A group's row is a
-/// stop; the chat isn't.
 struct AgentMapRows {
     typealias Node = TranscriptStore.AgentNode
     typealias Fold = AgentMapState.Fold
@@ -320,7 +276,6 @@ struct AgentMapRows {
     let running: [Node]
     let done: [Node]
     let stopped: [Node]
-    /// Without folded branches' descendants; a closed group shows none.
     let shownRunning: [Node]
     private let shownDone: [Node]
     private let shownStopped: [Node]
@@ -346,16 +301,12 @@ struct AgentMapRows {
     func nodes(_ fold: Fold) -> [Node] { fold == .done ? done : stopped }
     func shown(_ fold: Fold) -> [Node] { fold == .done ? shownDone : shownStopped }
 
-    /// The group an ended agent waits in.
     func fold(of id: String) -> Fold? {
         if done.contains(where: { $0.id == id }) { return .done }
         if stopped.contains(where: { $0.id == id }) { return .stopped }
         return nil
     }
 
-    /// The agent the detail pane shows: the selected one wherever it is, else the first row
-    /// shown, else the newest agent (its group's row takes the highlight), so the pane is never
-    /// empty while the chat has agents.
     func selection(_ id: String?) -> Node? {
         if let id, let node = running.first(where: { $0.id == id }) ?? done.first(where: { $0.id == id })
             ?? stopped.first(where: { $0.id == id }) {
@@ -370,8 +321,6 @@ struct AgentMapRows {
         return all.max { $0.info.index < $1.info.index }
     }
 
-    /// What has the selection fill: a group's row reached by keys, else the selected agent's
-    /// row, else, while its group is closed, the group's row.
     func highlight(selected: String?, cursor: Fold?) -> Stop? {
         if let cursor, stops.contains(.fold(cursor)) { return .fold(cursor) }
         guard let selected else { return nil }
@@ -379,7 +328,6 @@ struct AgentMapRows {
         return fold(of: selected).map { .fold($0) }
     }
 
-    /// Whether ← would fold the agent's branch: it has children shown.
     func hasShownChildren(_ id: String) -> Bool {
         for shown in [shownRunning, shownDone, shownStopped] {
             if let i = shown.firstIndex(where: { $0.id == id }) {
@@ -389,7 +337,6 @@ struct AgentMapRows {
         return false
     }
 
-    /// The tree without the descendants of folded branches.
     static func visible(_ nodes: [Node], folded: Set<String>) -> [Node] {
         guard !folded.isEmpty else { return nodes }
         var hiddenBelow: Int?
@@ -410,7 +357,6 @@ struct AgentMapRows {
 
     static func title(_ fold: Fold) -> String { fold == .done ? "Done" : "Stopped" }
 
-    /// "2 foreground · 18 background", a part with none left out.
     static func split(_ nodes: [Node]) -> String {
         let background = nodes.filter(\.background).count
         let foreground = nodes.count - background
@@ -418,19 +364,15 @@ struct AgentMapRows {
             .compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// "Done 20 · 2 foreground · 18 background": the group's row as it reads.
     static func label(_ fold: Fold, _ nodes: [Node]) -> String {
         let split = split(nodes)
         return "\(title(fold)) \(nodes.count)" + (split.isEmpty ? "" : " · \(split)")
     }
 }
 
-/// "Agents  24" over the graph: every agent, the stopped ones included, as the Agents button
-/// counts them. Each row says its own state (option C): a failed one's word is the map's one red.
 struct MapHeader: View {
     let summary: TranscriptStore.AgentSummary
 
-    /// "24"; nothing at 0, where the chat's own row speaks for itself.
     static func counts(_ summary: TranscriptStore.AgentSummary) -> String {
         summary.total > 0 ? "\(summary.total)" : ""
     }
@@ -451,8 +393,6 @@ struct MapHeader: View {
     }
 }
 
-/// The graph's root: this chat, as a grey O, with its model and how long it has worked, and its
-/// own commands' mark. Its click shows the chat's commands.
 private struct GraphRootRow: View {
     let chat: Chat
     let hasChildren: Bool
@@ -477,7 +417,6 @@ private struct GraphRootRow: View {
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
             Spacer(minLength: Space.md)
-            // Its state, the right-hand word: how long it has worked, and its own commands.
             HStack(spacing: 0) {
                 Text(AgentMeter.clock(chat.transcript.workedFor))
                     .font(TextStyle.caption.monospacedDigit())
@@ -499,10 +438,6 @@ private struct GraphRootRow: View {
     }
 }
 
-/// "Done  20" below the running agents (its split by kind, "2 foreground · 18 background", is its
-/// hover), its chevron where the
-/// chat's O is: it opens and closes the group, whose rows hang off it as the running ones hang
-/// off the chat. It has the selection's fill while the selected agent waits closed inside it.
 private struct ClosedGroupRow: View {
     let fold: AgentMapState.Fold
     let nodes: [TranscriptStore.AgentNode]
@@ -542,18 +477,13 @@ private struct ClosedGroupRow: View {
     }
 }
 
-/// One agent in the graph, on one line: its shape at its depth, its name, and its state as the
-/// right-hand word ("bg · 17:56", "done · 2:44", "failed"). The wires are drawn behind it (`GraphWires`).
 private struct AgentGraphRow: View {
     let node: TranscriptStore.AgentNode
     let selected: Bool
     let waiting: Bool
     let hasChildren: Bool
-    /// Descendants folded away under it.
     let hidden: Int
-    /// Its own live commands (">_ 2").
     let commands: Int
-    /// In an open group: the done or the stopped.
     let dimmed: Bool
     let select: () -> Void
     @StateObject private var hovered = Local(false)
@@ -591,19 +521,14 @@ private struct AgentGraphRow: View {
         .storyID(StoryID.AgentMap.row(info.id), press: { select() })
     }
 
-    /// Fork or fresh once the CLI has said, else its name; "· Background" after.
     static func tip(_ info: TranscriptStore.AgentInfo, background: Bool) -> String {
         let line = info.kind?.hoverLine ?? info.name
         return background ? "\(line) · Background" : line
     }
 
-    /// Lit while it runs; else the spine's, a failed one's too (its word is the one red).
     private var elbowColour: Color { info.status == .running ? Theme.agentWireLive : Theme.agentWire }
 }
 
-/// A row's right-hand word: "1:12", ticking while the agent runs; "bg · waiting · 8:15"; once it
-/// has ended, how: "done · 2:44", "stopped · 0:15", or just "stopped" with nothing known; a failed
-/// one "failed", in red, the map's one red. Tokens are the detail's. Never empty.
 struct AgentNodeMeter: View {
     let info: TranscriptStore.AgentInfo
     let waiting: Bool
@@ -625,13 +550,11 @@ struct AgentNodeMeter: View {
     }
 
     private func line(_ duration: TimeInterval?) -> some View {
-        // A step back from the name: the ring says it's running.
         let colour = info.status == .failed ? Theme.danger : Theme.tertiary
         return Text(Self.text(info, duration: duration, waiting: waiting, hidden: hidden, background: background))
             .foregroundStyle(colour)
     }
 
-    /// An ended agent's first word: "done", "failed" or "stopped"; nil while it runs.
     static func state(_ status: TranscriptStore.AgentInfo.Status) -> String? {
         switch status {
         case .running: nil
@@ -654,18 +577,11 @@ struct AgentNodeMeter: View {
     }
 }
 
-/// A row's share of the graph's wires (phase 10 §6), in the row's own coordinates. The spine
-/// of a parent at level L runs down at `centre(L)`; the root is level −1.
-/// - `spine`: neutral lines: the ancestors' spines that continue past this row, the parent's
-///   spine down to this row's elbow (and on, if a later sibling follows), and this row's own
-///   spine from the bottom of its O when it has children.
-/// - `elbow`: the curve off the parent's spine into this row's O, coloured by the agent's state.
 struct GraphWires {
     let depth: Int
     let rails: [Bool]
     let isLast: Bool
     let hasChildren: Bool
-    /// The radius of what the row's own spine starts below, when not its O.
     var mark: CGFloat?
 
     private var m: Layout.AgentMap.Type { Layout.AgentMap.self }
@@ -704,8 +620,6 @@ struct GraphWires {
         return path
     }
 
-    /// The spine and the elbow (in `elbow`'s colour, when there's one), the size of the row: a
-    /// shape per colour, not per line.
     func drawn(elbow colour: Color?) -> some View {
         ZStack {
             SizedPath { spine(in: CGRect(origin: .zero, size: $0)) }
@@ -718,7 +632,6 @@ struct GraphWires {
     }
 }
 
-/// "0:41", ticking while the agent runs.
 struct AgentDuration: View {
     let info: TranscriptStore.AgentInfo
 
@@ -739,30 +652,21 @@ struct AgentDuration: View {
     }
 }
 
-// MARK: Detail
-
-/// The selected agent: who it is and its meter, Stop and Open in tab; then its prompt; then its
-/// own timeline, live; a failed one's reason last, where the run stopped.
 struct AgentDetail: View {
     let chat: Chat
     let info: TranscriptStore.AgentInfo
     let openAgent: (String) -> Void
-    /// The prompt and the timeline come a frame after the rest of the map, which shows as the
-    /// map's fade begins: the map's first frame has the graph and this header to build alone.
     @StateObject private var filled = Local(false)
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                // Each of the timeline's rows is a row of this stack, so only those in view are
-                // built: an agent's work can run to hundreds of rows.
                 Section {
                     if filled.value {
                         Color.clear.frame(height: Space.xl)
                         CommandsSection(chat: chat, rows: chat.commands.rows(of: .sub(info.id)))
                         if let prompt = info.prompt, !prompt.isEmpty { AgentPrompt(prompt: prompt).padding(.bottom, Space.xl) }
                         AgentTimelineRows(chat: chat, id: info.id, failureApart: true)
-                        // Where the run stopped: a failed one's reason, after its last row.
                         AgentFailure(chat: chat, info: info)
                         Color.clear.frame(height: Layout.Transcript.bottom)
                     }
@@ -782,13 +686,11 @@ struct AgentDetail: View {
 
     private var header: some View {
         VStack(spacing: 0) {
-            // Step down, don't clip: the buttons lose their words before they'd squeeze.
             ViewThatFits(in: .horizontal) {
                 headerRow(labelled: true)
                 headerRow(labelled: false)
             }
             .padding(.vertical, Space.lg)
-            // Room for the map's close button.
             .padding(.trailing, Size.iconButton + Space.md)
             Rectangle().fill(Theme.border).frame(height: Stroke.hairline)
         }
@@ -832,15 +734,12 @@ struct AgentDetail: View {
     }
 }
 
-/// `.titleAndIcon` or `.iconOnly`, chosen at run time.
 private struct AnyLabelStyle: LabelStyle {
     private let make: (Configuration) -> AnyView
     init(_ style: some LabelStyle) { make = { AnyView(style.makeBody(configuration: $0)) } }
     func makeBody(configuration: Configuration) -> some View { make(configuration) }
 }
 
-/// "Explore · haiku · 0:41 · 18k · 6 tools", live; an ended agent's says how it ended before its
-/// time ("general-purpose · stopped · 0:15 · 3.2k"). Its tokens read as the tree row's, unit and all.
 struct AgentMeta: View {
     let info: TranscriptStore.AgentInfo
 
@@ -856,7 +755,6 @@ struct AgentMeta: View {
 
     private func line(_ duration: TimeInterval?) -> some View {
         var parts = [info.type, info.model].compactMap { $0 }
-        // A failed one's is the block at the detail's end (`AgentFailure`).
         if info.status != .failed, let state = AgentNodeMeter.state(info.status) { parts.append(state) }
         if let duration { parts.append(AgentMeter.clock(duration)) }
         if let tokens = AgentMeter.tokens(of: info) { parts.append(tokens) }
@@ -868,7 +766,6 @@ struct AgentMeta: View {
     }
 }
 
-/// "PROMPT", then the prompt as a user box, three lines until "Show more".
 struct AgentPrompt: View {
     let prompt: String
     @StateObject private var expanded = Local(false)
@@ -890,8 +787,6 @@ struct AgentPrompt: View {
     }
 }
 
-/// A failed agent's end, after its last row: "Failed · the box didn't answer · 17:41", on a red
-/// rule (the detail's one red).
 struct AgentFailure: View {
     let chat: Chat
     let info: TranscriptStore.AgentInfo
@@ -916,18 +811,14 @@ struct AgentFailure: View {
         }
     }
 
-    /// "17:41".
     static func time(_ date: Date) -> String {
         date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(Locale(identifier: "en_GB")))
     }
 }
 
-/// An agent's own items as its timeline's rows, unwrapped: in a lazy stack, each is a row of it.
-/// "No commands" when it has none, unless it failed with a reason: that's the one fact to show.
 struct AgentTimelineRows: View {
     let chat: Chat
     let id: String
-    /// A failed agent's reason is shown apart (`AgentFailure`), not as its last row.
     var failureApart = false
 
     var body: some View {

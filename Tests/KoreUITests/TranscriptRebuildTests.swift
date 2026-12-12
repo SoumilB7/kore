@@ -4,9 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Package C's incremental rebuild keeps the sections above the first change and builds the
-/// rest again. Whatever arrives, and however it's batched, the result has to equal building
-/// every section from scratch.
 @MainActor
 @Suite("Transcript: incremental rebuild equals a full one")
 struct TranscriptRebuildTests {
@@ -14,11 +11,9 @@ struct TranscriptRebuildTests {
         store.sections.map { .init(id: $0.id, header: $0.header, headerOpen: $0.headerOpen, items: $0.items) }
     }
 
-    /// Draws what's pending and compares; `step` says where in the run it failed.
     private func check(_ store: TranscriptStore, _ step: @autoclosure () -> String) {
         store.drawNow()
         let incremental = shown(store)
-        // As the view has them: where a section's turn starts is the store's own bookkeeping.
         let full = store.sectionsFromScratch().map { TranscriptStore.Section(id: $0.id, header: $0.header, headerOpen: $0.headerOpen, items: $0.items) }
         #expect(incremental == full, "\(step())")
     }
@@ -46,8 +41,6 @@ struct TranscriptRebuildTests {
         }
     }
 
-    /// Opening and closing rows and folds between events marks only part of the transcript
-    /// dirty: the kept sections must still match.
     @Test(arguments: [7, 99] as [UInt64])
     func withToggles(seed: UInt64) throws {
         var random = Seeded(seed)
@@ -69,10 +62,7 @@ struct TranscriptRebuildTests {
         }
     }
 
-    /// A resumed chat opens on its last turns; Load earlier shows the rest, and live events
-    /// after it still rebuild in step.
     @Test func loadEarlierThenLive() throws {
-        // Some unanswered messages first, so there are more user turns than the window's ten.
         let past = (1...6).map { ChatEvent.userMessage(text: "earlier \($0)", attachments: []) }
             + (try Recorded.claude.flatMap(Recorded.events))
         let live = try Recorded.codex.flatMap(Recorded.events)
@@ -89,8 +79,6 @@ struct TranscriptRebuildTests {
         }
     }
 
-    /// An earlier page goes above what's there: everything shifts, and the next events must
-    /// still land right.
     @Test func prependThenLive() throws {
         let store = TranscriptStore()
         let earlier = try Recorded.events("claude-tool") + Recorded.events("codex-tool")

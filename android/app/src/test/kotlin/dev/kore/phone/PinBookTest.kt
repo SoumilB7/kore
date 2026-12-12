@@ -7,9 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Pins: this phone's own, per device, by a chat's keys, bounded. */
 class PinBookTest {
-    /** SharedPreferences in memory, as much as the book uses. */
     private class Prefs : SharedPreferences {
         val map = LinkedHashMap<String, Any?>()
         override fun getAll(): MutableMap<String, *> = LinkedHashMap(map)
@@ -54,7 +52,6 @@ class PinBookTest {
         assertEquals("Pin", book.word("mybox", listOf("s:a")))
     }
 
-    /** Pinned by the first key; unpinned by every key, so a pin made before the session goes too. */
     @Test fun unpinTakesEveryKey() {
         val prefs = Prefs()
         val book = PinBook(prefs)

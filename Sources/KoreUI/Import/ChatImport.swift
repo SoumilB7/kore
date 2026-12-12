@@ -2,20 +2,14 @@ import Foundation
 import KoreCore
 import src
 
-/// Why an import didn't happen. `notImportable` is said quietly (the picker just doesn't offer
-/// it): a file no format recognises, one damaged part-way, or one with nothing to carry.
 package enum ImportRefusal: Equatable, Sendable {
     case notImportable
-    /// The chat already has a conversation of its own, or something running.
     case chatInUse
-    /// The source chat is open here with a turn, an agent or a question under way.
     case sourceBusy
     case folderMissing
-    /// The target CLI isn't signed in: its product name.
     case signedOut(String)
     case failed(String)
 
-    /// What to say; nil for the quiet one.
     package var reason: String? {
         switch self {
         case .notImportable: nil
@@ -28,8 +22,6 @@ package enum ImportRefusal: Equatable, Sendable {
     }
 }
 
-/// The settings an imported chat runs with: the new chat's own unless the picker chose others
-/// (`ImportMapping.settings` gives the source's mode, in the target's terms).
 package struct ImportSettings: Equatable, Sendable {
     package var mode: String
     package var planMode: Bool
@@ -45,18 +37,12 @@ package struct ImportSettings: Equatable, Sendable {
 }
 
 extension Workspace {
-    /// What importing `source` into `chat` would carry, for the picker; nil, quietly, when it
-    /// can't be imported. Reads the file off the main thread (the import then reads it again
-    /// only if it changed).
-    package func importPreview(_ source: HandoffSource, into chat: Chat) async -> HandoffPreview? {
+    func importPreview(_ source: HandoffSource, into chat: Chat) async -> HandoffPreview? {
         guard let writer = HandoffWriters.writer(chat.provider.id), let file = await historyFile(source) else { return nil }
         let model = chat.controls.modelId ?? chat.launchModel
         return await Task.detached(priority: .userInitiated) { HandoffImport.preview(file, for: writer, model: model) }.value
     }
 
-    /// Imports a chat's history into `chat`, a new chat with nothing in it yet: the history is
-    /// written as a new session of `chat`'s CLI, and the tab carries on in it, the imported part
-    /// above a divider and the draft kept. Nil when it's done.
     package func importChat(_ source: HandoffSource, into chat: Chat, settings: ImportSettings? = nil) async -> ImportRefusal? {
         guard let tab = tab(of: chat) else { return .failed("the chat isn't open") }
         guard !chat.hasConversation, !chat.isWorking, chat.approvals.pending.isEmpty else { return .chatInUse }
@@ -72,7 +58,6 @@ extension Workspace {
         guard let (segment, plan) = await Task.detached(priority: .userInitiated, operation: { HandoffImport.plan(file, for: writer, model: model) }).value
         else { return .notImportable }
         if busy(segment.sessionId) { return .sourceBusy }
-        // A chat of this CLI from this folder: the CLI's own fork carries it whole, nothing translated.
         if segment.source == chat.provider.id, let last = segment.turns.last,
             await Registry.provider(chat.provider.id)?.historyFile(segment.sessionId, folder)?.standardizedFileURL == file.standardizedFileURL
         {
@@ -99,7 +84,6 @@ extension Workspace {
         do {
             record = try await HandoffImport.write(segment, plan, file: file, into: target, writer: writer)
         } catch CodexAppServer.Failure.rpc(code: -32601, _) {
-            // A CLI older than the calls the import needs (`thread/inject_items`).
             return .failed("\(chat.provider.usage.product) is too old to import into. Update it, then try again.")
         } catch {
             return .failed(Chat.reason(error))
@@ -114,13 +98,11 @@ extension Workspace {
         imported.launchEffort = settings.effort
         imported.inheritAutoCompact(from: chat)
         imported.restoreDraft(chat.draft, commands: chat.controls.commands)
-        // The tab carries on in the imported chat; the empty one it replaces ends.
         tab.chat = imported
         chat.close()
         return nil
     }
 
-    /// The source's history file: the one given, or a chat's own.
     private func historyFile(_ source: HandoffSource) async -> URL? {
         switch source {
         case .file(let url): url
@@ -129,7 +111,6 @@ extension Workspace {
         }
     }
 
-    /// `importPreview`, with why a file isn't importable (the picker's tooltip, never a message).
     func importInspect(_ source: HandoffSource, into chat: Chat) async -> Result<HandoffPreview, HandoffReadError> {
         guard let writer = HandoffWriters.writer(chat.provider.id) else { return .failure(HandoffReadError("This chat's CLI can't import")) }
         guard let file = await historyFile(source) else { return .failure(HandoffReadError("Its file wasn't found")) }
@@ -137,7 +118,6 @@ extension Workspace {
         return await Task.detached(priority: .userInitiated) { HandoffImport.inspect(file, for: writer, model: model) }.value
     }
 
-    /// A chat of that session open here is mid-turn, running agents, or waiting on the user.
     func busy(_ session: String) -> Bool {
         tabs.contains { tab in
             guard tab.agent == nil, let chat = tab.chat, chat.sessionId == session else { return false }
@@ -146,10 +126,6 @@ extension Workspace {
     }
 }
 
-/// A source's mode and effort in the target CLI's terms (chat-handoff.md §10), by the mode's
-/// rung on the ladder, so no CLI is named here: the same rung where the target has it, else the
-/// next one down (Full access → Full access, Approve for me → Auto where the model allows it,
-/// else Edit automatically); Plan stays Plan (a toggle or a mode).
 enum ImportMapping {
     static func settings(_ preview: HandoffPreview, into target: Provider, model: ModelOption?) -> ImportSettings? {
         guard let source = Registry.provider(preview.format) else { return nil }

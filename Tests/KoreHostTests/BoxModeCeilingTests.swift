@@ -6,13 +6,9 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// A past chat a Mac's Arsenal opens in a box's window (`history.open` with a ceiling): the box
-/// holds it under the caller's level from its CLI's first start, though its history ends in Full
-/// access. kore-host's own backends, on a stand-in CLI that plays such a history.
 @MainActor
 @Suite("box mode ceilings", .ownCeilings, .serialized)
 struct BoxModeCeilingTests {
-    /// Claude: each launch's arguments and each mode it's asked for; a message starts a turn.
     private static let claude = #"""
         #!/usr/bin/python3
         import json, os, sys
@@ -28,8 +24,6 @@ struct BoxModeCeilingTests {
             say({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {}}})
         """#
 
-    /// Codex's app-server: a thread whose rollout ends in `ROLLOUT`'s last `turn_context`; each
-    /// resume's and turn's sandbox and approval policy.
     private static let codex = #"""
         #!/usr/bin/python3
         import json, os, sys
@@ -68,7 +62,6 @@ struct BoxModeCeilingTests {
             cli: .init(executable: fake, environment: ["LOG": log.path, "HOME": rig.root.path, "CODEX_HOME": rig.root.path, "THREAD": session, "ROLLOUT": rollout.path])
         ]
         defer { CLIExecutable.standIns.value = [:] }
-        // Its history, ending in Full access (Claude's handed over as a fork's page: nothing under ~/.claude).
         let rows: [[String: JSONValue]] = [
             ["type": "user", "uuid": "u1", "sessionId": .string(session), "permissionMode": .string(full), "message": ["role": "user", "content": "go on"]],
             ["type": "assistant", "uuid": "a1", "sessionId": .string(session), "message": ["id": "m1", "role": "assistant", "content": [["type": "text", "text": "Done."]]]],
@@ -80,7 +73,6 @@ struct BoxModeCeilingTests {
             return ClaudeBackend(made)
         }
         rig.sessions[cli] = [SessionSummary(id: session, agent: provider.historyAgent, title: "Old plans", updated: .now)]
-        // As the Mac asks it for a caller in Manual.
         let args = ControlArgs(windowId: HostDaemon.windowID(rig.folder.path), title: "Old plans", provider: cli, sessionId: session, settings: ChatSettings(modeCeiling: 1))
         let result: LinkMessage.Result = await withCheckedContinuation { done in
             if let now = rig.host.apply(.control(.historyOpen, args), id: "o", control: .full, reply: { done.resume(returning: $0) }) { done.resume(returning: now) }

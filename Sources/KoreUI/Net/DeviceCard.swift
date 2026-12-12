@@ -3,32 +3,19 @@ import HostClient
 import KoreTrust
 import SwiftUI
 
-/// A device asking this Mac (frame B): a phone or box joining, a box's claim, a phone's new
-/// fingerprint key. The card shows Tailscale's facts about the node (its name, address, login,
-/// first seen), never only the name the device gives itself; a box's card adds its device code.
 package struct DeviceCardInfo: Equatable, Sendable {
-    /// "Pixel 9 wants to join", "Pixel 9: new fingerprint key".
     package var title: String
-    /// What Allow lets it do, one sentence.
     package var note: String
-    /// The Tailscale node's name, its address and login, and when it first knocked.
     package var node: String
     package var address: String
     package var login: String
     package var firstSeen: Date
     package var kind: DeviceRow.Kind
-    /// The name it gives itself ("Pixel 9"), for the timed-out card.
     package var name: String
-    /// A box's device id: its first 8 hex digits are the code `kore-host join` printed.
     package var device: UUID?
-    /// The record this phone replaces (reinstalled, or left): "Replaces Pixel 9 · last seen 2 h ago".
     package var replaces: String?
-    /// Its identity key: the card shows its print (`KeyPrint`), which the device shows too
-    /// (`kore-host join`, the phone's Join screen); a device can choose its id, not its key's hash.
     package var key: Data?
-    /// A box's claim: Allow takes the code `kore-host join` printed there, typed here (0.3.12).
-    package var asksCode = false
-    /// Facts in place of the node's (a service's card: what it sends to, from what, where).
+    var asksCode = false
     package var facts: [Fact]?
 
     package struct Fact: Equatable, Sendable {
@@ -53,7 +40,6 @@ package struct DeviceCardInfo: Equatable, Sendable {
         self.device = device
     }
 
-    /// A phone joining from the Add device window.
     package static func phone(name: String, node: String, address: String, login: String, firstSeen: Date, key: Data? = nil) -> DeviceCardInfo {
         var info = DeviceCardInfo(
             title: "\(name) wants to join", note: "Check the key matches the one on the phone. It could read your chats and send in them, within each chat's mode.",
@@ -62,7 +48,6 @@ package struct DeviceCardInfo: Equatable, Sendable {
         return info
     }
 
-    /// Another of the owner's Macs joining from its Add device window.
     package static func mac(name: String, node: String, address: String, login: String, firstSeen: Date, key: Data? = nil) -> DeviceCardInfo {
         var info = DeviceCardInfo(
             title: "\(name) wants to join", note: "Check the key matches the one on that Mac. It could move CLI logins to and from this Mac, and nothing else.",
@@ -71,8 +56,6 @@ package struct DeviceCardInfo: Equatable, Sendable {
         return info
     }
 
-    /// A box's claim (New box…, or a peer in the Welcome "+" list: `claim`, its join code typed
-    /// here), and a box waiting at a box (it only reads, as a box does on every box).
     package static func box(
         name: String, node: String, address: String, login: String, firstSeen: Date, device: UUID?, key: Data? = nil, claim: Bool = false
     ) -> DeviceCardInfo {
@@ -87,17 +70,14 @@ package struct DeviceCardInfo: Equatable, Sendable {
         return info
     }
 
-    /// "4829137051" from what was typed ("482 913 7051"), when it's the claim code's ten digits.
     package static func joinCode(_ typed: String) -> String? { ClaimCode.digits(typed) }
 
-    /// "7F3A 91C2": the device id's first 8 hex digits, in two groups to compare by eye.
     package var code: String? {
         guard let device else { return nil }
         let hex = device.uuidString.replacingOccurrences(of: "-", with: "").prefix(8).uppercased()  // not a short id
         return String(hex.prefix(4)) + " " + String(hex.suffix(4))
     }
 
-    /// "just now", "40 s ago", then as Devices says it.
     package static func seen(_ date: Date, now: Date) -> String {
         let seconds = now.timeIntervalSince(date)
         if seconds < 10 { return "just now" }
@@ -106,24 +86,16 @@ package struct DeviceCardInfo: Equatable, Sendable {
     }
 }
 
-/// The card's state: asking (Allow armed or not yet), or stopped waiting.
 @MainActor
 final class DeviceCardState: ObservableObject {
     @Published var armed = false
     @Published var stopped = false
-    /// A claim's join code as typed.
     @Published var code = ""
     let info: DeviceCardInfo
-    /// Allow does something: armed, and a claim's code is its ten digits.
     var allows: Bool { armed && (!info.asksCode || DeviceCardInfo.joinCode(code) != nil) }
     init(_ info: DeviceCardInfo) { self.info = info }
 }
 
-/// The card. Deny is the default (Return and Esc). Allow takes the mouse only (it never takes
-/// focus, so no key can press it) and only once the card has been up a second, counted again
-/// whenever the card takes the keys back; until then it's drawn in tertiary and does nothing
-/// (no timer or words: the colour coming up is the only cue). Stopped waiting, the facts and
-/// Allow go and Close is the one button.
 struct DeviceCardView: View {
     @ObservedObject var state: DeviceCardState
     let answer: @MainActor (Bool) -> Void
@@ -247,9 +219,6 @@ extension DeviceRow.Kind {
     }
 }
 
-/// The card's floating panel: over the front window, outside any one window (a device can knock
-/// while Kore is in the background). It comes forward but takes the keys only while Kore is
-/// frontmost: a phone knocking never pulls focus from another app.
 @MainActor
 package enum DeviceCardPanel {
     private static var panel: NSPanel?
@@ -257,26 +226,19 @@ package enum DeviceCardPanel {
     private static var arming: Task<Void, Never>?
     private static var closing: Task<Void, Never>?
     private static var keyWatch: NSObjectProtocol?
-    /// How long Allow waits (UX pass: 1 s).
-    package static var allowDelay: Duration = Size.Link.deviceAllowDelay
+    static var allowDelay: Duration = Size.Link.deviceAllowDelay
 
-    /// A unit test's process (`swift test`): no card ever goes on the screen there (2026-12-07: a
-    /// test's close card reached the owner's). Storylines draw theirs as before.
-    package static let inUnitTest: Bool = {
+    static let inUnitTest: Bool = {
         let process = ProcessInfo.processInfo.processName
         return process == "xctest" || process.hasPrefix("swiftpm-testing-helper") || Bundle.main.bundlePath.hasSuffix(".xctest")
             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }()
-    /// The cards a unit test asked to show, each denied at once: test rigs check it stays empty
-    /// (their cards go to an asker of their own).
-    package internal(set) static var refusedInTests: [String] = []
+    static var refusedInTests: [String] = []
 
-    /// Shows a card, answered once.
     package static func show(_ info: DeviceCardInfo, answer: @escaping (Bool) -> Void) {
         show(info) { allow, _ in answer(allow) }
     }
 
-    /// Shows a card, answered once, with the claim code typed on it (empty for other cards).
     package static func show(_ info: DeviceCardInfo, coded answer: @escaping (Bool, String) -> Void) {
         if inUnitTest {
             refusedInTests.append(info.title)
@@ -302,7 +264,6 @@ package enum DeviceCardPanel {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.level = .floating
-        // It stays until it's answered: a click elsewhere can't leave a device waiting unseen.
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.contentView = host
@@ -311,7 +272,6 @@ package enum DeviceCardPanel {
         panel.setFrameOrigin(NSPoint(x: base.midX - size.width / 2, y: base.midY - size.height / 2))
         self.panel = panel
         self.state = state
-        // Each time the card takes the keys (again), Allow waits its second anew.
         keyWatch = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: panel, queue: .main) { _ in
             MainActor.assumeIsolated { arm() }
         }
@@ -331,8 +291,6 @@ package enum DeviceCardPanel {
         }
     }
 
-    /// The device stopped waiting (the Add window ended, it gave up) before an answer: the card
-    /// stays so it doesn't vanish under the pointer, says so, and closes on its own after 5 s.
     package static func stopWaiting() {
         guard let state, !state.stopped else { return close() }
         arming?.cancel()
@@ -363,12 +321,9 @@ package enum DeviceCardPanel {
         state = nil
     }
 
-    /// Storylines: types `code` into the claim card's field, as a person would.
     package static func type(_ code: String) { state?.code = code }
 
-    /// A card is up (asking or stopped).
     package static var isOpen: Bool { panel != nil }
-    /// It's asking, Allow armed.
     package static var armed: Bool { state?.armed == true }
     package static var stopped: Bool { state?.stopped == true }
 

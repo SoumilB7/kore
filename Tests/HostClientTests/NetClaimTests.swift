@@ -7,9 +7,6 @@ import Testing
 
 @testable import HostClient
 
-/// Claiming a box over the tailnet (G15): learn its device and key from its challenge, then on
-/// Allow pin it and claim it, only while `kore-host join`'s window is open and only a node of
-/// this Mac's own user. The box is a `FakeNetBox` over socketpairs.
 @Suite("net claim", .serialized, .timeLimit(.minutes(1)))
 struct NetClaimTests {
     struct Rig {
@@ -37,7 +34,6 @@ struct NetClaimTests {
 
         func finish() { try? FileManager.default.removeItem(at: root) }
 
-        /// What `kore-host join` prints on the box: its secret, then the check for its key.
         func code(_ secret: String = "482913") -> String { ClaimCode.printed(secret: secret, key: box.identity.publicKey) }
     }
 
@@ -74,9 +70,6 @@ struct NetClaimTests {
         #expect(owner.owner && owner.kind == .mac)
     }
 
-    /// A box that already trusts this Mac (allowed there by `kore-host devices allow` once the
-    /// Mac's dial left it pending) answers the learning hello with its welcome: that's the box's
-    /// device and key, and its pin follows (mybox, 2026-11-29: "unreachable(protocol)" instead).
     @Test func aBoxThatAllowedThisMacIsLearnedAndPinned() throws {
         let rig = Rig(window: nil)
         defer { rig.finish() }
@@ -97,8 +90,6 @@ struct NetClaimTests {
         #expect(try rig.mac.book.read().devices.isEmpty)
     }
 
-    /// RC4 (LS1-1): a code that isn't the one `kore-host join` printed claims nothing and pins
-    /// nothing, and says so in its own words.
     @Test func aWrongClaimCodeClaimsNothing() throws {
         let rig = Rig(window: true)
         defer { rig.finish() }
@@ -108,8 +99,6 @@ struct NetClaimTests {
         #expect(ClaimFailure.wrongCode.line == "the claim code didn't match · check kore-host join's and try again")
     }
 
-    /// N4-1: a code typed on a lookalike node's card (the real box's code, checked against the
-    /// lookalike's key) never leaves this Mac: no dial, nothing pinned, and it says why.
     @Test func aCodeForAnotherKeyNeverLeavesTheMac() throws {
         let rig = Rig(window: true)
         defer { rig.finish() }
@@ -127,7 +116,6 @@ struct NetClaimTests {
         #expect(ClaimFailure.otherKey.line == "that code isn't for this key · check both against kore-host join")
     }
 
-    /// The code's check digits tie it to one key; spaces and dashes are typed freely.
     @Test func aClaimCodeFitsOnlyItsKey() {
         let key = SoftwareIdentity().publicKey, other = SoftwareIdentity().publicKey
         let code = ClaimCode.printed(secret: "482913", key: key)
@@ -135,7 +123,6 @@ struct NetClaimTests {
         #expect(ClaimCode.secret(ClaimCode.shown(code), key: key) == "482913")
         #expect(ClaimCode.secret(code.prefix(3) + "-" + code.dropFirst(3), key: key) == "482913")
         #expect(ClaimCode.shown(code).split(separator: " ").map(\.count) == [3, 3, 4])
-        // Another key: the check digits differ for nearly every secret (1 in 10 000 by chance).
         let misses = (0..<200).filter { n in
             let secret = String(format: "%06d", n * 4_999)
             return ClaimCode.secret(ClaimCode.printed(secret: secret, key: key), key: other) == nil

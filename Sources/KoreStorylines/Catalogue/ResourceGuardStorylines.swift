@@ -3,11 +3,6 @@ import KoreCore
 import KoreUI
 import src
 
-/// Kore's resource guard (scratch/resource-guard/PROPOSAL.md) on a made-up Mac about to run out of
-/// memory: the chat's model download (`python3 train.py`) grows 1.5 GB a minute while swap's room
-/// on the disk falls as fast. The guard ends that command's tree (recorded, never signalled), the
-/// turn stops, the chat says why in one ⚠ line, its tab shows ⚠ with "Stopped to keep the Mac
-/// running", and the next message carries one line telling the model, so it doesn't run it again.
 final class ResourceGuardStops: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {

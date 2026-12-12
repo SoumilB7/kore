@@ -3,18 +3,11 @@ import Foundation
 import KoreUI
 import src
 
-// The editor's controls no other storyline uses as a person does: the find bar's Aa, ab and .*
-// toggles, ⇧↩ and ⇧⌘1; the notice's Save, Close, Retry, Compare and Keep Mine; a file state's
-// button; the path row's segments and their menu; the "this turn" mark; and Quick Open's ↓ ↑
-// and a click on its row.
-
-/// Auto Save as the storyline sets it, put back when it ends.
 @MainActor private final class DriveAutoSave: StoryFinishing {
     private let original = FileAutoSave.shared.isEnabled
     func finish() { FileAutoSave.shared.isEnabled = original }
 }
 
-/// Files a storyline made unreadable or read-only, readable and writable again when it ends.
 @MainActor private final class DrivePermissions: StoryFinishing {
     var urls: [URL] = []
     func finish() {
@@ -22,19 +15,16 @@ import src
     }
 }
 
-/// Sets a file's permissions; the storyline's end makes it 0644 again.
 @MainActor private func drivePermissions(_ story: StoryContext, _ path: String, _ mode: Int) throws {
     let url = story.folder.appendingPathComponent(path)
     story.stash(DrivePermissions.self) { DrivePermissions() }.urls.append(url)
     try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
 }
 
-/// What a storyline noted to compare with later.
 @MainActor private final class DriveNoted {
     var path: String?
 }
 
-/// The find bar's Aa, ab and .* each change what matches, and back.
 final class DriveFilesFindToggles: EditorStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -66,7 +56,6 @@ final class DriveFilesFindToggles: EditorStoryline {
     }
 }
 
-/// ⇧↩ in the find field goes to the previous match; ⇧⌘1 replaces the current one.
 final class DriveFilesFindKeys: EditorStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -94,8 +83,6 @@ final class DriveFilesFindKeys: EditorStoryline {
     }
 }
 
-/// A file deleted on disk while it's open: the notice's Save writes it back; deleted again, its
-/// Close closes the tab.
 final class DriveFilesNoticeDeleted: EditorStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -120,7 +107,6 @@ final class DriveFilesNoticeDeleted: EditorStoryline {
     }
 }
 
-/// Auto Save can't write a read-only file: its notice's Retry saves once the file is writable.
 final class DriveFilesNoticeRetry: EditorStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -145,8 +131,6 @@ final class DriveFilesNoticeRetry: EditorStoryline {
     }
 }
 
-/// A file changed on disk under unsaved edits: Compare shows the two, Keep Mine keeps the edits
-/// and the next save writes them over the disk's.
 final class DriveFilesNoticeCompareKeep: EditorStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -178,7 +162,6 @@ final class DriveFilesNoticeCompareKeep: EditorStoryline {
     }
 }
 
-/// A file Kore can't read shows its state; Try Again reads it once it's readable.
 final class DriveFilesStateTryAgain: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -200,7 +183,6 @@ final class DriveFilesStateTryAgain: FilesStoryline {
     }
 }
 
-/// A path row segment opens its folder's menu; a file in it opens in the preview tab.
 final class DriveFilesCrumbMenu: EditorStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -217,7 +199,6 @@ final class DriveFilesCrumbMenu: EditorStoryline {
     }
 }
 
-/// A file the last turn wrote: its path row's "this turn" mark opens the turn's changes to it.
 final class DriveFilesTurnMark: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -237,7 +218,6 @@ final class DriveFilesTurnMark: ChatStoryline {
     }
 }
 
-/// Quick Open's ↓ moves its selection to the next file and ↑ back, for Return to open.
 final class DriveFilesQuickOpenKeys: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -276,7 +256,6 @@ final class DriveFilesQuickOpenKeys: FilesStoryline {
     }
 }
 
-/// A click on a Quick Open row opens its file.
 final class DriveFilesQuickOpenRow: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }

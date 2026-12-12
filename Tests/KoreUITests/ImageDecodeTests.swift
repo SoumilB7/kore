@@ -12,7 +12,6 @@ import UniformTypeIdentifiers
 struct ImageDecodeTests {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-decode-\(UUID().uuidString)")
 
-    /// A grey PNG of `side` × `side` zero pixels (a decompression bomb when large): tiny on disk.
     static func bomb(side: Int) -> Data {
         func be32(_ v: UInt32) -> Data { Data([UInt8(v >> 24), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)]) }
         let table: [UInt32] = (0..<256).map { n in (0..<8).reduce(UInt32(n)) { c, _ in c & 1 == 1 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 } }
@@ -20,7 +19,6 @@ struct ImageDecodeTests {
             let body = Data(type.utf8) + data
             return be32(UInt32(data.count)) + body + be32(~body.reduce(UInt32.max) { table[Int(($0 ^ UInt32($1)) & 0xFF)] ^ ($0 >> 8) })
         }
-        // Deflated a row at a time, so making it never holds the pixels.
         let row = Data(count: side + 1)
         var deflated = Data()
         let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
@@ -50,7 +48,6 @@ struct ImageDecodeTests {
             + chunk("IDAT", idat) + chunk("IEND", Data())
     }
 
-    /// A `width` × `height` JPEG, EXIF-turned by `orientation`.
     static func jpeg(width: Int, height: Int, orientation: Int) -> Data {
         let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -73,12 +70,9 @@ struct ImageDecodeTests {
 
     @Test func sidesStayWithinTheCap() {
         #expect(ImageDecode.side(1024, of: CGSize(width: 6000, height: 6000)) == 1024)
-        // 20000² asks 400 MP: whole, it's held to 50 MP.
         #expect(ImageDecode.side(20000, of: CGSize(width: 20000, height: 20000)) == 7071)
         #expect(ImageDecode.side(65535, of: CGSize(width: 65535, height: 65535)) == 7071)
-        // Never past what it has.
         #expect(ImageDecode.side(99999, of: CGSize(width: 100, height: 50)) == 100)
-        // A long strip: its long side within the cap's area.
         #expect(ImageDecode.side(100_000, of: CGSize(width: 100_000, height: 1000)) == 70710)
     }
 
@@ -87,7 +81,6 @@ struct ImageDecodeTests {
         let image = try #require(picture.image(side: 1024))
         let cg = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
         #expect(max(cg.width, cg.height) == 1024)
-        // Drawn at its whole size in points, so layout and zoom are as for the whole picture.
         #expect(image.size == NSSize(width: 6000, height: 6000))
     }
 
@@ -96,7 +89,6 @@ struct ImageDecodeTests {
         #expect(picture.side(showing: 1000, backing: 2) == 2048)
         #expect(picture.side(showing: 1100, backing: 2) == 4096)
         #expect(picture.side(showing: 10, backing: 2) == 256)
-        // Past its own pixels: its own.
         #expect(picture.side(showing: 6000, backing: 2) == 6000)
         #expect(picture.fullSide == 6000)
     }
@@ -127,7 +119,6 @@ struct ImageDecodeTests {
         defer { board.releaseGlobally() }
         #expect(await MediaMenu.copyImage(.init(url: url), to: board))
         #expect(board.data(forType: .png) == data)
-        // 64 MP is past the cap: no TIFF made of it (the item offers the PNG's bytes alone).
         #expect(board.pasteboardItems?.first?.types == [.png])
     }
 
@@ -153,10 +144,6 @@ struct ImageDecodeTests {
         try Data(svg.utf8).write(to: url)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        // Measured as its own work, not the machine's: memory as the footprint's rise while the
-        // copy runs (drawn at the 50 MP cap alone, it rose 960 MB), and the drawing
-        // as this thread's CPU time (another suite's work or a busy machine doesn't count). A try
-        // another suite's spike spoiled is tried again, at most three times.
         var best = (rise: UInt64.max, cpu: Double.infinity)
         for _ in 0..<3 {
             let (copied, rise) = await footprintRise { await MediaMenu.copyImage(.init(url: url), to: board) }
@@ -170,7 +157,6 @@ struct ImageDecodeTests {
         }
         print("SVGCOPY 10000² SVG: draw CPU \(Int(best.cpu * 1000)) ms, copy +\(best.rise >> 20) MB")
         #expect(best.rise < 150 << 20)
-        // Capped it draws in about 15 ms; at the 50 MP cap alone, about 260 ms.
         #expect(best.cpu < 0.1)
         #expect(board.data(forType: NSPasteboard.PasteboardType(UTType.svg.identifier)) == Data(svg.utf8))
         let rep = try #require(board.data(forType: .tiff).flatMap(NSBitmapImageRep.init(data:)))
@@ -180,7 +166,6 @@ struct ImageDecodeTests {
     @Test @MainActor func theViewerOpensWithoutDecodingOnMain() throws {
         let attachment = src.Attachment(name: "Image", kind: .image, imageData: Self.bomb(side: 6000))
         let editor = try #require(ImageEditor(attachment, pending: false))
-        // A blank of its size until it's decoded for the view, off the main actor.
         #expect(editor.image.size == NSSize(width: 6000, height: 6000))
         #expect(editor.image.representations.isEmpty)
     }

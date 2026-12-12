@@ -6,13 +6,9 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// A past session the box never kept (opened from History, or run in a terminal on the box):
-/// it opens with its history, read without starting its CLI, and the CLI's own replay at its
-/// first start sends nothing again.
 @Suite("kore-host, past sessions read in", .serialized)
 @MainActor
 struct PastSessionTests {
-    /// The page each CLI's reader gives (the readers themselves are tested below).
     nonisolated static func page(_ provider: String) -> [ChatEvent] {
         [
             .userMessage(text: "Where were we on \(provider)?", attachments: [], id: "u1"),
@@ -59,12 +55,10 @@ struct PastSessionTests {
         let client = try await StreamClient(rig, grant: act)
         client.socket.send(.txOpen(chatId: hc.id, last: 60))
         try await entries(client, hc.id) { $0.contains { $0.text == "On the Slack bot." } }
-        // Read straight from the session: no CLI started, and the log and event stream hold it.
         #expect(!backend.calls.contains("start") && !hc.cliRunning)
         #expect(hc.entries.map(\.text).contains("Where were we on \(provider)?"))
         #expect(!hc.stream.isEmpty && !hc.neverLogged)
 
-        // A send starts the CLI, whose replay of the same history is the wake: nothing twice.
         backend.replay = Self.page(provider)
         let before = hc.entries.count
         #expect(rig.host.apply(.send(chatId: hc.id, text: "go on"), id: "s", control: .act) { _ in }?.ok == true)
@@ -76,7 +70,6 @@ struct PastSessionTests {
         #expect(try #require(rig.host.chat(hc.id)).entries.filter { $0.text == "On the Slack bot." }.count == 1, "the log keeps it once")
     }
 
-    /// A chat opened before the box read history in (as on mybox): its first `tx.open` reads it.
     @Test func anEmptyChatOnItsSessionReadsInAtOpen() async throws {
         let backend = StreamStandIn()
         let rig = try rig("claude", backend)
@@ -89,14 +82,12 @@ struct PastSessionTests {
         try await entries(client, hc.id) { $0.contains { $0.text == "On the Slack bot." } }
         #expect(!backend.calls.contains("start"))
 
-        // A chat with a log of its own, or a new one, is never read over.
         let fresh = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
         #expect(!fresh.neverLogged)
         rig.host.readInPast(hc)
         #expect(!hc.neverLogged)
     }
 
-    /// How often the reader was asked, from any thread.
     private final class Asked: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
@@ -104,8 +95,6 @@ struct PastSessionTests {
         func add() { lock.withLock { count += 1 } }
     }
 
-    /// A page that comes back with nothing isn't asked for at every open: again only after
-    /// `pastRetry`. A watch-only client never starts Codex's reader, and Claude's reads a file.
     @Test(arguments: ["claude", "codex"])
     func nothingReadIsntAskedAgainAtEachOpenNorByAWatcher(provider: String) async throws {
         let rig = try rig(provider, StreamStandIn())
@@ -132,23 +121,20 @@ struct PastSessionTests {
         #expect(asked.value == 2)
     }
 
-    // MARK: The readers
-
-    /// Claude's: the transcript's newest page as events, a long file read from its end.
     @Test func claudesReaderTakesTheNewestPageOfALongTranscript() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("past-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        // Past the size read from its end (`ClaudeTranscript.tailFrom`), with a compaction near
-        // the end: only what's after it is read.
-        func transcript(_ name: String, compactAt: Int?) throws -> URL {
+        func transcript(_ name: String, compactAt: Int?) throws -> (file: URL, compaction: UInt64?) {
             let file = dir.appendingPathComponent(name)
             var data = Data()
+            var compaction: UInt64?
             let filler = String(repeating: "x", count: 2000)
             var parent = "null"
             for i in 0..<3000 {
                 let user = "u\(i)", answer = "a\(i)"
                 if i == compactAt {
+                    compaction = UInt64(data.count)
                     data += Data((#"{"type":"system","subtype":"compact_boundary","uuid":"c\#(i)","parentUuid":null,"logicalParentUuid":\#(parent),"timestamp":"2026-11-20T10:00:00.000Z","content":"Conversation compacted"}"# + "\n").utf8)
                     parent = "\"c\(i)\""
                 }
@@ -158,30 +144,38 @@ struct PastSessionTests {
             }
             try data.write(to: file)
             #expect(ClaudeHistory.size(of: file) > ClaudeTranscript.tailFrom)
-            return file
+            return (file, compaction)
         }
         func answers(_ page: PastPage) -> [String] {
             page.events.compactMap { if case .text(_, .answer, let text, _) = $0 { text } else { nil } }
         }
-        // No compaction: its newest turns only.
-        let plain = try transcript("plain.jsonl", compactAt: nil)
-        var began = ContinuousClock.now
+        let plain = try transcript("plain.jsonl", compactAt: nil).file
         let newest = try #require(await PastPage.claude(ClaudeTranscript(file: plain), id: "s", folder: dir))
-        let plainTook = ContinuousClock.now - began
         #expect(answers(newest) == (2990..<3000).map { "answer \($0)" })
         #expect(newest.more, "earlier history stays to be read")
-        // A compaction near the end: read back to it, from the end of the file.
-        let compacted = try transcript("compacted.jsonl", compactAt: 2980)
-        began = ContinuousClock.now
-        let tail = try #require(await PastPage.claude(ClaudeTranscript(file: compacted), id: "s", folder: dir))
-        let tailTook = ContinuousClock.now - began
+        let whole = Self.cpu {
+            let reader = ClaudeTranscript(file: plain)
+            _ = reader.latest()
+            _ = reader.page(userTurns: PastPage.claudeTurns)
+        }
+        #expect(whole < .seconds(2), "12 MB read whole: \(whole) of CPU")
+        let (compacted, compaction) = try transcript("compacted.jsonl", compactAt: 2980)
+        let reader = ClaudeTranscript(file: compacted)
+        let tail = try #require(await PastPage.claude(reader, id: "s", folder: dir))
         #expect(answers(tail).last == "answer 2999" && !answers(tail).contains("answer 2979"))
         #expect(tail.more)
-        #expect(plainTook < .seconds(2) && tailTook < .milliseconds(500), "12 MB: \(plainTook), from its end: \(tailTook)")
-        print("past page read: 12 MB whole \(plainTook), from its end \(tailTook)")
+        #expect(reader.length == 0, "the page came from the end: nothing was indexed")
+        let latest = try #require(ClaudeTranscript(file: compacted).latest())
+        #expect(latest.from == compaction && latest.end == ClaudeHistory.size(of: compacted), "read back to the compaction only")
+        print("past page read: 12 MB whole \(whole) of CPU, from its end \((latest.end - latest.from) >> 10) KB")
     }
 
-    /// Codex's: a page of turns as events.
+    nonisolated static func cpu(_ work: () -> Void) -> Duration {
+        let started = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        work()
+        return .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started))
+    }
+
     @Test func codexsReaderMakesEventsOfItsTurns() async throws {
         let turns: [JSONValue] = [
             [

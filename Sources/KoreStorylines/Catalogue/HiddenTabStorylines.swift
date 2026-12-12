@@ -2,18 +2,12 @@ import AppKit
 import KoreUI
 import src
 
-/// A long chat left mid-way up, then hidden under two other chats' tabs: a switch between those
-/// two leaves it out of drawing (none of its texts drawn again, none of its layers marked to draw,
-/// torn down or made anew), its rows kept as they were drawn; back, on its very first frame, the
-/// same row is at the same place (±2 pt) and drawn. Twice, so a tab hidden again after its return
-/// is left out again too.
 final class TabComesBackInPlace: Storyline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
 
     override func steps() -> [any Step] {
         [OpenFolder()] + TabComesBackDrawn.chat(1) + [
-            // Mid-way up: well away from both ends.
             Scroll(.answer(turn: TabComesBackDrawn.turns), to: .by(-6000)), WaitIdle(),
             NotePlace(),
         ] + TabComesBackDrawn.chat(2) + TabComesBackDrawn.chat(3) + [
@@ -22,8 +16,6 @@ final class TabComesBackInPlace: Storyline {
         ]
     }
 
-    /// The row the reader left in view, its top in the window, and how many layers its
-    /// transcript drew.
     @MainActor
     final class Left {
         var place: (id: StoryID, top: CGFloat)?
@@ -39,12 +31,10 @@ final class TabComesBackInPlace: Storyline {
         (layer.sublayers ?? []).reduce(into: [ObjectIdentifier(layer)]) { $0.formUnion(layerIDs($1)) }
     }
 
-    /// Its layers marked to draw at the next display.
     @MainActor static func marked(_ layer: CALayer) -> Int {
         (layer.needsDisplay() ? 1 : 0) + (layer.sublayers ?? []).reduce(0) { $0 + marked($1) }
     }
 
-    /// The active chat's place: its first message or answer in view.
     struct NotePlace: Step {
         var label: String { "Note the row in view and where it is" }
 
@@ -57,9 +47,6 @@ final class TabComesBackInPlace: Storyline {
         }
     }
 
-    /// A switch to tab `to`, laid out and drawn, with tab `hidden` under it all along: its
-    /// transcript is still in the window with its rows drawn, and the switch draws none of its
-    /// texts again, marks none of its layers to draw, and makes or drops none of them.
     struct SwitchOver: Step {
         let hidden: Int
         let to: Int
@@ -101,14 +88,11 @@ final class TabComesBackInPlace: Storyline {
         }
     }
 
-    /// Which text layers draw: SwiftUI draws each text into a layer of one class, whose
-    /// `draw(in:)` this wraps, once, to note the layer before drawing as before.
     @MainActor
     enum TextDraws {
         static var drawn: [ObjectIdentifier] = []
         private static var wrapped: AnyClass?
 
-        /// Wraps the draws of the text layers under `root`: false when it has none.
         static func watch(_ root: CALayer) -> Bool {
             guard let layer = first(under: root), let cls = object_getClass(layer) else { return false }
             if wrapped === cls { return true }
@@ -131,8 +115,6 @@ final class TabComesBackInPlace: Storyline {
         }
     }
 
-    /// Shows the tab, lays the window out and draws it once: that first frame has the tab's
-    /// transcript visible, the noted row drawn in view, at the place it was left.
     struct ShowFirstFrame: Step {
         let tab: Int
         var label: String { "Show tab \(tab): its first frame drawn, the row where it was" }

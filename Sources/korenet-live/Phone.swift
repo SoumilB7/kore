@@ -1,7 +1,3 @@
-// korenet-live's J7: a second identity on the box with a lesser grant than this Mac's, as the
-// Android app joins it: a phone (read+ask). It dials from the suite's own tailnet node, enrolls
-// (the box leaves it pending), is allowed by an admin step, and links; then what only a full-grant
-// Mac may ask is asked by it, and each is refused. Restore removes it as it removes korenet-live.
 #if os(macOS)
 import Darwin
 import Foundation
@@ -19,7 +15,6 @@ final class BoxPhone: @unchecked Sendable {
     let raise = SoftwareIdentity()
     let folder: URL
 
-    /// What a dial needs: the tailnet, the box's address and WhoIs, this node's key, the box's record.
     struct Facts: @unchecked Sendable {
         var tailnet: any Tailnet
         var address: String
@@ -30,16 +25,12 @@ final class BoxPhone: @unchecked Sendable {
 
     init(folder: URL) { self.folder = folder }
 
-    /// How a session went: established or not, how it closed, and what the box said on it.
     struct Ran: Sendable {
         var up = false
         var closed: String?
         var messages: [[String: String]] = []
     }
 
-    /// One session (an enroll's when `enroll`): its handshake, the link's hello at the box's
-    /// challenge, `sends` once welcomed, then its messages until `done` holds of them or `within`
-    /// passes. Blocks: off the main actor.
     func dial(_ f: Facts, enroll: Bool, sends: [Data] = [], within: Double = 20, done: @escaping ([[String: String]]) -> Bool = { _ in false }) -> Ran {
         var ran = Ran()
         guard let fd = try? f.tailnet.dial(f.address, port: NetListener.port) else {
@@ -65,7 +56,6 @@ final class BoxPhone: @unchecked Sendable {
                 ran.closed = why
                 return ran
             }
-            // The link's own hello answers its challenge; the welcome is the link up.
             if session.established != nil, !helloed, ran.messages.contains(where: { $0["t"] == "challenge" }) {
                 helloed = true
                 try? session.send(HostWire.hello(build: "korenet-live"), queue: .interactive, stream: NetTransport.stream)
@@ -84,7 +74,6 @@ final class BoxPhone: @unchecked Sendable {
     }
 }
 
-/// The facts for the phone's dials, as this Mac's KoreNet knows the box.
 @MainActor func phoneFacts(_ live: Live, _ alias: String) -> BoxPhone.Facts? {
     guard let made = live.net.claimMac(), let mac = try? made(), let id = UUID(uuidString: alias),
         let box = (try? mac.book.record(id)) ?? nil, let nodeKey = live.net.status?.selfNode?.publicKey,
@@ -94,8 +83,6 @@ final class BoxPhone: @unchecked Sendable {
     return BoxPhone.Facts(tailnet: mac.tailnet, address: address, who: who, nodeKey: nodeKey, box: box)
 }
 
-/// GR1's asks: each a verb only a full grant's Mac may use, by its id (`keep` has none), and the
-/// audit kind the box logs when it refuses it.
 @MainActor func lesserAsks(macVersion: String) -> [(id: String?, kind: String, data: Data)] {
     var pipe = ControlArgs()
     pipe.argv = ["rsync", "--server", "--sender", "-logDtpre.iLsfxCIvu", ".", boxFolder + "/"]
@@ -111,7 +98,6 @@ final class BoxPhone: @unchecked Sendable {
     ]
 }
 
-/// What in an answer says the verb ran: a pty, a pipe's ticket, a job's output, an ok.
 func ranAnyway(_ said: [String: String]) -> String? {
     if said["ok"] == "true" { return "ok" }
     if said["ptyId"] != nil { return "a pty" }
@@ -125,8 +111,6 @@ func phoneCases(_ suite: Suite, _ live: Live, _ admin: Admin, alias: String, scr
     let phone = BoxPhone(folder: scratch)
     let bin = "~/.local/bin"
     let asks = lesserAsks(macVersion: macVersion)
-    // Two dials in all (the enroll's, then the link that asks everything), for the box's limit of
-    // a few connections a minute from one source.
     var asked: BoxPhone.Ran?
     var since = "", pid = ""
     await suite.run("J7a", "jobs", "a second identity, a phone: pending on the box, allowed there as read+ask, linked", owner: "Remote", within: 150) {
@@ -150,7 +134,6 @@ func phoneCases(_ suite: Suite, _ live: Live, _ admin: Admin, alias: String, scr
         guard ran.up else { return .fail("its link: closed \(ran.closed ?? "-")") }
         return .pass("allowed as \(grant), linked")
     }
-    /// What the phone was told for `id`.
     func answer(_ id: String) -> [String: String]? { asked?.messages.first { $0["id"] == id } }
     await suite.run("J7b", "jobs", "the phone's host.job (a tool install) is refused: setting a box up is a full-grant Mac's", owner: "Remote") {
         guard asked?.up == true else { return .skip("the phone isn't linked") }

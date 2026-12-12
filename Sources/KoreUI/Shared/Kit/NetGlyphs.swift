@@ -1,9 +1,5 @@
 import SwiftUI
 
-/// KoreNet's line glyphs (korenet-first-connect.html, frame F): one hue, stroke 1.35 on the
-/// 16-unit grid of the title row's icons, round caps. A box is two stacked units (not a cube, so
-/// it never reads as a package); the network is three nodes on a triangle (not a globe or Wi-Fi
-/// arcs, which already mean "internet").
 struct NetGlyph: View {
     enum Kind: Sendable {
         case mac, box, phone, net, plus, more, external, chevron, close, copy
@@ -17,7 +13,6 @@ struct NetGlyph: View {
         ZStack {
             NetGlyphShape(kind: kind, part: .main).stroke(style: StrokeStyle(lineWidth: Self.width(kind) * scale, lineCap: .round, lineJoin: .round))
             if kind == .box {
-                // The units' lights: a touch heavier than the outline.
                 NetGlyphShape(kind: kind, part: .lights).stroke(style: StrokeStyle(lineWidth: 1.7 * scale, lineCap: .round))
             }
         }
@@ -35,7 +30,6 @@ struct NetGlyph: View {
     }
 }
 
-/// A glyph's path on the 16-unit grid, scaled into its frame.
 struct NetGlyphShape: Shape {
     enum Part { case main, lights }
     let kind: NetGlyph.Kind
@@ -107,13 +101,9 @@ struct NetGlyphShape: Shape {
     }
 }
 
-/// The 6pt status dot, ringed in the colour of what it sits on (frame F): filled green for
-/// connected, filled accent for needs you, hollow for not set up, needs allow or Tailscale off,
-/// filled tertiary for offline.
 struct NetDot: View {
     enum Fill: Equatable, Sendable { case connected, needsYou, hollow, offline }
     let fill: Fill
-    /// What it sits on: its ring's colour (none in a row, where it stands alone).
     var on: Color?
 
     var body: some View {
@@ -138,7 +128,6 @@ struct NetDot: View {
 }
 
 extension NetDot.Fill {
-    /// What VoiceOver says for the dot (a row's name comes before it).
     var spoken: String {
         switch self {
         case .connected: "connected"
@@ -149,8 +138,6 @@ extension NetDot.Fill {
     }
 }
 
-/// The spinner beside a waiting line: a ring with one lit quarter, turning once a second while
-/// it's on screen (Reduce Motion: still).
 struct NetSpinner: View {
     @StateObject private var turned = Local(false)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -160,9 +147,6 @@ struct NetSpinner: View {
             Circle().stroke(Theme.Net.spinnerTrack, lineWidth: Size.Net.spinnerLine)
             Circle().trim(from: 0, to: 0.25).stroke(Theme.secondary, style: StrokeStyle(lineWidth: Size.Net.spinnerLine, lineCap: .round))
                 .rotationEffect(.degrees(turned.value ? 360 : 0))
-                // The endless turn is the arc's alone: started in a transaction of its own
-                // (`withAnimation`), it took the layout changes made with it too, and the rows of
-                // the Welcome's "+" list slid back and forth for as long as the list was open.
                 .animation(turned.value ? .linear(duration: 1).repeatForever(autoreverses: false) : nil, value: turned.value)
         }
         .frame(width: Size.Net.spinner, height: Size.Net.spinner)
@@ -174,8 +158,6 @@ struct NetSpinner: View {
     }
 }
 
-/// The card's and the sheet's buttons (24pt): plain, the accent one (the default, with its ↩
-/// hint), or a dimmed one that takes nothing.
 struct NetButtonStyle: ButtonStyle {
     enum Look { case plain, go, dim, danger }
     var look: Look = .plain

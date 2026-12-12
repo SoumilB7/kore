@@ -1,13 +1,6 @@
 import Foundation
 
-/// A name a device gives itself, read as a person reads it on an Allow card (0.3.12, LS1-4): a
-/// name with characters that change how it reads without showing (bidi overrides, zero-width
-/// ones), letters of two scripts mixed (a Cyrillic "а" in "Pixel"), or one that reads like
-/// another device's name here without being it ("Pixe1 9" beside "Pixel 9") is refused, never
-/// shown on a card. The same name exactly is a reinstall, and the card's key print tells them apart.
 package enum NameCheck {
-    /// Why a device naming itself `name` is refused beside `others` (the names held now); nil
-    /// when it's fine.
     package static func refusal(_ name: String, others: [String]) -> String? {
         if name.unicodeScalars.contains(where: hidden) { return "its name has hidden characters" }
         if mixedScripts(name) { return "its name mixes alphabets" }
@@ -16,7 +9,6 @@ package enum NameCheck {
         return nil
     }
 
-    /// Format characters (bidi controls, zero-width joiners and spaces) and controls.
     static func hidden(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {
         case .format, .control, .privateUse, .unassigned: true
@@ -36,13 +28,10 @@ package enum NameCheck {
         }
     }
 
-    /// Letters from more than one of Latin, Cyrillic and Greek.
     static func mixedScripts(_ name: String) -> Bool {
         Set(name.unicodeScalars.compactMap(script)).count > 1
     }
 
-    /// How the name reads: case and accents folded, lookalike letters and digits made one
-    /// (`0`/`о`/`ο` → o, `1`/`l`/`I`/`і` → l, `rn` → m …), spaces and punctuation dropped.
     static func skeleton(_ name: String) -> String {
         let folded = name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
         var out = ""

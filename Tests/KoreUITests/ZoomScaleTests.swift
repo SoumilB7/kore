@@ -3,8 +3,6 @@ import SwiftTerm
 import Testing
 @testable import KoreUI
 
-/// ⌘= / ⌘- / ⌘0 take the whole window: one level, its steps and limits, and the lengths that
-/// follow it (fonts, rows, the title row, the terminal's font) scale by it alike.
 @MainActor @Suite("Window zoom scale")
 struct ZoomScaleTests {
     @Test func stepsLimitsAndResetArePersisted() {
@@ -19,7 +17,6 @@ struct ZoomScaleTests {
         zoom.reset()
         #expect(zoom.scale == 1)
         #expect(writes.last == 1 && writes.count == 2 + 6 + 11 + 1)
-        // A saved level out of range comes back inside it; none saved is 100%.
         #expect(Zoom(saved: 9, persist: { _ in }).scale == Zoom.range.upperBound)
         #expect(Zoom(saved: 0, persist: { _ in }).scale == 1)
     }
@@ -29,7 +26,6 @@ struct ZoomScaleTests {
             #expect(abs(Zoom.pt(22, scale: scale) - 22 * scale) < 0.0001)
             let size = Zoom.pt(CGSize(width: 44, height: 28), scale: scale)
             #expect(abs(size.width - 44 * scale) < 0.0001 && abs(size.height - 28 * scale) < 0.0001)
-            // Rows and the text they hold grow together: the ratio row / font stays put.
             #expect(abs(Zoom.pt(22, scale: scale) / Zoom.pt(13, scale: scale) - 22 / 13) < 0.0001)
         }
         #expect(Zoom.pt(30, scale: 1) == 30)
@@ -41,7 +37,6 @@ struct ZoomScaleTests {
         #expect(abs(Zoom.titleRow(bar: 40, scale: 1.8) - 64) < 0.0001)
         #expect(Zoom.titleRow(bar: 40, scale: 0.8) == 40)
         #expect(Zoom.titleRow(bar: 28, scale: 0.7) == 28)
-        // The tabs fit the row at every level, with the 100% margin or more.
         for scale in stride(from: Zoom.range.lowerBound, through: Zoom.range.upperBound, by: Zoom.step) {
             #expect(Zoom.titleRow(bar: 40, scale: scale) - Zoom.pt(Zoom.tabBase, scale: scale) >= 10 - 0.0001)
         }

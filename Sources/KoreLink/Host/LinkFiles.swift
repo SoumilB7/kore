@@ -6,17 +6,12 @@ import LinkProtocol
 import src
 import UniformTypeIdentifiers
 
-/// Saving uploads where Kore keeps attachments, and reading a transcript's attachments for
-/// `blob.get`.
 @MainActor
 enum LinkFiles {
-    /// The most `blob.get` serves of one file, and how much each `blob.chunk` carries.
     nonisolated static let fullMax = 12 * 1024 * 1024
     static let piece = 512 * 1024
     nonisolated static let thumbSide = 320
 
-    /// An upload saved as an attachment: images as a PNG, as pasted images are; other files under
-    /// their own name, renamed when their bytes don't match what the name says.
     static func save(_ file: LinkUploads.File) -> URL? {
         if file.sniffed == .image { return Attachments.linkSaveImage(file.data) }
         var name = LinkUploads.safeName(file.name)
@@ -38,11 +33,11 @@ enum LinkFiles {
         }
     }
 
-    /// An attachment named by `ref` in `chat`'s transcript, as `variant`: a JPEG thumbnail of an
-    /// image, or the file's bytes. Only refs the transcript holds can be read.
-    /// The ref is found on the main actor; the file is read and a thumbnail made on Kore's I/O
-    /// queue (`FileBytes.off`), never here.
     static func read(_ chat: Chat, ref: String, variant: LinkMessage.Variant) async -> Result<(mime: String, data: Data), LinkUploads.Failure> {
+        if let picture = DraftPictures.named(ref, in: chat.attachments) {
+            let url = picture.url
+            return await FileBytes.off { load(url: url, data: nil, image: true, variant: variant) }
+        }
         let parts = ref.split(separator: "/")
         guard parts.count == 2, let index = Int(parts[1]),
             let entry = chat.transcript.entries.first(where: { $0.id.uuidString == parts[0] }),
@@ -53,8 +48,6 @@ enum LinkFiles {
         return await FileBytes.off { load(url: url, data: data, image: image, variant: variant) }
     }
 
-    /// Blocking: the file read no further than the answer can use (a thumbnail's picture up to
-    /// `FileCap.image`, else `fullMax`), by the opened file's own size (a link's target's).
     nonisolated static func load(url: URL?, data: Data?, image: Bool, variant: LinkMessage.Variant) -> Result<(mime: String, data: Data), LinkUploads.Failure> {
         let bytes: Data
         if let url {
@@ -82,7 +75,6 @@ enum LinkFiles {
         }
     }
 
-    /// A picture past `FileCap.thumbPixels` isn't decoded.
     nonisolated static func thumbnail(_ data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
             let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

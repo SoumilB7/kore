@@ -3,9 +3,7 @@ import Foundation
 import KoreCore
 import src
 
-/// A row of the @ menu: a file or folder of the chat's folder, a model, a skill, or another tab.
 struct AtItem: Identifiable, Equatable, Sendable {
-    /// The groups, in this order when nothing is typed.
     enum Kind: Int, CaseIterable, Sendable {
         case file, folder, model, skill, tab
 
@@ -29,7 +27,6 @@ struct AtItem: Identifiable, Equatable, Sendable {
             }
         }
 
-        /// Rows a group shows at most: the menu stays a few screens of rows on any folder.
         var cap: Int {
             switch self {
             case .file: 8
@@ -39,7 +36,6 @@ struct AtItem: Identifiable, Equatable, Sendable {
     }
 
     let kind: Kind
-    /// The relative path, the model's id, the skill's name, the tab's id.
     let key: String
     let label: String
     let detail: String
@@ -47,7 +43,6 @@ struct AtItem: Identifiable, Equatable, Sendable {
     var id: String { "\(kind.name):\(key)" }
 }
 
-/// What the @ menu searches, read on the main actor and ranked off it.
 struct AtCandidates: Sendable {
     struct Tab: Sendable {
         let id: String
@@ -56,7 +51,6 @@ struct AtCandidates: Sendable {
 
     var files: [String] = []
     var folders: [String] = []
-    /// Shown for a bare "@" in place of the folder's files.
     var recent: [String] = []
     var models: [ModelOption] = []
     var currentModel: String?
@@ -64,9 +58,6 @@ struct AtCandidates: Sendable {
     var tabs: [Tab] = []
 }
 
-/// One fuzzy search over every kind (`FuzzyMatch`, as quick open's): each kind's best rows,
-/// capped, and the kinds ordered by their best row. A bare "@" lists the recently opened files,
-/// the models, the skills and the tabs.
 enum AtRank {
     static func rank(_ query: String, _ candidates: AtCandidates) -> [AtItem] {
         let needle = Array(query.replacingOccurrences(of: " ", with: "").utf16)
@@ -91,7 +82,6 @@ enum AtRank {
             })
         let kept = groups.filter { !$0.isEmpty }
         guard !needle.isEmpty else { return kept.flatMap { $0 } }
-        // The kind with the best row first; equal ones in the kinds' own order.
         return kept.sorted { a, b in
             a[0].score != b[0].score ? a[0].score > b[0].score : a[0].kind.rawValue < b[0].kind.rawValue
         }.flatMap { $0 }
@@ -109,8 +99,6 @@ enum AtRank {
         best(kind, paths, needle, text: { [$0] }, make: make)
     }
 
-    /// The `kind.cap` best by score, kept as they come (a bounded insertion, no sort of every
-    /// match: a short query matches most of a big folder). Equal scores keep the list's order.
     private static func best<T>(
         _ kind: AtItem.Kind, _ list: [T], _ needle: [UInt16], text: (T) -> [String], make: (T, Int) -> AtItem
     ) -> [AtItem] {
@@ -128,7 +116,6 @@ enum AtRank {
         return top.map { make($0.item, $0.score) }
     }
 
-    /// Every folder that holds one of `files` (relative paths), each once, in the order met.
     static func folders(of files: [String]) -> [String] {
         var seen = Set<Substring>()
         var folders: [String] = []
@@ -145,9 +132,6 @@ enum AtRank {
     }
 }
 
-/// The @ menu's search for one composer: the chat folder's files (quick open's `FileIndex`),
-/// listed when the menu opens, and the ranked rows. Typing waits a moment before ranking, and
-/// ranks off the main thread, so a keystroke never waits for a big folder.
 @MainActor
 final class AtSearch: ObservableObject {
     @Published private(set) var results: [AtItem] = []
@@ -158,11 +142,8 @@ final class AtSearch: ObservableObject {
     private var listing: Task<Void, Never>?
     private var ranking: Task<Void, Never>?
     private var last: (query: String, candidates: AtCandidates)?
-    /// A keystroke's wait before ranking: the next one within it replaces it.
     static let debounce: Duration = .milliseconds(30)
 
-    /// A new "@": the rows of the last one go, and the folder is listed again (it may have
-    /// changed), the rows as they were found meanwhile.
     func open(_ folder: URL) {
         if !results.isEmpty { results = [] }
         if self.folder != folder {

@@ -1,8 +1,6 @@
 import AppKit
 import KoreUI
 
-/// A typed edit saves after the tab hides; an external edit wins over pending local text,
-/// and a permissions failure stays in the file's notice instead of opening a modal alert.
 final class AutoSaveEdits: EditorStoryline {
     override class var tags: Set<Tag> { [.editor, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -48,9 +46,6 @@ final class AutoSaveEdits: EditorStoryline {
     }
 }
 
-/// A new, empty file: the caret shows on its first line as it opens with the keyboard, and on
-/// a click (a Markdown file's source), before anything is typed. Typing then saves on its own,
-/// edit after edit, and Kore's own saves never read as a change on disk.
 final class EmptyFileCaret: FilesStoryline {
     override class var tags: Set<Tag> { [.editor] }
     static let opened = "notes.txt"

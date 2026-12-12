@@ -2,9 +2,6 @@ import AppKit
 import KoreCore
 import SwiftUI
 
-/// The edited cell's source (design §1a, edit mode): a text view in the editor's colours that
-/// grows with its lines, with VS Code's notebook keys. Only the cell in edit mode has one; every
-/// other cell shows its source as text (`NotebookSource`), so a long notebook stays light.
 struct NotebookCellEditor: NSViewRepresentable {
     let id: String
     let text: String
@@ -43,7 +40,6 @@ struct NotebookCellEditor: NSViewRepresentable {
             view.setUp()
             view.recolor()
         }
-        // An outside change (undo of a delete, Source edits): the text follows.
         if view.string != text, !view.hasMarkedText() { view.setText(text) }
     }
 
@@ -55,8 +51,6 @@ struct NotebookCellEditor: NSViewRepresentable {
     }
 }
 
-/// The edited cell's well: its lines don't wrap (as the other cells', design `pre`), a long one
-/// scrolls sideways inside the well; a mostly vertical wheel turn goes on to the notebook.
 final class NotebookEditorScroll: NSScrollView {
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -77,7 +71,6 @@ final class NotebookEditorScroll: NSScrollView {
     }
 }
 
-/// The text view of the edited cell.
 final class NotebookTextView: NSTextView {
     var cell = ""
     weak var notebook: NotebookEditor?
@@ -85,7 +78,6 @@ final class NotebookTextView: NSTextView {
     var zoom: CGFloat = 1
     private var coloring = false
 
-    /// A text view on TextKit 1 (its line fragments number the lines).
     static func make() -> NotebookTextView {
         let storage = NSTextStorage()
         let layout = NSLayoutManager()
@@ -108,7 +100,6 @@ final class NotebookTextView: NSTextView {
         isGrammarCheckingEnabled = false
         smartInsertDeleteEnabled = false
         drawsBackground = false
-        // Grows sideways with its longest line inside its scroll view; never wraps.
         isVerticallyResizable = true
         isHorizontallyResizable = true
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -141,7 +132,6 @@ final class NotebookTextView: NSTextView {
         selectedRanges = selection.map { NSValue(range: NSRange(location: min($0.rangeValue.location, length), length: 0)) }
     }
 
-    /// The editor's colours over the whole cell (cells are short; long ones stay plain).
     @MainActor func recolor() {
         guard let storage = textStorage, !coloring else { return }
         coloring = true
@@ -152,7 +142,6 @@ final class NotebookTextView: NSTextView {
         storage.beginEditing()
         storage.setAttributes(base, range: whole)
         if SyntaxText.fits(storage.string) {
-            // The editor's colours, run by run (SwiftUI colours, so each is made an AppKit one).
             let colored = SyntaxText.attributed(storage.string, language)
             var at = 0
             for run in colored.runs {
@@ -166,12 +155,10 @@ final class NotebookTextView: NSTextView {
         storage.endEditing()
     }
 
-    /// Its lines' height (they don't wrap).
     func height() -> CGFloat {
         let line = Size.Notebook.line * zoom
         guard let container = textContainer, let layout = layoutManager else { return line }
         layout.ensureLayout(for: container)
-        // The used rect holds the empty line after a last newline too.
         return max(line, ceil(layout.usedRect(for: container).height))
     }
 
@@ -194,8 +181,6 @@ final class NotebookTextView: NSTextView {
         }
         return took
     }
-
-    // MARK: Keys (design §6, both modes)
 
     override func keyDown(with event: NSEvent) {
         let handled = MainActor.assumeIsolated { handle(event) }
@@ -221,7 +206,6 @@ final class NotebookTextView: NSTextView {
         case (125, .option):
             notebook.move(1)
         case (126, []) where caretLine == 0 && !hasSelection:
-            // Past the first line: the cell above, as VS Code does.
             return notebook.editNeighbour(cell, by: -1, atEnd: true)
         case (125, []) where caretLine == lineCount - 1 && !hasSelection:
             return notebook.editNeighbour(cell, by: 1, atEnd: false)
@@ -250,7 +234,6 @@ final class NotebookTextView: NSTextView {
         string.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
     }
 
-    /// Return keeps the line's indent, and adds one after a line ending in ":" (Python).
     override func insertNewline(_ sender: Any?) {
         let text = string as NSString
         let at = selectedRange().location

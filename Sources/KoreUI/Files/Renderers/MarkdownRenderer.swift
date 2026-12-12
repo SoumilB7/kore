@@ -2,8 +2,6 @@ import AppKit
 import KoreCore
 import SwiftUI
 
-/// Markdown files as the transcript shows replies (`MarkdownView`), in the reading column
-/// (look §2). Links to other files open them in a preview tab; images load from the folder.
 enum MarkdownRenderer: FileRenderer {
     static let id = "markdown"
     static let hasRaw = true
@@ -17,7 +15,6 @@ enum MarkdownRenderer: FileRenderer {
     }
 }
 
-/// A Markdown tab's file as last read, and where the reader was in it.
 @MainActor final class MarkdownState: PlacedRenderer {
     var segments: (token: Int, value: [MarkdownSegment])? {
         didSet {
@@ -26,11 +23,8 @@ enum MarkdownRenderer: FileRenderer {
         }
     }
     let place = RowPlace()
-    /// One text selection over the whole file, as the transcript has: across runs, by word or
-    /// paragraph, ⌘A and ⌘C (as markdown).
     let runs = MarkdownRuns()
     lazy var selection = TranscriptSelection(store: runs)
-    /// The file's Mermaid blocks, by run, kept as the column scrolls them away and back.
     private(set) var diagrams: [Int: DiagramPage] = [:]
 
     func diagram(_ run: Int) -> DiagramPage {
@@ -41,7 +35,6 @@ enum MarkdownRenderer: FileRenderer {
     }
 }
 
-/// A Markdown file's runs as the rows of its selection: an id each, copied from their source.
 @MainActor final class MarkdownRuns: SelectionSource {
     private(set) var ids: [UUID] = []
     private var segments: [MarkdownSegment] = []
@@ -68,7 +61,6 @@ enum MarkdownRenderer: FileRenderer {
                 let clip = Clip(lo: i == s ? start : nil, hi: i == e ? end : nil)
                 let part = SelectionCopy.markdownText(text[...], clip)
                 return part.isEmpty ? nil : part
-            // An image has no text to end in: inside the range, it's taken whole.
             case .image(let source, let alt): return "![\(alt)](\(source))"
             case .diagram(let source): return "```mermaid\n\(source)\n```"
             }
@@ -87,7 +79,6 @@ private struct MarkdownFileView: View {
         self.context = context
         let state = context.memory.state { MarkdownState() }
         self.state = state
-        // Read already for this revision: shown at once, at its place.
         let kept = state.segments.flatMap { $0.token == context.reloadToken ? $0.value : nil }
         _loaded = StateObject(wrappedValue: Local(kept.map { .ready($0) } ?? .loading))
     }
@@ -117,8 +108,6 @@ private struct MarkdownFileView: View {
                     .padding(.top, Layout.Renderer.columnTop)
                     .padding(.bottom, Layout.Renderer.columnBottom)
                     .frame(maxWidth: ChatColumn.window.maxWidth, alignment: .leading)
-                    // The transcript's selection: texts report in this space, and the responder
-                    // at its corner follows the pointer and takes ⌘A / ⌘C.
                     .background(alignment: .topLeading) {
                         SelectionResponder(selection: state.selection, hidden: false, openLink: follow, onReady: focus)
                             .frame(width: Stroke.hairline, height: Stroke.hairline)
@@ -153,8 +142,6 @@ private struct MarkdownFileView: View {
         }
     }
 
-    /// The keyboard request belongs to the attached responder, after Quick Open's field
-    /// has left. A tab/renderer switch before that frame completes cannot take the keys.
     private func focus(_ view: SelectionResponderView) {
         let takeFocus = context.takeFocus
         afterThisFrame { [weak view] in
@@ -165,8 +152,6 @@ private struct MarkdownFileView: View {
         }
     }
 
-    /// A link clicked in the preview's text (or its keyboard's ↩): `SafeOpen`'s, from the
-    /// file's own folder; a bare `#anchor` does nothing.
     private func follow(_ url: URL) { context.follow(url, base) }
 
     private func open(_ url: URL) -> OpenURLAction.Result {
@@ -175,8 +160,6 @@ private struct MarkdownFileView: View {
     }
 }
 
-/// A run of a markdown file that renders on its own, so a long file lays out lazily: text
-/// between top-level breaks, a standalone image line, or a ```mermaid block.
 struct MarkdownSegment: Identifiable, Sendable {
     enum Kind: Sendable {
         case text(String)
@@ -187,8 +170,6 @@ struct MarkdownSegment: Identifiable, Sendable {
     let id: Int
     let kind: Kind
 
-    /// A run ends at a blank line once it's this long, when the next line starts a new
-    /// top-level block (not a list item, a continuation or a table row).
     static let runLines = 40
 
     static func split(_ text: String) -> [MarkdownSegment] {
@@ -247,7 +228,6 @@ struct MarkdownSegment: Identifiable, Sendable {
             }
             run.append(line)
         }
-        // An unclosed block runs to the end, as Markdown has it.
         if let open = diagram {
             segments.append(MarkdownSegment(id: segments.count, kind: .diagram(open.lines.joined(separator: "\n"))))
         }
@@ -265,13 +245,11 @@ struct MarkdownSegment: Identifiable, Sendable {
         return true
     }
 
-    /// `![alt](src)` or `<img src="…" alt="…">` alone on its line.
     static func standaloneImage(_ line: Substring) -> (source: String, alt: String)? {
         let s = line.trimmingCharacters(in: .whitespaces)
         if s.hasPrefix("!["), s.hasSuffix(")"), let close = s.range(of: "](") {
             let alt = String(s[s.index(s.startIndex, offsetBy: 2)..<close.lowerBound])
             var source = String(s[close.upperBound..<s.index(before: s.endIndex)])
-            // `src "title"`
             if let space = source.firstIndex(of: " ") { source = String(source[..<space]) }
             source = source.trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
             return source.isEmpty || alt.contains("]") ? nil : (source, alt)
@@ -294,21 +272,16 @@ struct MarkdownSegment: Identifiable, Sendable {
     }
 }
 
-/// An image from the folder, fitted to the column and never scaled up; anything remote shows
-/// its alt text instead.
 private struct MarkdownImage: View {
     let source: String
     let alt: String
     let base: URL
-    /// The window's folder: a picture on this Mac is shown only from inside it, or beside the
-    /// Markdown file, by its real path (a link or `..` can't reach past them).
     let folder: URL
 
     static func inside(_ url: URL, _ roots: [URL]) -> Bool {
         let path = realPath(url.path)
         return roots.contains { path.hasPrefix(realPath($0.path) + "/") }
     }
-    /// Where it's read from when not this Mac's disk (a box file's folder).
     var read: (@MainActor (URL) async -> Data?)? = nil
     @StateObject private var image = Local<NSImage?>(nil)
     @StateObject private var tried = Local(false)
@@ -325,16 +298,12 @@ private struct MarkdownImage: View {
             } else if tried.value, !alt.isEmpty {
                 Text(alt).font(TextStyle.label).foregroundStyle(Theme.tertiary)
             } else {
-                // Something on screen, so the load below runs.
                 Color.clear.frame(height: Stroke.hairline)
             }
         }
         .task(id: source) {
             defer { tried.value = true }
             guard let url = localURL else { return }
-            // Decoded off the main actor to a screen's width at most (its header can say any size:
-            // a small PNG can say 20000 × 20000); a file past `FileCap.image` isn't read, nor one
-            // outside the folder or the file's own.
             let side = ImageDecode.screenSide
             if let read {
                 guard let data = await read(url) else { return }
@@ -355,7 +324,6 @@ private struct MarkdownImage: View {
     }
 }
 
-/// A ```mermaid block drawn as a diagram, as tall as it draws.
 private struct MermaidBlock: View {
     let source: String
     let page: DiagramPage

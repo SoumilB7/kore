@@ -2,16 +2,12 @@ import Foundation
 import KoreCore
 import src
 
-/// A platform form's values that aren't secret (the credential choice, profile, region, project,
-/// key file's path, resource), kept for this run of Kore so reopening a form fills it in again.
-/// Secrets live in the form's view only, and are passed in as `Secrets` on Save.
 struct PlatformForm: Equatable {
     typealias Platform = ClaudeSettings.Platform
 
     var bedrock: ClaudeSettings.BedrockCredentials = .profile
     var profile: String?
     var region = ""
-    /// The region was typed: it no longer follows the profile.
     var regionEdited = false
     var accessKeyID = ""
     var vertex: ClaudeSettings.VertexCredentials = .gcloud
@@ -21,12 +17,9 @@ struct PlatformForm: Equatable {
     var keyFile: String?
     var resource = ""
     var profiles = AWSProfiles()
-    /// The secrets the saved settings already hold, by field: an empty field keeps them.
     var savedSecrets: Set<String> = []
-    /// The platforms filled in once; their values aren't reset on reopening.
     var seeded: Set<String> = []
 
-    /// What the form's secret fields hold, on Save.
     struct Secrets {
         var bedrockKey = ""
         var accessSecret = ""
@@ -34,15 +27,10 @@ struct PlatformForm: Equatable {
         var foundryKey = ""
     }
 
-    /// The fields that are secrets, by name.
     enum Secret: String, CaseIterable {
         case bedrockKey = "apikey", accessSecret = "secret", accessToken = "token", foundryKey = "foundrykey"
     }
 
-    // MARK: Filling in
-
-    /// Fills `platform`'s values from the saved settings (when they set it up), else the launch
-    /// environment and the CLIs' own files, the first time it opens in this run.
     mutating func seed(_ platform: Platform, settings: SettingsDocument, environment: [String: String], profiles: AWSProfiles) {
         let env = settings.object("env")
         let saved = ClaudeSettings.saved(in: settings)
@@ -100,22 +88,16 @@ struct PlatformForm: Equatable {
         }
     }
 
-    /// The profile picked: the region follows it until it's typed.
     mutating func pick(profile name: String) {
         profile = name
         if !regionEdited, let region = profiles.regions[name] { self.region = region }
     }
 
-    /// The key file picked: the project comes from it unless it was typed.
     mutating func pick(keyFile url: URL) {
         keyFile = url.path
         if !projectEdited, let project = vertexProject(keyFile: url) { self.project = project }
     }
 
-    // MARK: Saving
-
-    /// The setup Save writes, or nil while a required field is missing (Save stays off).
-    /// `saved`: the current settings' `env`, whose secrets an empty field keeps.
     func setup(_ platform: Platform, secrets: Secrets, saved env: SettingsDocument) -> ClaudeSettings.Setup? {
         let trim = { (text: String) in text.trimmingCharacters(in: .whitespacesAndNewlines) }
         let kept = { (secret: Secret, typed: String, key: String) -> String? in
@@ -158,7 +140,6 @@ struct PlatformForm: Equatable {
         }
     }
 
-    /// The footer: where Save puts what's typed. `keyTyped`: Foundry's key field holds one.
     func caption(_ platform: Platform, keyTyped: Bool) -> String {
         switch platform {
         case .bedrock: bedrock == .apiKey || bedrock == .accessKey ? AccountText.savedPlainSecret : AccountText.savedPlain
@@ -166,8 +147,6 @@ struct PlatformForm: Equatable {
         case .foundry: keyTyped || savedSecrets.contains(Secret.foundryKey.rawValue) ? AccountText.savedPlainSecret : AccountText.azure
         }
     }
-
-    // MARK: Words
 
     static func label(_ credentials: ClaudeSettings.BedrockCredentials) -> String {
         switch credentials {
@@ -203,8 +182,6 @@ struct PlatformForm: Equatable {
         }
     }
 
-    /// The form's rows as they read, for a storyline's checks: "Region: us-east-1"; a secret
-    /// reads "••••" when it holds something, never what. `filled`: the secret fields with text.
     func lines(_ platform: Platform, filled: Set<String>) -> [String] {
         let secret = { (field: Secret) in
             filled.contains(field.rawValue) ? "••••" : savedSecrets.contains(field.rawValue) ? "Unchanged" : ""

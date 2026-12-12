@@ -1,11 +1,3 @@
-// korenet-rig: the Mac end of scripts/tests/korenet-real. One scenario per run (Kore's objects
-// are process-wide, as in Kore.app): `korenet-rig <scenario>`; `korenet-rig list` names them.
-// Kore's real HostClient code (Set up, the upgrade, KoreNetSwitch, the box link) runs against
-// systemd boxes in Docker with real sshd and tailscaled, Kore's own tailnet is the real
-// kore-tailnet helper (built `-tags koretest`: its control server is Headscale's), and this
-// Mac's installed Tailscale is a userspace tailscaled. Faults are real: daemons stopped, iptables,
-// reboots, Headscale removing or expiring nodes. Prints one ✔/✘ line; the whole story goes to
-// $RIG_RUN/logs/<scenario>.log. Exit 0 when it passed.
 #if os(macOS)
 import Darwin
 import Foundation
@@ -22,7 +14,6 @@ final class Run {
     let kore: Kore
     private(set) var failures: [String] = []
     private(set) var notes: [String] = []
-    /// Steps that wait on the dialing/liveness work ("net-cases"), counted apart.
     private(set) var netCases: [String] = []
     let started = now()
 
@@ -39,7 +30,6 @@ final class Run {
         if !ok { failures.append(what + (detail().isEmpty ? "" : ": \(detail())")) }
     }
 
-    /// A step that waits on the dialing/liveness work: said, counted apart.
     func netCase(_ what: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
         if ok { return check(what, true) }
         say("  NETC \(what): \(detail())")
@@ -51,7 +41,6 @@ final class Run {
         say("  note \(line)")
     }
 
-    /// Waits until `condition` holds, at most `within` seconds; how long it took, or nil.
     @discardableResult
     func until(_ what: String, within: Double, every: Double = 0.2, _ condition: () async -> Bool) async -> Double? {
         let start = now()
@@ -67,7 +56,6 @@ final class Run {
         return nil
     }
 
-    /// `until`, failing the run when it doesn't hold in time (with the box's state then).
     @discardableResult
     func expect(_ what: String, within: Double, box: String? = nil, netCase: Bool = false, _ condition: () async -> Bool) async -> Bool {
         if await until(what, within: within, condition) != nil { return true }
@@ -75,8 +63,6 @@ final class Run {
         if netCase { self.netCase("\(what) within \(Int(within))s", false, state) } else { check("\(what) within \(Int(within))s", false, state) }
         return false
     }
-
-    // MARK: Pieces scenarios share
 
     func box(_ spec: BoxSpec) async -> Bool {
         if let why = await Boxes.create(spec, places: places) {
@@ -87,7 +73,6 @@ final class Run {
         return true
     }
 
-    /// Kore launches with KoreNet on; this Mac's tailnet is chosen and (Kore's own) signed in.
     func launch(installed: Bool) async -> Bool {
         if nodesBefore.isEmpty { await before() }
         if installed {
@@ -105,7 +90,6 @@ final class Run {
         }
     }
 
-    /// Set up from the box card; Ready, and Kore's tailnet there signed in.
     func setUp(_ alias: String) async -> Bool {
         let start = now()
         let status = await kore.addAndSetUp(alias)
@@ -116,14 +100,12 @@ final class Run {
         return ok
     }
 
-    /// A box's line is Ready now; a check either way.
     func expectReady(_ alias: String, _ what: String) -> Bool {
         let status = BoxList.shared.box(alias)?.status
         check(what, status == .ready, status.map { "\($0)" } ?? "not listed")
         return status == .ready
     }
 
-    /// The box's window opens; its link is up over KoreNet within `within`.
     func linkOnNet(_ alias: String, within: Double = 60, netCase: Bool = false) async -> Bool {
         kore.open(alias)
         return await expect("\(alias)'s link on KoreNet", within: within, box: alias, netCase: netCase) {
@@ -137,7 +119,6 @@ final class Run {
         return link.isOnline && link.route?.isNet == net
     }
 
-    /// A folder read and a chat call over the link as it is.
     func works(_ alias: String, _ via: String, within: Double = 20, home: String = "/home/kore") async {
         let listed = await bounded(within, or: false) { await self.kore.list(alias, home) }
         check("fs.list over \(via)", listed, listed ? "" : kore.describe(alias))
@@ -145,12 +126,10 @@ final class Run {
         check("chat.call over \(via)", called == nil, called ?? "")
     }
 
-    /// A round trip that answers within `seconds` (the link really carries it).
     func answers(_ alias: String, within seconds: Double = 8, home: String = "/home/kore") async -> Bool {
         await bounded(seconds, or: false) { await self.kore.list(alias, home) }
     }
 
-    /// `work`'s value, or `fallback` when it takes longer than `seconds` (it's left to finish).
     func bounded<T: Sendable>(_ seconds: Double, or fallback: T, _ work: @escaping @MainActor () async -> T) async -> T {
         let once = Once<T>()
         return await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
@@ -169,9 +148,6 @@ final class Run {
 
     func logRow(_ alias: String) { note("row: \(row(alias)) | mac: \(kore.macLine())") }
 
-    // MARK: The end
-
-    /// Each box's kore-host journal, into the log (the box side of the story).
     func journals() async {
         let ran = await docker("ps", "-a", "--filter", "label=com.kore.rig.scenario=\(name)", "--format", "{{.Names}}")
         for box in ran.out.split(whereSeparator: \.isNewline) {
@@ -181,9 +157,6 @@ final class Run {
         }
     }
 
-    // MARK: Proof
-
-    /// The tailnets as they are: Headscale's nodes, this Mac's tailscaled, each box's.
     func nodes() async -> String {
         var out = "# Headscale nodes (name, ips, online, expired)\n"
         for n in await Headscale.nodes() { out += "\(n.name)\t\(n.ips.joined(separator: ","))\tonline=\(n.online)\texpired=\(n.expired)\n" }
@@ -201,11 +174,8 @@ final class Run {
     private(set) var nodesBefore = ""
     func before() async { nodesBefore = await nodes() }
 
-    /// proof/<scenario>/: the commands, Kore's log, each box's log, the tailnets before and
-    /// after, the timings and the verdict.
     func writeProof(_ verdict: String) async {
         let dir = places.run.appendingPathComponent("proof/\(name)", isDirectory: true)
-        // run.sh's reset.txt (the clean slate before this run) stays beside the rest.
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         func put(_ file: String, _ text: String) { try? text.write(to: dir.appendingPathComponent(file), atomically: true, encoding: .utf8) }
         let commands = ranCommands.withLock { $0 }.map { String(format: "[%6.1fs] ", $0.at) + $0.line + ($0.count > 1 ? "   (×\($0.count))" : "") }
@@ -229,8 +199,6 @@ final class Run {
     func finish() async -> Never {
         let took = now() - started
         let verdict = failures.isEmpty ? String(format: "✔ %@ (%.0fs)", name, took) : String(format: "✘ %@ (%.0fs): %@", name, took, failures.joined(separator: "; "))
-        // The cleanup is the rig's, bounded: a stall there (run.sh resets everything before the
-        // next case) says so in the proof and never turns the case's verdict.
         let (verdictLine, ok, proofDir) = (verdict + (netCases.isEmpty ? "" : " · net-cases: " + netCases.joined(separator: "; ")), failures.isEmpty, places.run.appendingPathComponent("proof/\(name)"))
         Thread.detachNewThread {
             Thread.sleep(forTimeInterval: 90)
@@ -240,7 +208,6 @@ final class Run {
         }
         await writeProof(verdict + (netCases.isEmpty ? "" : "\nnet-cases (waits on the dialing/liveness work): " + netCases.joined(separator: "; ")))
         await journals()
-        // What's left of this run goes, whatever happened (RIG_KEEP=1: left for a look).
         if ProcessInfo.processInfo.environment["RIG_KEEP"] == "1" {
             print("kept: scenario \(name) (docker ps --filter label=com.kore.rig.scenario=\(name))")
             exit(failures.isEmpty ? 0 : 1)
@@ -264,7 +231,6 @@ final class Run {
     }
 }
 
-/// A continuation resumed once, by whichever comes first.
 final class Once<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<T, Never>?
@@ -277,8 +243,6 @@ final class Once<T: Sendable>: @unchecked Sendable {
         c?.resume(returning: value)
     }
 }
-
-// MARK: Scenarios
 
 let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Void)] = [
     ("plain-ssh", "plain SSH over the LAN to a box with no Tailscale → Set up → its own tailnet signs in → the link moves to KoreNet; SSH stays a route", plainSSH),
@@ -350,23 +314,18 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
 
 @MainActor func blocked(_ r: Run) async {
     guard await plainBox(r, "b5", port: 22105) else { return }
-    // SSH blocked (not the box's own loopback).
     _ = await Boxes.exec("b5", "iptables -I INPUT -p tcp --dport 22 ! -i lo -j DROP")
     await r.works("b5", "KoreNet with SSH blocked")
     _ = await Boxes.exec("b5", "iptables -D INPUT -p tcp --dport 22 ! -i lo -j DROP")
-    // KoreNet blocked: the box's tailnet (DERP through its forward, and UDP) cut.
     _ = await Boxes.exec("b5", "systemctl stop rig-forward; iptables -I OUTPUT -p udp ! --dport 53 -j DROP; iptables -I INPUT -p udp ! --sport 53 -j DROP; ss -K dport = 13340 >/dev/null 2>&1; ss -K sport = 13340 >/dev/null 2>&1; true")
-    // The window on screen, nothing asked: its beat notices the dead tailnet and SSH takes over.
     let t0 = now()
     await r.expect("b5's link falls back to SSH by itself (window on screen) and answers", within: 20, box: "b5", netCase: true) {
         r.onRoute("b5", net: false)
     }
     r.note(String(format: "fell back to SSH in %.1fs (window on screen, nothing asked)", now() - t0))
     r.check("b5 answers over SSH", await r.answers("b5"))
-    // KoreNet back: the link moves back by itself (its hold, ≤ 30 s).
     _ = await Boxes.exec("b5", "iptables -F; systemctl start rig-forward")
     await r.expect("b5's link back on KoreNet by itself", within: 60, box: "b5", netCase: true) { r.onRoute("b5", net: true) }
-    // Off screen: nothing runs; the first command on a dead tailnet notices it (watchdog + probe).
     r.kore.show("b5", false)
     _ = await Boxes.exec("b5", "systemctl stop rig-forward; iptables -I OUTPUT -p udp ! --dport 53 -j DROP; iptables -I INPUT -p udp ! --sport 53 -j DROP; ss -K dport = 13340 >/dev/null 2>&1; ss -K sport = 13340 >/dev/null 2>&1; true")
     let t1 = now()
@@ -377,7 +336,6 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     r.note(String(format: "first command noticed it and fell back to SSH in %.1fs (window off screen)", now() - t1))
     _ = await first.value
     r.kore.show("b5", true)
-    // Both blocked: a clear state, never "Reconnecting…" for good.
     _ = await Boxes.exec("b5", "iptables -I INPUT -p tcp --dport 22 ! -i lo -j DROP")
     r.kore.link("b5")?.probe("rig")
     await r.expect("b5 with both routes blocked: offline, said plainly", within: 120, box: "b5", netCase: true) {
@@ -389,7 +347,6 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     await r.expect("b5 back once both are open", within: 120, box: "b5", netCase: true) { await r.answers("b5") }
 }
 
-/// The box's user has linger, as `sudo loginctl enable-linger` leaves it.
 @MainActor func linger(_ box: String, user: String = "kore") async { _ = await Boxes.exec(box, "loginctl enable-linger \(user)") }
 
 @MainActor func rebootBox(_ box: String) async -> Bool {
@@ -398,9 +355,6 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     return ran.ok
 }
 
-/// 0.3.10: the box's `bye restart` went down with its tailnet (kore-tailnet stopped, then exit,
-/// before the bye crossed), so the Mac found the link dead by probe, relinked over SSH and moved
-/// back ~30 s later. Now the bye goes first: the Mac's restart path, KoreNet straight back.
 @MainActor func hostRestart(_ r: Run) async {
     guard await plainBox(r, "b25", port: 22125, lingerOn: true) else { return }
     await r.works("b25", "KoreNet before the restart")
@@ -408,7 +362,6 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     let t0 = now()
     let ran = await Boxes.exec("b25", "XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user restart kore-host", user: "kore")
     r.check("kore-host restarted by systemd", ran.ok, ran.out)
-    // Watched every 100 ms until it's back: the reason the link ended, and any time on SSH.
     var heard: [String] = []
     var onSSH = false
     var back: Double?
@@ -463,9 +416,6 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     r.note("b7 journal: " + j.out.replacingOccurrences(of: "\n", with: " | "))
 }
 
-/// The row's "Sign in" pressed: the box's own page (from its `net.node`) opened. The page
-/// reaches the row in `net.node` over a link that works: one whose tailnet node is gone moves to
-/// SSH first (the removal heard on the bus, then a probe).
 @MainActor func signInFromRow(_ r: Run, _ box: String, within: Double = 60) async -> Bool {
     await r.expect("\(box)'s row offers its Kore's tailnet sign-in page", within: within, box: box) {
         r.kore.picture().devices.contains { [box, HostConnection.current(box), r.kore.entry(box)?.id.raw].compactMap { $0 }.contains($0.id) && $0.ownPage != nil }
@@ -483,14 +433,11 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
         (await Boxes.exec("b8", "cat /home/kore/.local/state/kore-host/tailnet-own.json")).out.contains("unreadable")
     }
     r.logRow("b8")
-    // The link's over SSH meanwhile (the box isn't on any tailnet): its row says sign in.
     guard await signInFromRow(r, "b8", within: 90) else { return }
     await r.expect("b8 back on KoreNet after its sign-in, answering", within: 90, box: "b8", netCase: true) {
         if !r.onRoute("b8", net: true) { return false }
         return await r.answers("b8")
     }
-    // Its old node's key was in the state that can't be opened: it can't sign out, so it stays
-    // (offline) for the owner to remove; the new one carries the box.
     let b8nodes = await Headscale.nodes().filter { $0.name.hasPrefix("b8-kore") }
     r.check("a new b8-kore node online, the old one offline", b8nodes.count == 2 && b8nodes.filter(\.online).count == 1, "\(b8nodes.map { "\($0.name) online=\($0.online)" })")
 }
@@ -518,11 +465,7 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     guard await r.setUp("b10") else { return }
     guard await r.linkOnNet("b10") else { return }
     await r.expect("b10's own on standby (offline)", within: 30) { await Headscale.nodes().first { $0.name == "b10-kore" }?.online == false }
-    // Its key runs out: expired at the control server, and the box's timer (as it read the
-    // expiry at its sign-in) fires 8 s from its restart.
     await Headscale.expire(named: "b10-kore")
-    // The box's record as kore-host keeps it (its node key kept: no start to read it), its
-    // expiry 8 s from the restart, in kore-host's own date form (seconds since 2001).
     let f = "/home/kore/.local/state/kore-host/tailnet-own.json"
     let kept = (await Boxes.exec("b10", "cat \(f)")).out
     var record = (try? JSONSerialization.jsonObject(with: Data(kept.utf8))) as? [String: Any] ?? [:]
@@ -586,7 +529,6 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     guard let ip = await Headscale.nodes().first(where: { $0.name == "b23-kore" })?.ips.first(where: { !$0.contains(":") }) else {
         return r.check("b23's own node has an address", false)
     }
-    // The alias at the box's tailnet address, as one written for Tailscale: this Mac has no route there.
     RigSSH.write([
         RigSSH.Host(alias: "b23", lines: ["HostName 127.0.0.1", "Port 22123", "User kore"]),
         RigSSH.Host(alias: "b23-tn", lines: ["HostName \(ip)", "User kore"]),
@@ -596,8 +538,6 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     r.check("the LAN SSH is blocked", !lan.ok, lan.out)
     let plain = await RigSSH.exec("b23-tn", "true", places: r.places, timeout: 15)
     r.check("plain ssh to \(ip) has no route from this Mac (no installed Tailscale)", !plain.ok, plain.out)
-    // KoreNet carries Kore's traffic only (owner, 0.3.10b): no SSH over Kore's own tailnet, no
-    // port 22 on the box's Kore node; the link stays on KoreNet, and copies ride its pipe.
     let kore = await r.kore.sshThroughKore("b23-tn")
     r.check("Kore's ssh to \(ip) doesn't ride Kore's own tailnet", !kore.ok, kore.out)
     let file = r.places.scratch.appendingPathComponent("probe.txt")
@@ -617,7 +557,6 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
 }
 
 @MainActor func port2222(_ r: Run) async {
-    // sshd on 2222 only, published as 22213.
     let made = await run(dockerPath, ["run", "-d", "--name", Boxes.container("b13"), "--hostname", "b13", "--label", "com.kore.rig=1", "--label", "com.kore.rig.scenario=\(r.name)",
         "--cpus", "1.5", "--memory", "1g", "--privileged", "--cgroupns=host", "-v", "/sys/fs/cgroup:/sys/fs/cgroup:rw", "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp",
         "--network", "kore-rig_rig", "-p", "127.0.0.1:22213:2222", "kore-rig-box:1"])
@@ -643,7 +582,6 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     if await r.setUp("b15") {
         r.note("b15 (no sudo) warning: \(BoxList.shared.box("b15")?.warning ?? "none")")
         if await r.linkOnNet("b15") { await r.works("b15", "KoreNet (non-root, no sudo)", home: "/home/nosudo") }
-        // The daemon outlives the sessions (linger off): still there 20 s after the last one.
         try? await Task.sleep(for: .seconds(20))
         r.check("b15's kore-host still runs 20 s after the last SSH session", await Boxes.exec("b15", "pgrep -u nosudo -x kore-host").ok)
     }
@@ -654,7 +592,6 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
         let t0 = now()
         await r.expect("b16's link back on KoreNet after its reboot, answering", within: 60, box: "b16", netCase: true) {
             if !r.onRoute("b16", net: true) { return false }
-            // Root's home: the folder its link serves (not /home/kore, which root's box doesn't).
             return await r.answers("b16", home: "/root")
         }
         r.note(String(format: "root's link back %.1fs after its reboot", now() - t0))
@@ -682,7 +619,6 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     r.check("one b17-kore node", (await Headscale.nodes()).filter { $0.name.hasPrefix("b17-kore") }.count == 1)
 }
 
-/// The version this Mac's kore-host says: the package's `VERSION`, as kore-host embeds it.
 let macVersion: String = {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let text = (try? String(contentsOf: root.appendingPathComponent("VERSION"), encoding: .utf8)) ?? ""
@@ -700,10 +636,6 @@ let macVersion: String = {
     r.check("one b18-kore node", (await Headscale.nodes()).filter { $0.name.hasPrefix("b18-kore") }.count == 1)
 }
 
-// MARK: fresh-box.sh
-
-/// The test's Kore: a copy of this binary named korenet-rig-fresh (its own settings domain and
-/// process name, as Kore.app's are), its folders and tailnet state kept across its launches.
 @MainActor func freshBox(_ r: Run) async {
     let fresh = r.places.run.appendingPathComponent("fresh", isDirectory: true)
     try? FileManager.default.removeItem(at: fresh)
@@ -718,7 +650,6 @@ let macVersion: String = {
         try? FileManager.default.removeItem(atPath: scratch)
     }
     guard await r.box(BoxSpec(name: "b12", sshPort: 22112)) else { return }
-    // The children's ssh config (written once, kept in their scratch).
     var env = ProcessInfo.processInfo.environment
     env["RIG_SCRATCH"] = scratch
     env["RIG_KORE_BASE"] = fresh.appendingPathComponent("kore").path
@@ -778,7 +709,6 @@ let macVersion: String = {
     _ = await phase(3)
 }
 
-/// One launch of the fresh-box test's Kore (RIG_PHASE 1, 2 or 3).
 @MainActor func freshPhase(_ r: Run) async {
     let phase = ProcessInfo.processInfo.environment["RIG_PHASE"] ?? "1"
     let idFile = r.places.run.appendingPathComponent("fresh/phase1-id")
@@ -808,7 +738,6 @@ let macVersion: String = {
     RigSSH.write([RigSSH.Host(alias: "b11", lines: ["HostName 127.0.0.1", "Port 22111", "User kore"])], places: r.places)
     guard await r.launch(installed: false) else { return }
     BoxList.shared.add("b11")
-    // 1. ssh killed mid-install (the copy of kore-host).
     let killer = Task.detached {
         for _ in 0..<600 {
             if await Boxes.exec("b11", "pgrep -f 'scp -t .local/bin/kore-host.new' >/dev/null && pkill -f 'sshd: kore' ; true").ok,
@@ -819,7 +748,6 @@ let macVersion: String = {
     await BoxList.shared.setUp("b11")
     _ = await killer.value
     r.note("first Set up (ssh killed mid-copy): \(BoxList.shared.box("b11").map { "\($0.status)" } ?? "-")")
-    // 2. A retry; ssh killed mid-sign-in (while `kore-host tailnet --until-in` waits).
     r.kore.browser.signsIn = false
     let killer2 = Task.detached {
         for _ in 0..<600 {
@@ -833,7 +761,6 @@ let macVersion: String = {
     await BoxList.shared.setUp("b11")
     _ = await killer2.value
     r.note("second Set up (ssh killed mid-sign-in): \(BoxList.shared.box("b11").map { "\($0.status)" } ?? "-")")
-    // 3. The retry completes; the page signed in this time.
     r.kore.browser.signsIn = true
     guard await r.setUp("b11") else { return }
     guard await r.linkOnNet("b11") else { return }
@@ -844,12 +771,10 @@ let macVersion: String = {
     r.check("nothing half-installed left", !leftover.out.contains(".new"), leftover.out)
 }
 
-/// A box with Tailscale, reached over its Tailscale IP from a Mac running Tailscale.
 @MainActor func tsBox(_ r: Run, _ name: String, port: Int, lingerOn: Bool = false) async -> Bool {
     guard await r.box(BoxSpec(name: name, sshPort: port, tailscale: true)), let ip = await Boxes.tailscaleIP(name) else { return false }
     if lingerOn { await linger(name) }
     guard await r.launch(installed: true) else { return false }
-    // ssh to the box's Tailscale IP: a real Mac's kernel route, here the userspace daemon's.
     RigSSH.write([RigSSH.Host(alias: name, lines: ["HostName \(ip)", "User kore", "ProxyCommand '\(r.places.tailscale.path)' --socket=\(r.mac.socket) nc %h %p"])], places: r.places)
     let reach = await RigSSH.exec(name, "true", places: r.places)
     r.check("ssh \(name) over its Tailscale IP", reach.ok, reach.out)
@@ -878,8 +803,6 @@ let macVersion: String = {
     await r.expect("b3's own node online after tailscaled stopped", within: 30) { await Headscale.nodes().first { $0.name == "b3-kore" }?.online == true }
     r.note(String(format: "b3 moved to its own in %.1fs", now() - t0))
     await r.expect("Mac's link back on KoreNet (b3's own node), answering", within: 60, box: "b3", netCase: true) { if !r.onRoute("b3", net: true) { return false }; return await r.answers("b3") }
-    // Its Tailscale IP gone, SSH has no way (none over Kore's own: KoreNet carries Kore's traffic
-    // only, owner 0.3.10b); the files ride the link's pipe.
     let ssh = await r.kore.sshThroughKore("b3")
     r.check("Kore's SSH to b3 (its Tailscale IP is gone) doesn't ride Kore's own", !ssh.ok, ssh.out)
     r.logRow("b3")
@@ -896,14 +819,9 @@ let macVersion: String = {
     r.logRow("b3")
 }
 
-/// The box's Tailscale gone, its alias still naming that address, the link on Kore's own
-/// tailnet: the sync (a pair, both ways) and a copy's rsync (as moves, copies and carries run it)
-/// ride the link's pipe (0.3.10: they went to the dead address and paused on "rsync: unexpected
-/// end of file"). No shell: SSH never rides Kore's own tailnet (owner, 0.3.10b).
 @MainActor func filesThroughKore(_ r: Run, _ alias: String) async {
     guard let link = r.kore.link(alias), let box = SyncBox.box(link) else { return r.check("\(alias)'s link and SSH alias", false, "") }
     let home = "/home/kore"
-    // A copy's rsync, as ChatMoves, ChatCopies and FileCarry run it.
     let local = r.places.scratch.appendingPathComponent("carry-\(alias)")
     try? FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
     try? "carried".write(to: local.appendingPathComponent("carried.txt"), atomically: true, encoding: .utf8)
@@ -915,7 +833,6 @@ let macVersion: String = {
     let pulled = await SyncProcess.run("/usr/bin/rsync", ["-a"] + box.rsyncOptions(false) + [box.spec(home + "/carry/"), back.path + "/"])
     let landed = (try? String(contentsOf: back.appendingPathComponent("carried.txt"), encoding: .utf8)) ?? ""
     r.check("a copy's rsync from \(alias) rides the pipe back", pulled.status == 0 && landed == "carried", pulled.said)
-    // The sync: a pair, a file each way.
     _ = await Boxes.exec(alias, "mkdir -p \(home)/pair", user: "kore")
     _ = await link.addFolder(home + "/pair")
     let mac = r.places.scratch.appendingPathComponent("pair-\(alias)")
@@ -946,14 +863,12 @@ let macVersion: String = {
     if case .failed(let line, let fix)? = status { said = line + " · fix: \(fix.map { "\($0)" } ?? "none")" } else { said = "\(status.map { "\($0)" } ?? "-")" }
     r.check("Set up stops at the new host key", said.contains("host key is new"), said)
     r.note("Set up said: \(said)")
-    // The line then shows the key's fingerprint, as ssh prints it, and Trust (no Terminal).
     var offer: BoxHostKey.Offer?
     guard await r.expect("b24's line shows its key's fingerprint and Trust", within: 30, box: "b24", {
         if case .failed(_, .trust(let shown))? = BoxList.shared.box("b24")?.status { offer = shown }
         return offer != nil
     }), let offer else { return }
     r.note("the line: \(offer.line)")
-    // The box's own keys, read apart from Kore: what's shown is one of them.
     let scanned = await run("/bin/sh", ["-c", "ssh-keyscan -p 22124 127.0.0.1 2>/dev/null | ssh-keygen -lf -"])
     let prints = offer.fingerprints.compactMap { $0.split(separator: " ").last.map(String.init) }
     r.check("the fingerprint shown is b24's own key", !prints.isEmpty && prints.allSatisfy { scanned.out.contains($0) }, scanned.out)
@@ -981,8 +896,6 @@ let macVersion: String = {
     r.logRow("b1")
 }
 
-/// Cell B: no sshd once set up. The link on KoreNet, every copy goes over `kore pipe` (owner,
-/// 2026-11-24); none waits on the alias, which now answers nothing.
 @MainActor func pipeNoSSHD(_ r: Run) async {
     guard await r.box(BoxSpec(name: "b26", sshPort: 22126)) else { return }
     RigSSH.write([RigSSH.Host(alias: "b26", lines: ["HostName 127.0.0.1", "Port 22126", "User kore", "ConnectTimeout 5"])], places: r.places)
@@ -1003,20 +916,15 @@ let macVersion: String = {
     r.logRow("b26")
 }
 
-/// 0.3.10: a box's alias left on an address that no longer answers (mybox's `Host mybox` on its
-/// old LAN address) while KoreNet carries the box. Nothing Kore does for it waits on an SSH
-/// connect there (Kore's are 5–10 s each), and its row doesn't say it can't be reached.
 @MainActor func deadAlias(_ r: Run) async {
     guard await plainBox(r, "b28", port: 22128) else { return }
     await r.works("b28", "KoreNet before the alias went dead")
-    // TEST-NET-1: routed nowhere, so a connect there waits out its timeout, as a dead LAN address does.
     RigSSH.write([RigSSH.Host(alias: "b28", lines: ["HostName 192.0.2.1", "User kore"])], places: r.places)
     let probe = now()
     let ssh = await RigSSH.exec("b28", "true", places: r.places, timeout: 15)
     r.check(String(format: "ssh b28 gets no answer now (%.1fs)", now() - probe), !ssh.ok, ssh.out)
     let log = r.places.scratch.appendingPathComponent("kore-ssh.log")
     let sshBefore = ((try? String(contentsOf: log, encoding: .utf8)) ?? "").count
-    /// One action, timed: within `limit`, well under an SSH connect's wait.
     func quick(_ what: String, limit: Double = 3, _ work: () async -> String?) async {
         let t0 = now()
         let failed = await work()
@@ -1045,7 +953,6 @@ let macVersion: String = {
     let spawned = String(((try? String(contentsOf: log, encoding: .utf8)) ?? "").dropFirst(sshBefore))
         .split(whereSeparator: \.isNewline).filter { $0.contains("b28") }
     r.check("Kore ran no ssh to b28 for any of it", spawned.isEmpty, spawned.prefix(5).joined(separator: " | "))
-    // Check again on its line: what's asked of a box that's working, and its line after.
     await quick("Check again on b28: no SSH wait, its line stays Ready") {
         await BoxList.shared.act(.checkAgain, on: "b28")
         return BoxList.shared.box("b28")?.status == .ready ? nil : "status \(BoxList.shared.box("b28").map { "\($0.status)" } ?? "-")"
@@ -1054,7 +961,6 @@ let macVersion: String = {
     r.logRow("b28")
 }
 
-/// A box's line as it is: its words and what it offers.
 @MainActor func boxLine(_ alias: String) -> (line: String, fix: BoxList.Action?) {
     switch BoxList.shared.box(alias)?.status {
     case .failed(let line, let fix)?, .unreachable(let line, let fix)?: return (line, fix)
@@ -1063,7 +969,6 @@ let macVersion: String = {
     }
 }
 
-/// The Trust offer a box's line comes to, within `within`.
 @MainActor func trustOffer(_ r: Run, _ alias: String, _ what: String, within: Double = 30) async -> BoxHostKey.Offer? {
     var offer: BoxHostKey.Offer?
     _ = await r.expect(what, within: within, box: alias) {
@@ -1073,11 +978,6 @@ let macVersion: String = {
     return offer
 }
 
-/// 0.3.10's host keys past first contact (first-contact has the new key and Trust). A box showing
-/// another key than before is never offered Trust, whether ssh knows the old key (its own refusal)
-/// or Kore does (the alias moved to an address known_hosts has nothing for); the box's old key at
-/// a new address is offered as moved; a key that changes between its offer and Trust isn't added.
-/// known_hosts keeps what it had through each, and KoreNet keeps carrying the box.
 @MainActor func hostKeys(_ r: Run) async {
     guard await r.box(BoxSpec(name: "b27", sshPort: 22127)) else { return }
     let known = r.places.scratch.appendingPathComponent("known_hosts")
@@ -1086,14 +986,12 @@ let macVersion: String = {
         RigSSH.write([RigSSH.Host(alias: "b27", lines: lines + ["Port 22127", "User kore", "StrictHostKeyChecking ask", "UserKnownHostsFile \(known.path)"])], places: r.places)
     }
     func kept() -> String { (try? String(contentsOf: known, encoding: .utf8)) ?? "" }
-    /// The box's host keys made again (a reinstall, or someone in the middle); `keep` saves the old.
     func newKeys(keep: Bool = false) async -> Bool {
         let save = keep ? "mkdir -p /root/k1 && cp -p /etc/ssh/ssh_host_* /root/k1/ && " : ""
         return await Boxes.exec("b27", save + "rm -f /etc/ssh/ssh_host_* && ssh-keygen -A >/dev/null && (systemctl restart ssh 2>/dev/null; true)").ok
     }
     alias(["HostName 127.0.0.1"])
     guard await r.launch(installed: false) else { return }
-    // First contact, trusted: Kore has seen this key over b27.
     _ = await r.kore.addAndSetUp("b27")
     guard let first = await trustOffer(r, "b27", "b27's new key offered with Trust") else { return }
     await BoxList.shared.act(.trust(first), on: "b27")
@@ -1101,8 +999,6 @@ let macVersion: String = {
     guard await r.linkOnNet("b27") else { return }
     let trusted = kept()
 
-    // 1. Its keys made again, known_hosts holding the old. Check again asks the KoreNet link (no
-    // SSH: still Ready); what needs SSH (Update) meets ssh's own refusal, said as a possible attack.
     r.check("b27's keys made again (old ones kept aside)", await newKeys(keep: true))
     await BoxList.shared.act(.checkAgain, on: "b27")
     _ = r.expectReady("b27", "Check again over KoreNet: still Ready, SSH not asked")
@@ -1113,8 +1009,6 @@ let macVersion: String = {
     r.check("known_hosts unchanged", kept() == trusted)
     await r.works("b27", "KoreNet with its SSH key changed")
 
-    // 2. The alias moved to an address known_hosts has nothing for, the box on its new key: Kore's
-    // own comparison with the key it saw before.
     alias(["HostName localhost"])
     await BoxList.shared.act(.checkAgain, on: "b27")
     let different = await r.expect("b27 at a new address shows a different key than before: no Trust", within: 30, box: "b27") {
@@ -1127,7 +1021,6 @@ let macVersion: String = {
     r.check("still no Trust after looking again", { if case .trust? = said.fix { return false }; return true }() && different)
     r.check("known_hosts unchanged", kept() == trusted)
 
-    // 3. The box's old key back, at the new address: the alias moved, the box is the one it was.
     r.check("b27's old keys back", await Boxes.exec("b27", "cp -p /root/k1/* /etc/ssh/ && (systemctl restart ssh 2>/dev/null; true)").ok)
     await BoxList.shared.act(.checkAgain, on: "b27")
     if let moved = await trustOffer(r, "b27", "b27's old key at a new address offered with Trust") {
@@ -1138,8 +1031,6 @@ let macVersion: String = {
     }
     let movedKept = kept()
 
-    // 4. A key offered (to what needs SSH: Update), then changed before Trust: Trust looks again
-    // and adds nothing.
     alias(["HostName 127.0.0.1", "HostKeyAlias b27-elsewhere"])
     await BoxList.shared.act(.update, on: "b27")
     if let offered = await trustOffer(r, "b27", "b27 under another known_hosts name offered with Trust") {
@@ -1154,8 +1045,6 @@ let macVersion: String = {
     r.logRow("b27")
 }
 
-// MARK: Main
-
 let args = CommandLine.arguments.dropFirst()
 if args.first == "list" || args.isEmpty {
     for s in scenarios where s.name != "fresh-phase" { print("\(s.name)\t\(s.what)") }
@@ -1168,8 +1057,6 @@ guard let scenario = scenarios.first(where: { $0.name == wanted }) else {
 }
 signal(SIGPIPE, SIG_IGN)
 if ProcessInfo.processInfo.environment["RIG_KEEP_DEFAULTS"] != "1" { UserDefaults.standard.removePersistentDomain(forName: KoreFolders.domain) }
-// A hang leaves its evidence: before run.sh's bound, the story so far and the last step go to
-// the proof folder (from a thread of its own: the main actor may be the one stuck).
 let limit = Double(ProcessInfo.processInfo.environment["RIG_SCENARIO_LIMIT"] ?? "600").map { $0 - 20 } ?? 580
 Thread.detachNewThread {
     Thread.sleep(forTimeInterval: limit)

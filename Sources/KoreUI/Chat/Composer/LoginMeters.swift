@@ -3,15 +3,11 @@ import KoreCore
 import src
 import SwiftUI
 
-/// Compact plan totals below a login. Missing, loading and inaccessible readings have words,
-/// never an empty bar labelled zero; Kore's attributed share stays in the full Usage card.
 struct LoginMeters: View {
     let state: LoginUsage.State
     let signedOut: Bool
     let now: Date
-    /// The card's longest limit name (`labelWidth`): every login's bars start in one place.
     var labelWidth: CGFloat = Size.usageTitleMax
-    /// A login moved to a box (its row says which): signed in there, not read here.
     var onBox = false
 
     var body: some View {
@@ -34,19 +30,14 @@ struct LoginMeters: View {
                         }
                     } else {
                         ForEach(bars, id: \.title) { bar in
-                            // The Usage popup's form: the limit's name, then "↻ 3h" at the row's
-                            // end. Every login's bars start and end in the same place, whatever
-                            // their resets say.
                             HStack(spacing: Space.md) {
                                 Text(UsageText.label(bar.title))
                                     .lineLimit(1).truncationMode(.tail)
                                     .frame(width: labelWidth, alignment: .leading)
                                 UsageBar(fraction: UsageText.fraction(bar.used), kore: 0, hatch: 0)
                                     .frame(minWidth: Size.usageBarMin, maxWidth: .infinity)
-                                // As wide as "100%" whatever it says, so the bars end together.
                                 Text("100%").hidden()
                                     .overlay(alignment: .trailing) {
-                                        // The fact read: a step brighter than its name.
                                         Text(UsageText.percent(bar.used)).foregroundStyle(Theme.secondary)
                                     }
                                     .monospacedDigit().fixedSize()
@@ -64,14 +55,11 @@ struct LoginMeters: View {
         .foregroundStyle(Theme.tertiary)
     }
 
-    /// A limit's reset as its row's end reads: "↻ 3h", "↻ 3d"; nothing without a reset time.
     static func reset(_ bar: PlanLimit, now: Date) -> String {
         let reset = UsageText.resetsShort(bar.resetsAt, now: now)
         return reset.isEmpty ? "" : "↻ \(reset)"
     }
 
-    /// The row's end: ↻ and the reset, as wide as "88m" whatever it says (blank without one), so
-    /// every row's bar ends in the same place.
     private func reset(_ short: String) -> some View {
         HStack(spacing: Space.xxs) {
             Image(systemName: "arrow.clockwise").font(Glyph.chevron)
@@ -84,8 +72,6 @@ struct LoginMeters: View {
         .opacity(short.isEmpty ? 0 : 1)
     }
 
-    /// While the reading comes: the two rows as they'll stand, their bars hatched. Fainter, a
-    /// login not in use that isn't read until its row is hovered: the row's height never moves.
     private func hatched(_ said: String) -> some View {
         ForEach(["Session", "Weekly"], id: \.self) { title in
             HStack(spacing: Space.md) {
@@ -100,8 +86,6 @@ struct LoginMeters: View {
         }
     }
 
-    /// As wide as the longest limit name these logins show, at the caption's size (at most
-    /// `Size.usageTitleMax`), so the bars start together and get the rest of the row.
     static func labelWidth(_ states: [LoginUsage.State], now: Date) -> CGFloat {
         let font = NSFont.monospacedDigitSystemFont(ofSize: Zoom.pt(11), weight: .regular)
         let names = states.flatMap { state -> [PlanLimit] in
@@ -109,7 +93,6 @@ struct LoginMeters: View {
             return []
         }
         .map { UsageText.label($0.title) }
-        // The loading rows' names too: the column doesn't move as readings arrive.
         let widest = Set(names + ["Session", "Weekly"]).map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
         return min(ceil(widest) + 2, Size.usageTitleMax)
     }

@@ -1,9 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// The Agents button's running marks. Core Animation moves one dash around the capsule;
-/// steady motion needs no SwiftUI frame callback. Count changes briefly animate the layout.
-/// `bare`, the marks alone, in the same width: no capsule, no dash.
 struct RunningTrack: View {
     let indexes: [Int]
     var background = false
@@ -22,8 +19,6 @@ struct RunningTrack: View {
         Size.agentTrack + CGFloat(min(max(count, 1), 3) - 1) * Size.agentTrackStep + Stroke.emphasis
     }
 
-    /// Only a count change interpolates this width. The native dash runs independently once
-    /// layout settles; no timeline drives this wrapper.
     private struct Track: View, Animatable {
         var width: CGFloat
         let indexes: [Int]
@@ -56,8 +51,6 @@ struct RunningTrack: View {
     }
 }
 
-/// Geometry shared by native drawing and the tests. Coordinates follow SwiftUI's top-left
-/// origin, including the clockwise path's start at the top of its left semicircle.
 struct RunningTrackGeometry {
     let size: CGSize
     static let dashLength = 0.28 * .pi * Size.agentTrack
@@ -97,8 +90,6 @@ struct RunningTrackGeometry {
     }
 }
 
-/// A monotonic clock anchor, not a ticking task. A geometry change keeps the fraction round
-/// the track; a pause keeps that same fraction, while each new lap retains its point speed.
 struct RunningTrackPhase {
     static let speed = .pi * Size.agentTrack / Motion.ringLap
     private(set) var fraction = 0.0
@@ -212,7 +203,6 @@ final class RunningTrackHost: NSView {
         refresh()
     }
 
-    /// Also a seam for deterministic notification/lifecycle tests without ordering a window in.
     func setWindowVisible(_ visible: Bool) {
         guard visible != windowVisible else { return }
         windowVisible = visible
@@ -259,14 +249,11 @@ final class RunningTrackHost: NSView {
             let shown = indexes.isEmpty || geometry.perimeter == 0 ? nil : (slot < indexes.count ? indexes[slot] : (slot < leaving.count ? leaving[slot] : nil))
             if let shown {
                 mark.path = geometry.mark(shown, slot: slot)
-                // The old slot remains while the capsule closes; a new slot appears over the
-                // last step of its expansion, as in the previous Canvas implementation.
                 mark.opacity = Float(min(max((bounds.width - RunningTrack.width(slot + 1)) / Size.agentTrackStep + 1, 0), 1))
             } else {
                 mark.opacity = 0
             }
         }
-        // Restart only on input, geometry or visibility changes; there is no frame callback.
         dash.removeAnimation(forKey: Self.motionKey)
         if running {
             let motion = CABasicAnimation(keyPath: "lineDashPhase")
@@ -288,8 +275,6 @@ final class RunningTrackHost: NSView {
     }
 }
 
-/// NotificationCenter owns the callback, not the view. Removal also happens if the view is
-/// released without first detaching; the token wrapper itself can be released on any thread.
 private final class RunningTrackObservation: @unchecked Sendable {
     private let token: NSObjectProtocol
     init(_ token: NSObjectProtocol) { self.token = token }

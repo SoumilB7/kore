@@ -3,10 +3,6 @@ import KoreLink
 import KoreUI
 import src
 
-/// A window minimised to the Dock keeps its chats in reach (the owner, 2026-12-06: "you should
-/// be able to do anything even without the window"): with the folder's window minimised, `kore`
-/// lists it (marked minimised) and its chats, stops one's turn, and sends it a message, which it
-/// answers; the window brought back after.
 final class ArsenalMinimisedWindow: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     static let reply = "Answered from a minimised window."

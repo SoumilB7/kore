@@ -3,8 +3,6 @@ import Foundation
 @testable import KoreUI
 @testable import src
 
-/// A `ChatEvent` as a short tag ("turnStarted", "tool Bash", "queued inTurn"), so a test can
-/// say which events came, in what order, without their ids, times or text.
 func tag(_ event: ChatEvent) -> String {
     switch event {
     case .sessionIdentified: "session"
@@ -67,13 +65,10 @@ func tag(_ event: ChatEvent) -> String {
     }
 }
 
-/// Tags with runs of the same one (streamed text, tool output) kept once.
 func tags(_ events: [ChatEvent]) -> [String] {
     events.map(tag).reduce(into: []) { if $0.last != $1 { $0.append($1) } }
 }
 
-/// The tags without context and request reports, which come after most model calls and say
-/// nothing about the turn's shape.
 func shape(_ events: [ChatEvent]) -> [String] {
     tags(events.filter {
         switch $0 {

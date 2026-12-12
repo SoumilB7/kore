@@ -1,9 +1,5 @@
 import Foundation
 
-/// A shell command laid out to be read, never to be run: long chains break at their top-level
-/// `&&`, `||`, `|` and `;` onto indented lines, `then`/`do` bodies get their own lines, and each
-/// run of text says what it is so a terminal can colour it. Quotes, `$(…)`, `${…}`, backticks,
-/// `(…)` groups, `case` and heredoc bodies are never split; a heredoc's body is kept verbatim.
 public enum ShellPretty {
     public enum Kind: Sendable, Equatable { case plain, command, keyword, flag, string, variable, op, comment }
 
@@ -13,12 +9,9 @@ public enum ShellPretty {
         public init(_ text: String, _ kind: Kind) { self.text = text; self.kind = kind }
     }
 
-    /// A command this short, on one line, stays as typed.
     public static let flatWidth = 72
-    /// Continuation and body indent, in columns.
     static let indent = "  "
 
-    /// The command as lines of pieces; joining every line's text gives a display, not a script.
     public static func lines(_ command: String, width: Int = flatWidth) -> [[Piece]] {
         var lexer = Lexer(command)
         let tokens = lexer.tokens()
@@ -30,16 +23,12 @@ public enum ShellPretty {
         return layout.laidOut()
     }
 
-    /// The lines as plain text, for tests and logs.
     public static func text(_ command: String, width: Int = flatWidth) -> [String] {
         lines(command, width: width).map { $0.map(\.text).joined() }
     }
 
-    // MARK: - Tokens
-
     enum Role: Equatable {
         case word, space, separator, chain, pipe, newline, escapedNewline, heredoc
-        /// `then`, `do`: a body follows. `else`: one ends and another starts. `elif`: one ends.
         case open, middle, elif, close
     }
 
@@ -54,7 +43,6 @@ public enum ShellPretty {
         var at = 0
         var out: [Token] = []
         var commandPosition = true
-        /// `(…)` subshells and `case … esac`: chains inside stay on their line.
         var group = 0
         var cases = 0
         var pendingHeredocs: [(delimiter: String, tabs: Bool)] = []
@@ -115,7 +103,6 @@ public enum ShellPretty {
             emit(String(chars[start..<at]), .comment)
         }
 
-        /// Separators, chains, pipes, groups and redirections; false when a word starts here.
         private mutating func operatorToken() -> Bool {
             for (text, role) in [("&&", Role.chain), ("||", .chain), (";;", .separator), ("|&", .pipe)] where starts(text) {
                 at += 2
@@ -190,7 +177,6 @@ public enum ShellPretty {
             if !delimiter.isEmpty { pendingHeredocs.append((delimiter, tabs)) }
         }
 
-        /// After a newline: the bodies of the heredocs its line opened, verbatim.
         private mutating func readHeredocBodies() {
             while !pendingHeredocs.isEmpty {
                 let (delimiter, tabs) = pendingHeredocs.removeFirst()
@@ -213,7 +199,6 @@ public enum ShellPretty {
             }
         }
 
-        /// One shell word, as pieces: quoted and substituted parts coloured on their own.
         private mutating func word() {
             let first = out.count
             var bare = ""
@@ -253,14 +238,12 @@ public enum ShellPretty {
             }
             flush(&bare, first: first, kind: &kind)
             guard out.count > first else {
-                // A character the loop declined: take it so the lexer always moves on.
                 at += 1
                 emit(String(chars[at - 1]), .op)
                 return
             }
             let head = out[first]
             if out.count == first + 1, head.text.allSatisfy(\.isNumber), at < chars.count, chars[at] == ">" || chars[at] == "<" {
-                // `2>&1`: the descriptor reads as part of its redirection.
                 out[first] = Token(text: head.text, kind: .op, role: .word)
                 return
             }
@@ -271,12 +254,10 @@ public enum ShellPretty {
                 commandPosition = !["done", "fi", "esac", "}", "case", "for", "select", "function"].contains(head.text)
                 return
             }
-            // `NAME=value cmd`: the command still follows.
             if commandPosition, head.kind == .variable, head.text.contains("=") { return }
             commandPosition = false
         }
 
-        /// The unquoted text gathered so far: the word's first part says what the word is.
         private mutating func flush(_ bare: inout String, first: Int, kind: inout Kind?) {
             guard !bare.isEmpty else { return }
             let isFirst = out.count == first
@@ -309,7 +290,6 @@ public enum ShellPretty {
             }
         }
 
-        /// `"…"`: string text, with its `$…` and backtick parts as variables.
         private mutating func doubleQuoted() {
             var text = "\""
             at += 1
@@ -336,7 +316,6 @@ public enum ShellPretty {
             c.isLetter || c.isNumber || c == "_" || "@*#?$!-".contains(c)
         }
 
-        /// `$name`, `${…}`, `$(…)`, `$((…))`, `` `…` ``, `<(…)`, `>(…)`: one variable piece.
         private mutating func substitution() {
             let start = at
             if chars[at] == "`" {
@@ -361,8 +340,6 @@ public enum ShellPretty {
             emit(String(chars[start..<at]), .variable)
         }
 
-        /// Past the `close` that ends what an opener began, honouring quotes, nesting, escapes
-        /// and heredoc bodies inside (`$(cat <<'EOF' … EOF)`).
         private mutating func skip(until close: Character) {
             var depth = 0
             var heredocs: [(String, Bool)] = []
@@ -442,14 +419,11 @@ public enum ShellPretty {
         }
     }
 
-    // MARK: - Layout
-
     private struct Layout {
         let tokens: [Token]
         var lines: [[Piece]] = []
         var line: [Piece] = []
         var depth = 0
-        /// The current line continues a command: it starts with `&&`, `|`, or follows a `\`.
         var continued = false
 
         init(_ tokens: [Token]) { self.tokens = tokens }
@@ -486,7 +460,6 @@ public enum ShellPretty {
             self.continued = continued
         }
 
-        /// The next token that isn't a space.
         private func next(after index: Int) -> Token? {
             tokens[(index + 1)...].first { $0.role != .space }
         }
@@ -501,7 +474,6 @@ public enum ShellPretty {
                     append(token)
                     space()
                 case .separator:
-                    // `; then`, `; do` stay on their line; elsewhere a line break says what `;` did.
                     if let next = next(after: index), next.role == .open {
                         append(token)
                     } else {
@@ -538,7 +510,6 @@ public enum ShellPretty {
             }
             newLine()
             return lines.flatMap { line -> [[Piece]] in
-                // A heredoc body joined with newlines comes back as one line per line.
                 guard line.count == 1, line[0].text.contains("\n") else { return [line] }
                 return line[0].text.components(separatedBy: "\n").map { [Piece($0, line[0].kind)] }
             }

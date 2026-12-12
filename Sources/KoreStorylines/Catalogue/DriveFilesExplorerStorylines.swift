@@ -3,12 +3,6 @@ import Foundation
 import KoreUI
 import src
 
-// The explorer's and Search's controls no other storyline uses as a person does: the title
-// bar's Explorer button, the empty folder's New File, a click below the rows, Search's Aa ab .*
-// (their keys and their buttons), the files to include and exclude, Clear filters, and the
-// transfer bar's Retry and ✕.
-
-/// Picks the open option popup's item titled `title`.
 private struct DrivePick: Step {
     let title: String
     var label: String { "Pick “\(title)”" }
@@ -23,10 +17,8 @@ private struct DrivePick: Step {
     }
 }
 
-/// Search's hits as lines of one file, sorted.
 @MainActor private func driveLines(_ search: StorySearch) -> [Int] { search.hits.map(\.line).sorted() }
 
-/// The title bar's Explorer button opens the explorer and closes it.
 final class DriveFilesExplorerButton: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -44,7 +36,6 @@ final class DriveFilesExplorerButton: FilesStoryline {
     }
 }
 
-/// An empty folder's explorer says so, with New File: it starts a name, and Return makes the file.
 final class DriveFilesExplorerEmptyNewFile: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -61,14 +52,11 @@ final class DriveFilesExplorerEmptyNewFile: FilesStoryline {
     }
 }
 
-/// The window's folder and the one picked for it, as Locate… moves it.
 @MainActor private final class DriveLocated {
     weak var workspace: Workspace?
     var found: URL?
 }
 
-/// The window's folder deleted: the explorer says so, with Locate…; the folder picked there
-/// (the storyline host answers the picker) becomes the window's folder, its files in the tree.
 final class DriveFilesExplorerLocate: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -91,9 +79,7 @@ final class DriveFilesExplorerLocate: FilesStoryline {
                 StoryHost.pickedFolder = found
                 try FileManager.default.removeItem(at: story.folder)
             },
-            // The tree reads its folder again and finds it gone.
             Press(.id(StoryID.Explorer.refresh)),
-            // Lost first: until then the same button is the unreadable folder's Try Again.
             Expect("the window knows its folder is lost") { _ in held.workspace?.folderLost == true },
             ExpectElement(.id(StoryID.Explorer.state), .visible),
             Press(.id(StoryID.Explorer.state)),
@@ -104,13 +90,11 @@ final class DriveFilesExplorerLocate: FilesStoryline {
             Expect("its tree lists b.txt", found: { _ in "\(held.workspace?.storyTreeRows ?? [])" }) { _ in
                 held.workspace?.storyTreeRows.contains("b.txt") == true
             },
-            // The window no longer answers to the storyline's folder: closed here, not by the runner.
             Do("Close the moved window") { _ in held.workspace?.window?.close() },
         ]
     }
 }
 
-/// A click in the empty part below the tree's rows clears the selection.
 final class DriveFilesExplorerClickBelow: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -120,7 +104,6 @@ final class DriveFilesExplorerClickBelow: FilesStoryline {
         super.steps() + [
             Command(.toggleExplorer),
             WaitForElement(.treeRow("z.txt")),
-            // A folder's click: a file's would open it.
             Click(.treeRow("docs")),
             Expect("docs chosen", found: { $0.app.workspace?.storyTreeSelection ?? "none" }) {
                 $0.app.workspace?.storyTreeSelection == "docs"
@@ -133,7 +116,6 @@ final class DriveFilesExplorerClickBelow: FilesStoryline {
     }
 }
 
-/// Search's ⌥⌘C, ⌥⌘W and ⌥⌘R turn match case, whole word and regex on and off.
 final class DriveFilesSearchKeys: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -162,7 +144,6 @@ final class DriveFilesSearchKeys: FilesStoryline {
     }
 }
 
-/// Search's Aa and ab buttons, clicked.
 final class DriveFilesSearchToggles: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -185,8 +166,6 @@ final class DriveFilesSearchToggles: FilesStoryline {
     }
 }
 
-/// Files to include narrow the results, files to exclude take them away, and Clear filters
-/// under no results brings them all back.
 final class DriveFilesSearchFilters: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -217,8 +196,6 @@ final class DriveFilesSearchFilters: FilesStoryline {
     }
 }
 
-/// A copy that fails stays on the explorer's transfer bar with Retry; Retry, once the file can
-/// be read, copies it.
 final class DriveFilesTransferRetry: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -241,8 +218,6 @@ final class DriveFilesTransferRetry: FilesStoryline {
     }
 }
 
-/// A chat paste that fails stays on the explorer's transfer bar; its ✕ takes it away. The chat
-/// is one History lists whose session isn't on this Mac, copied and pasted in its own folder.
 final class DriveFilesTransferDismiss: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -268,8 +243,6 @@ final class DriveFilesTransferDismiss: ChatStoryline {
             DriveChatSettle(),
             Press(.id(StoryID.Explorer.transferDismiss)),
             ExpectElement(.id(StoryID.Explorer.transferDismiss), .absent),
-            // The chat clipboard is app-wide: a cut pasted where it is takes it, so later
-            // storylines' menus have no Paste Chat.
             Press(.id(StoryID.Titlebar.history)),
             WaitForElement(row),
             RightClick(row),

@@ -31,7 +31,6 @@ struct EngineTests {
         ])
         #expect(options.selection.tags == [.gate, .fork])
         #expect(options.flags.size == CGSize(width: 800, height: 600))
-        // Real keys only come with real input.
         #expect(!options.flags.realKeys)
         #expect(options.flags.replays["codex1"]?.session == "codex:def")
         #expect(options.flags.replays["claude"]?.folder.path == "/tmp/demo")

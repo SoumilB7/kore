@@ -3,11 +3,6 @@ import HostClient
 import KoreCore
 import Testing
 
-/// Two-way sync against a real kore-host on this Mac (its `sync.watch` on FSEvents), reached
-/// through `kore-host attach` on a pipe; "the box" is a second scratch folder. Every remote command
-/// and rsync path goes through a stand-in ssh that hands the command to `sh -c`, as sshd's shell
-/// would, so quoting is tested for real. Runs when kore-host is built (`KORE_HOST_BIN`, else the
-/// package's debug build).
 @MainActor
 @Suite(.serialized)
 struct HostSyncTests {
@@ -15,8 +10,6 @@ struct HostSyncTests {
         if let set = ProcessInfo.processInfo.environment["KORE_HOST_BIN"] { return set }
         return BuiltProducts.path("kore-host")
     }()
-
-    // MARK: Without a box
 
     @Test func decisions() {
         let a = SyncStat(size: 1, mtime: 1), b = SyncStat(size: 2, mtime: 2), c = SyncStat(size: 3, mtime: 3)
@@ -46,7 +39,6 @@ struct HostSyncTests {
         #expect(files == [".gitignore", "a.txt", "keep.log", "deep/out/d.txt", "deep/.gitignore"])
     }
 
-    /// What a box may name: relative, plain parts, no control characters.
     @Test func boxPaths() {
         for bad in ["", "/etc/passwd", "../x", "a/../../x", "a//b", "./a", "a/.", "a/", "a\0b", "a\nb", "a\u{1b}b",
                     "../../Library/LaunchAgents/com.google.keystone.agent.plist"] {
@@ -57,7 +49,6 @@ struct HostSyncTests {
         }
     }
 
-    /// A path through a link inside the folder is neither read nor written, whatever the box says.
     @Test func linkedFolders() throws {
         let root = scratch("ksl")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -78,7 +69,6 @@ struct HostSyncTests {
         #expect(plan.skippedLinks)
     }
 
-    /// Two box names that differ only by case are left alone on a Mac that ignores case.
     @Test func caseClash() throws {
         let root = scratch("ksc")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -93,7 +83,6 @@ struct HostSyncTests {
         #expect(plan.pulls == 0)
     }
 
-    /// Names and paths reach the box's shell as words, never as script text.
     @Test func shellWords() async throws {
         let root = scratch("ksw")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -107,8 +96,6 @@ struct HostSyncTests {
         #expect(!SyncBox.validAlias("-oProxyCommand=x") && !SyncBox.validAlias("a:b") && !SyncBox.validAlias("a b") && SyncBox.validAlias("my-box.lan"))
     }
 
-    /// A Mac folder syncs with one box folder: never one inside or around a synced one, on either
-    /// side, and the refusal names the pair in the way.
     @Test func nestedPairsRefused() throws {
         let root = scratch("ksn")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -117,31 +104,23 @@ struct HostSyncTests {
         try write(other, "b.txt", "b")
         let pairs = [SyncPair(mac: app.path, alias: "testbox", box: "/home/me/Code/app")]
         func refusal(_ mac: URL, _ box: String, alias: String = "testbox") -> String? { SyncPairs.refusal(mac: mac, alias: alias, box: box, in: pairs) }
-        // The Mac side: inside, around, the same.
         #expect(refusal(app.appendingPathComponent("sub"), "/home/me/Code/x")?.hasPrefix("Inside ") == true)
         #expect(refusal(root, "/home/me/Code/x")?.hasPrefix("Holds ") == true)
         #expect(refusal(app, "/home/me/Code/x")?.contains("already syncs with ~/Code/app on testbox") == true)
-        // The pair in the way, for Unpair that first; none for this very pair.
         #expect(SyncPairs.blocker(mac: app, alias: "testbox", box: "/home/me/Code/x", in: pairs) == pairs[0])
         #expect(SyncPairs.blocker(mac: other, alias: "testbox", box: "/home/me/Code/app", in: pairs) == nil)
-        // The box side: the folder itself, one inside it, one around it.
         #expect(refusal(other, "/home/me/Code/app")?.hasPrefix("Already synced locally to") == true)
         #expect(refusal(other, "/home/me/Code/app/web")?.contains("~/Code/app on testbox") == true)
         #expect(refusal(other, "/home/me/Code")?.contains("~/Code/app on testbox") == true)
-        // Elsewhere, or the same path on another box, is fine; home and / never sync whole.
         #expect(refusal(other, "/home/me/Code/x") == nil)
         #expect(refusal(other, "/home/me/Code/app/web", alias: "otherbox") == nil)
         #expect(refusal(FileManager.default.homeDirectoryForCurrentUser, "/home/me/Code/x") != nil)
-        // The panel: a folder inside a synced one says so and offers no second sync.
         #expect(SyncPairs.around(alias: "testbox", box: "/home/me/Code/app/web", in: pairs) == pairs[0])
         #expect(SyncPairs.around(alias: "testbox", box: "/home/me/Code/app", in: pairs) == nil)
         #expect(SyncPairs.around(alias: "testbox", box: "/home/me/Code/apple", in: pairs) == nil)
         #expect(SyncPairs.shown(box: "/home/me/Code/app") == "~/Code/app")
     }
 
-    // MARK: With a box
-
-    /// An empty box folder takes the Mac folder's files, with nothing asked.
     @Test(.enabled(if: binary != nil))
     func pairsWithAnEmptyBoxFolder() async throws {
         let rig = try await Rig(Self.binary!)
@@ -159,7 +138,6 @@ struct HostSyncTests {
         sync.stop()
     }
 
-    /// An empty Mac folder takes the box folder's files, with nothing asked.
     @Test(.enabled(if: binary != nil))
     func pairsAnEmptyMacFolder() async throws {
         let rig = try await Rig(Self.binary!)
@@ -175,15 +153,12 @@ struct HostSyncTests {
         #expect(await until { read(mac, "index.html") == "<p>" && read(mac, "css/s.css") == "p{}" })
         #expect(read(mac, ".git/HEAD") == nil)
         #expect(read(box, "index.html") == "<p>")
-        // What came from the box is quarantined, files and the folders it made; the Mac's own folder isn't.
-        // The mark goes on after the rsync, so a file can be read a moment before it has one.
         #expect(await until { BoxLanding.isQuarantined(mac.appendingPathComponent("index.html").path) })
         #expect(await until { BoxLanding.isQuarantined(mac.appendingPathComponent("css").path) && BoxLanding.isQuarantined(mac.appendingPathComponent("css/s.css").path) })
         #expect(!BoxLanding.isQuarantined(mac.path))
         sync.stop()
     }
 
-    /// Both have files: one question, then a merge that keeps both of a file that differs.
     @Test(.enabled(if: binary != nil))
     func bothHaveFilesAskToMerge() async throws {
         let rig = try await Rig(Self.binary!)
@@ -200,16 +175,12 @@ struct HostSyncTests {
         #expect(await until { read(mac, "same (testbox).txt") == "box version, longer" && read(box, "same (testbox).txt") == "box version, longer" })
         #expect(read(mac, "same.txt") == "mac version")
         #expect(await until { read(box, "same.txt") == "mac version" })
-        // The box's copy and its new file are quarantined; the Mac's own files aren't.
         #expect(await until { BoxLanding.isQuarantined(mac.appendingPathComponent("same (testbox).txt").path) })
         #expect(await until { BoxLanding.isQuarantined(mac.appendingPathComponent("box.txt").path) })
         #expect(!BoxLanding.isQuarantined(mac.appendingPathComponent("same.txt").path) && !BoxLanding.isQuarantined(mac.appendingPathComponent("mac.txt").path))
         sync.stop()
     }
 
-    /// The box forgotten on this Mac drops its pairs and what they agreed on; pairing the same
-    /// two folders again asks to merge and deletes nothing, even a file removed on one side
-    /// meanwhile (no agreed list says it was there).
     @Test(.enabled(if: binary != nil))
     func rePairingAfterTheBoxIsForgottenMergesAndDeletesNothing() async throws {
         let rig = try await Rig(Self.binary!)
@@ -224,7 +195,6 @@ struct HostSyncTests {
         sync.stop()
         HostSync.drop(boxes: ["testbox"], root: rig.cache, defaults: rig.defaults)
         #expect(SyncPairs.all(rig.defaults).isEmpty)
-        // Gone from the Mac while unpaired: a first pair brings it back rather than deleting it there.
         try FileManager.default.removeItem(at: mac.appendingPathComponent("box.txt"))
         #expect(await rig.check(mac, box) == .ask(HostSync.mergeQuestion, .merge))
         sync = try rig.sync(rig.pair(mac, box))
@@ -233,7 +203,6 @@ struct HostSyncTests {
         sync.stop()
     }
 
-    /// Stop syncing ends the sync and forgets the pair; every file stays on both sides.
     @Test(.enabled(if: binary != nil))
     func stopSyncingDeletesNothing() async throws {
         let rig = try await Rig(Self.binary!)
@@ -247,7 +216,6 @@ struct HostSyncTests {
         try await settle(sync)
         HostSync.unpair(alias: "testbox", box: box.path, root: rig.cache, defaults: rig.defaults)
         #expect(SyncPairs.pair(alias: "testbox", box: box.path, rig.defaults) == nil)
-        // No longer synced: a change on either side stays there.
         try write(mac, "after.txt", "mac only")
         try FileManager.default.removeItem(at: box.appendingPathComponent("f0.txt"))
         try await Task.sleep(for: .seconds(2))
@@ -269,11 +237,9 @@ struct HostSyncTests {
         try write(mac, "debug.log", "ignored")
         try write(mac, ".gitignore", "*.log\n")
         try write(mac, "node_modules/x.js", "skipped")
-        // Names a shell would read as code, a quote, an option, a space, unicode.
         let odd = ["it's $(touch PWNED) x.md", "-rf", "ünï code.txt", "q\"uote`s`.txt"]
         for name in odd { try write(mac, name, name) }
 
-        // An empty box folder, served and paired, then the files once the sync starts.
         let pair = try await rig.copy(mac)
         #expect(rig.connection.folders.map(\.path).contains(pair.box))
         #expect(SyncPairs.pair(mac: mac.standardizedFileURL.path, rig.defaults) == pair)
@@ -285,7 +251,6 @@ struct HostSyncTests {
         #expect(!FileManager.default.fileExists(atPath: copy.appendingPathComponent("PWNED").path))
         #expect(!FileManager.default.fileExists(atPath: mac.appendingPathComponent("PWNED").path))
 
-        // The Mac's edit reaches the box, once: its echo from the box carries nothing back.
         try await settle(sync)
         let before = sync.carried
         try write(mac, "a.txt", "mac edit")
@@ -293,23 +258,19 @@ struct HostSyncTests {
         try await Task.sleep(for: .seconds(2))
         #expect(sync.carried == before + 1)
 
-        // The box's edit reaches the Mac, once.
         try write(copy, "sub/b.txt", "box edit")
         #expect(await until { read(mac, "sub/b.txt") == "box edit" })
         try await Task.sleep(for: .seconds(2))
         #expect(sync.carried == before + 2)
 
-        // A delete on the Mac goes on the box.
         try FileManager.default.removeItem(at: mac.appendingPathComponent("a.txt"))
         #expect(await until { read(copy, "a.txt") == nil })
 
-        // A rename that changes only case on the box is a rename on the Mac, never a delete.
         try FileManager.default.moveItem(at: copy.appendingPathComponent("c.txt"), to: copy.appendingPathComponent("C.txt"))
         #expect(await until { (try? FileManager.default.contentsOfDirectory(atPath: mac.path))?.contains("C.txt") == true })
         try await settle(sync)
         #expect(read(mac, "C.txt") == "three" && read(copy, "C.txt") == "three")
 
-        // A newly ignored folder stops syncing and is deleted on neither side, a whole round included.
         try write(mac, "data/keep.csv", "1,2")
         #expect(await until { read(copy, "data/keep.csv") == "1,2" })
         try write(mac, ".gitignore", "*.log\ndata/\n")
@@ -320,8 +281,6 @@ struct HostSyncTests {
         try await settle(sync)
         #expect(read(mac, "data/keep.csv") == "1,2" && read(copy, "data/keep.csv") == "1,2")
 
-        // Both sides change one file while the window is closed: the Mac keeps its own, the box's
-        // goes beside it, and both end up on both sides.
         sync.stop()
         try write(mac, "C.txt", "mac side")
         try write(copy, "C.txt", "box side, longer")
@@ -333,8 +292,6 @@ struct HostSyncTests {
         sync.stop()
     }
 
-    /// A missing or emptied side, or a bulk delete, stops the round: nothing goes on the other side
-    /// until the user says so.
     @Test(.enabled(if: binary != nil))
     func noBulkDeletes() async throws {
         let rig = try await Rig(Self.binary!)
@@ -348,7 +305,6 @@ struct HostSyncTests {
         try await settle(sync)
         sync.stop()
 
-        // The box copy is gone: the Mac keeps everything.
         let aside = rig.root.appendingPathComponent("aside")
         try FileManager.default.moveItem(at: copy, to: aside)
         sync = try rig.sync(pair)
@@ -356,7 +312,6 @@ struct HostSyncTests {
         #expect(read(mac, "f0.txt") == "0" && read(mac, "f19.txt") == "19")
         sync.stop()
 
-        // The box copy is there but empty: the same.
         try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
         sync = try rig.sync(pair)
         #expect(await until { sync.notice?.contains("is empty on testbox") == true })
@@ -365,7 +320,6 @@ struct HostSyncTests {
         try FileManager.default.removeItem(at: copy)
         try FileManager.default.moveItem(at: aside, to: copy)
 
-        // Twelve of twenty go on the box: asked first, then done once allowed.
         for i in 0..<12 { try FileManager.default.removeItem(at: copy.appendingPathComponent("f\(i).txt")) }
         sync = try rig.sync(pair)
         #expect(await until { sync.askDeletes == 12 })
@@ -376,8 +330,6 @@ struct HostSyncTests {
         sync.stop()
     }
 
-    /// A pair from before box folders were picked (a fresh copy, `fresh`) still syncs: its first
-    /// round makes the box the Mac's, once; a retry after that treats both as its own.
     @Test(.enabled(if: binary != nil))
     func oldPairsKeepWorking() async throws {
         let rig = try await Rig(Self.binary!)
@@ -394,9 +346,6 @@ struct HostSyncTests {
         sync.stop()
     }
 
-    /// A box that gives this Mac less than full control offers no `sync.apply`: a delete on the
-    /// Mac pauses the sync with why (an update wouldn't help), and the box's file stays; nothing
-    /// deletes it over SSH.
     @Test(.enabled(if: binary != nil))
     func aLimitedGrantPausesDeletesAndSaysWhy() async throws {
         let rig = try await Rig(Self.binary!, control: "act")
@@ -415,9 +364,6 @@ struct HostSyncTests {
         sync.stop()
     }
 
-    /// On a real box, run on purpose only: `KORE_SYNC_BOX=<alias>` (and `KORE_SYNC_GRANT`, a grant
-    /// there). Makes `~/Code/kore-sync-check` there, edits each way, and leaves the copy for the
-    /// caller to remove.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["KORE_SYNC_BOX"] != nil))
     func realBox() async throws {
         let env = ProcessInfo.processInfo.environment
@@ -466,10 +412,6 @@ struct HostSyncTests {
         sync.stop()
     }
 
-    // MARK: The rig
-
-    /// A kore-host daemon in a scratch folder, a connection to it over `attach`, and a stand-in
-    /// ssh for the "box" (this Mac).
     @MainActor
     final class Rig {
         let root: URL
@@ -479,7 +421,6 @@ struct HostSyncTests {
         let cache: URL
         private let daemon: Process
 
-        /// `control`: the grant this Mac gets, full as a box set up from Kore gives it (`BoxSetup`).
         init(_ bin: String, control: String = "full") async throws {
             root = URL(fileURLWithPath: "/tmp/kbs-\(UUID().uuidString.prefix(6))")
             var env = ProcessInfo.processInfo.environment
@@ -514,7 +455,6 @@ struct HostSyncTests {
             box = try fakeBox(root, base: root.appendingPathComponent("code"))
         }
 
-        /// A folder on "the box", served by kore-host: as it names it.
         func boxFolder(_ name: String) async throws -> URL {
             let url = root.appendingPathComponent("code/\(name)")
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -529,7 +469,6 @@ struct HostSyncTests {
             HostSync.pair(mac: mac, alias: "testbox", box: folder.path, root: cache, defaults: defaults)
         }
 
-        /// The Mac folder paired with an empty box folder of its name.
         func copy(_ mac: URL) async throws -> SyncPair {
             let folder = try await boxFolder(mac.lastPathComponent)
             #expect(await check(mac, folder) == .go(.toBox))
@@ -549,8 +488,6 @@ struct HostSyncTests {
         }
     }
 
-    // MARK: Helpers
-
     private func settle(_ sync: HostSync) async throws {
         var last = -1
         while last != sync.rounds {
@@ -560,14 +497,10 @@ struct HostSyncTests {
     }
 }
 
-/// A scratch folder; short, so a socket path inside fits.
 private func scratch(_ prefix: String) -> URL {
     URL(fileURLWithPath: "/tmp/\(prefix)-\(UUID().uuidString.prefix(6))")
 }
 
-/// "The box" on this Mac through a stand-in ssh: everything after `--` and the alias is run by
-/// `sh -c`, as sshd hands a command to the login shell. A master (`-M`) holds its `ControlPath`
-/// while its command runs, as ssh's does.
 private func fakeBox(_ root: URL, base: URL) throws -> SyncBox {
     let ssh = root.appendingPathComponent("fake-ssh")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -589,7 +522,6 @@ private func fakeBox(_ root: URL, base: URL) throws -> SyncBox {
 private func write(_ root: URL, _ path: String, _ text: String) throws {
     let url = root.appendingPathComponent(path)
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    // Another second, so a rewrite within the same second still reads as a change (whole-second mtimes).
     let old = try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
     try Data(text.utf8).write(to: url)
     if let old, Date().timeIntervalSince1970.rounded(.down) <= old.timeIntervalSince1970.rounded(.down) {

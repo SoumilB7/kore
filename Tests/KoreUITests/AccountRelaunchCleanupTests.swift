@@ -125,7 +125,6 @@ struct AccountRelaunchCleanupTests {
 
 }
 
-// Shares the existing serialized suite because CLIExecutable's stand-in is host-wide.
 @MainActor extension CodexRelaunchTests {
     @Test func accountSwitchClosesAnInitializedServerBeforeAwaitingItsDeafOpen() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("account-open-\(UUID())")
@@ -151,7 +150,6 @@ struct AccountRelaunchCleanupTests {
         defer { CLIExecutable.standIns.value = previous }
         let backend = CodexBackend(BackendOptions(folder: folder, mode: "askForApproval"))
         let starting = Task { try await backend.start() }
-        // The marker exists (empty) before its pid is written: wait for a pid, not the file.
         func openingPid() -> Int32? { (try? String(contentsOf: marker, encoding: .utf8)).flatMap { Int32($0) } }
         let deadline = ContinuousClock.now + .seconds(15)
         while openingPid() == nil, ContinuousClock.now < deadline {

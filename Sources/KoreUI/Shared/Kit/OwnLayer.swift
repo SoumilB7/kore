@@ -1,10 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// A separate hosting boundary whose layer can animate without a repeating SwiftUI animation.
-/// This can reduce app work; it does not guarantee that surrounding layout stops. It doesn't
-/// inherit the enclosing SwiftUI environment: style the content fully (font, colour). Clicks
-/// go through to the enclosing view; the hosted content remains available to accessibility.
+// The hosted content doesn't inherit the SwiftUI environment; style it fully (font, colour).
 struct OwnLayer<Content: View>: NSViewRepresentable {
     let content: Content
     var animation: LayerAnimation?
@@ -49,8 +46,6 @@ struct OwnLayer<Content: View>: NSViewRepresentable {
     }
 }
 
-/// The scalar repeating animations used by the live marks. Value comparison prevents unrelated
-/// content updates from restarting an unchanged animation, while allowing its inputs to change.
 struct LayerAnimation: Equatable {
     let keyPath: String
     let from: Double
@@ -71,8 +66,6 @@ struct LayerAnimation: Equatable {
     }
 }
 
-/// Event-driven playback for a decorative layer. A detached, hidden or occluded mark retains
-/// its phase with a paused layer clock. No app timer or per-frame callback is needed.
 class LayerAnimationView: NSView {
     var animatedLayer: CALayer? { layer }
     private var animation: LayerAnimation?
@@ -130,7 +123,6 @@ class LayerAnimationView: NSView {
         setPlaybackPaused(window == nil || isHiddenOrHasHiddenAncestor || window?.occlusionState.contains(.visible) != true)
     }
 
-    /// The layer's local time is frozen and then rebased, so a hidden spell isn't a jump.
     func setPlaybackPaused(_ paused: Bool, at time: CFTimeInterval = CACurrentMediaTime()) {
         guard paused != playbackPaused, let layer = animatedLayer else { return }
         if paused {

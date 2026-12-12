@@ -2,7 +2,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Esc in the composer: one step a press, and the turn stops only when nothing else is left.
 struct EscLadderTests {
     private func next(
         overlay: Bool = false, slashMenu: Bool = false, popup: Bool = false, selection: Bool = false, running: Bool = true,

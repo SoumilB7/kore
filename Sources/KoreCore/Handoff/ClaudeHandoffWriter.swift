@@ -1,19 +1,10 @@
 import Foundation
 
-/// The carried history into a new Claude Code session: Claude has no import, so Kore writes a
-/// transcript of its own in Claude's store, which `claude --resume <id>` then opens (chained
-/// onto its last row). It is always a new file, created exclusively: an existing transcript is
-/// never opened for writing.
-///
-/// Rows: a meta user row with the note (the model reads it; it isn't shown as a prompt), then
-/// per turn the user's prompt and one `<synthetic>` assistant row with the steps as labelled
-/// text and the reply, so turns alternate with no tool pairs to balance. Then the title, mode
-/// and last-prompt rows the CLI writes itself.
+// Claude has no import: write only a new, exclusively created transcript, never open an existing one.
 public struct ClaudeHandoffWriter: HandoffWriter {
     public let id = "claude"
     public let product = "Claude Code"
     public let company = "Anthropic"
-    /// Measured: a first turn over ~300 carried tokens read 23,532 (2026-10-24).
     public let overhead = 23_000
     public let instructionFiles = ["CLAUDE.md", ".claude/CLAUDE.md"]
 
@@ -21,8 +12,6 @@ public struct ClaudeHandoffWriter: HandoffWriter {
 
     public func window(model: String?) -> Int { HandoffBudget.claudeWindow(model: model) }
 
-    /// The transcript records the installed CLI's version, as the CLI's own rows do. Another
-    /// agent's instructions aren't written here: the chat passes them at each launch.
     public func write(_ plan: HandoffPlan, into target: HandoffTarget) async throws -> HandoffWritten {
         let version = try await ClaudeAuth.version()
         let folder = target.folder
@@ -32,14 +21,12 @@ public struct ClaudeHandoffWriter: HandoffWriter {
         return HandoffWritten(session: written.session, rows: written.rows)
     }
 
-    /// The CLI's own timestamps ("2026-10-20T08:43:46.741Z"). Thread-safe once configured.
     nonisolated(unsafe) private static let iso: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f
     }()
 
-    /// The transcript's lines, and the uuids of its conversation rows.
     public static func lines(
         _ plan: HandoffPlan, sessionId: String, cwd: String, version: String, title: String, plan planMode: Bool,
         now: Date = Date()
@@ -89,8 +76,7 @@ public struct ClaudeHandoffWriter: HandoffWriter {
         return (lines, rows)
     }
 
-    /// Writes the transcript as `<Claude's store>/projects/<folder key>/<new session id>.jsonl`.
-    public static func writeFile(
+    static func writeFile(
         _ plan: HandoffPlan, folder: URL, version: String, title: String, plan planMode: Bool
     ) throws -> (session: String, file: URL, rows: [String]) {
         let sessionId = UUID().uuidString.lowercased()
@@ -107,7 +93,6 @@ public struct ClaudeHandoffWriter: HandoffWriter {
         return (sessionId, file, rows)
     }
 
-    /// A new file with `data`, failing if anything is already there (`O_EXCL`).
     static func create(_ file: URL, _ data: Data) throws {
         let fd = Posix.open(file.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         guard fd >= 0 else { throw HandoffError.cantWrite(file.path, String(cString: strerror(errno))) }
@@ -116,9 +101,7 @@ public struct ClaudeHandoffWriter: HandoffWriter {
         guard written == data.count else { throw HandoffError.cantWrite(file.path, String(cString: strerror(errno))) }
     }
 
-    /// A string, or text and image blocks.
     static func userContent(_ turn: HandoffRender.Turn) -> JSONValue {
-        // Scaled as Claude takes them (≤2000 px, 5 MB in base64), the latest `maxImages` of them.
         let images = turn.images.suffix(ImageFit.maxImages).compactMap(ImageFit.fit)
         guard !turn.images.isEmpty || !turn.pdfs.isEmpty else { return .string(turn.user) }
         var blocks: [JSONValue] = [["type": "text", "text": .string(turn.user)]]
@@ -129,7 +112,7 @@ public struct ClaudeHandoffWriter: HandoffWriter {
     }
 }
 
-public enum HandoffError: LocalizedError {
+enum HandoffError: LocalizedError {
     case cantWrite(String, String)
 
     public var errorDescription: String? {

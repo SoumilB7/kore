@@ -3,10 +3,8 @@ import KoreCore
 import Observation
 import src
 import SwiftUI
+import KoreModel
 
-/// The active tab: a file, a sub-agent, the provider picker, or a chat. The chats' view stays
-/// under the others once a chat has shown, hidden, so going back to a chat is as quick as
-/// switching between chats.
 struct WorkspaceView: View {
     let workspace: Workspace
 
@@ -27,57 +25,37 @@ struct WorkspaceView: View {
     }
 }
 
-// MARK: - Tab bar
-
-/// The window's top row: tabs after the traffic lights, +, then folder name and history.
-/// Drawn by us (above the chat, see FolderWindow).
 struct TabBar: View {
     let workspace: Workspace
     let height: CGFloat
-    /// Room for the traffic lights; little in full screen, where they're hidden.
     let leadingInset: CGFloat
-    /// The docked explorer's width: tabs start past it, over the content they switch.
     let explorerDock: CGFloat?
     @Binding var historyOpen: Bool
     @Binding var clockFrame: CGRect
     private var tabHeight: CGFloat { Size.tab }
-    /// Width the tabs got, with the active tab's name before them and `»N` after (`TabStrip`).
     @StateObject private var stripWidth = Local<CGFloat>(0)
-    /// Only the count, fade and open list observe scrolling; the tab bar itself stays still.
     @StateObject private var shown = Held(Local(TabStrip.Shown()))
-    /// The strip's scroll view: where it's scrolled, read and set at once.
     @StateObject private var scroller = StripScroller()
-    /// `»N`'s list of the tabs out of view, while it's open: where it hangs.
     @StateObject private var list = Local<HiddenTabsPlace?>(nil)
     @StateObject private var overflowFrame = Held(CGRect.zero)
     @StateObject private var barFrame = Held(CGRect.zero)
-    /// The strip's frame in the window: a tab scrolled out of it takes no double click.
     @StateObject private var stripFrame = Held(CGRect.zero)
     @StateObject private var window = Held<NSWindow?>(nil)
-    /// Each tab's frame in the window, for the double-click monitor below.
     @StateObject private var tabFrames = Held<[UUID: CGRect]>([:])
     @StateObject private var doubleClicks = Held<Any?>(nil)
-    /// A tab being dragged to a new place: which one, where it started, and how far it's gone.
     @StateObject private var drag = Local<TabDrag?>(nil)
-    /// The dragged tab resting on another's middle: the wait before a drop would group them.
     @StateObject private var dwell = Held<Dwell?>(nil)
-    /// A tab group dragged by its chip.
     @StateObject private var groupDrag = Local<GroupDrag?>(nil)
-    /// Each chip's frame in the window, where its popup hangs.
     @StateObject private var chipFrames = Held<[UUID: CGRect]>([:])
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct TabDrag: Equatable {
         let id: UUID
         let from: Int
-        /// How far the dragged tab is drawn from its place (kept within the strip).
         var dx: CGFloat
-        /// Where in the tab it was taken, from its start.
         let grab: CGFloat
-        /// The pointer along the strip, and where a drop there lands: worked out once per move.
         var x: CGFloat
         var drop: TabStrip.Drop
-        /// Held on this tab's middle long enough: a drop now groups the two.
         var groupWith: UUID? = nil
     }
 
@@ -91,8 +69,6 @@ struct TabBar: View {
         var dx: CGFloat
     }
 
-    /// The tabs the strip shows (a folded group's are in its chip, but the open tab), and the
-    /// groups' chips among them.
     private struct StripLayout {
         let tabs: [ChatTab]
         let chips: [TabStrip.Chip]
@@ -120,10 +96,8 @@ struct TabBar: View {
         return StripLayout(tabs: shown, chips: chips)
     }
 
-    /// The strip's layout for the tabs in the width they got.
     private func strip(_ layout: StripLayout) -> TabStrip {
         let tabs = layout.tabs
-        // The one tab that can be wider: the one asking before its close.
         let asking = workspace.closing.flatMap { closing in tabs.firstIndex { $0.id == closing.tab } }
         return TabStrip(
             count: tabs.count, width: stripWidth.value, asking: asking.flatMap { workspace.asking(tabs[$0]) ? $0 : nil },
@@ -132,16 +106,10 @@ struct TabBar: View {
 
     private var strip: TabStrip { strip(layout) }
 
-    /// The pointer's place along the strip, `translation` from where the tab was taken. Before
-    /// the strip's start or past its end is first or last (`TabStrip.drop`).
     private func pointer(_ index: Int, grab: CGFloat, translation: CGFloat, _ strip: TabStrip) -> CGFloat {
         strip.minX(index) + grab + translation
     }
 
-    /// Where in the tab the press was, from its start, by the strip's own layout: the strip's frame
-    /// and its scroll, not the tab's last reported frame, which lags while tabs open, close or
-    /// slide (taken from it, the pointer could miss the middle third it was on and a hold didn't
-    /// group). Its middle before the strip has a frame.
     private func grabbed(_ index: Int, at x: CGFloat, _ strip: TabStrip) -> CGFloat {
         let width = strip.width(index)
         let origin = stripFrame.value
@@ -149,8 +117,6 @@ struct TabBar: View {
         return min(max(x - (origin.minX + strip.minX(index) - scroller.scroll.offset), 0), width)
     }
 
-    /// How far a tab is moved from its place while another is dragged: the dragged one with the
-    /// pointer, the ones it passes one slot aside. A group dragged by its chip moves its tabs.
     private func shift(_ index: Int, _ strip: TabStrip, _ layout: StripLayout) -> CGFloat {
         if let moving = groupDrag.value { return groupShift(tab: index, chip: nil, moving, strip, layout) }
         guard let drag = drag.value else { return 0 }
@@ -162,7 +128,6 @@ struct TabBar: View {
         return 0
     }
 
-    /// The same for a chip: one the dragged tab passes moves aside with the tabs.
     private func chipShift(_ k: Int, _ strip: TabStrip, _ layout: StripLayout) -> CGFloat {
         if let moving = groupDrag.value { return groupShift(tab: nil, chip: k, moving, strip, layout) }
         guard let drag = drag.value, strip.chips.indices.contains(k) else { return 0 }
@@ -174,8 +139,6 @@ struct TabBar: View {
         return 0
     }
 
-    /// The group a tab let go with the pointer at `c` lands in: an open group's run, from its
-    /// chip's middle to its last tab's end, or a folded group's chip.
     private func dropGroup(at c: CGFloat, _ strip: TabStrip, _ layout: StripLayout) -> UUID? {
         let groups = workspace.tabGroups
         for (k, chip) in strip.chips.enumerated() {
@@ -190,7 +153,6 @@ struct TabBar: View {
         return nil
     }
 
-    /// Where among the tabs (the dragged one taken out) a tab let go at strip place `to` goes.
     private func insertion(of tab: ChatTab, to: Int, from: Int, _ layout: StripLayout) -> Int {
         let rest = workspace.tabs.filter { $0 !== tab }
         guard to != from, layout.tabs.indices.contains(to) else { return workspace.tabs.firstIndex { $0 === tab } ?? rest.count }
@@ -203,15 +165,10 @@ struct TabBar: View {
         dwell.value = nil
     }
 
-    /// Drag a tab left or right to reorder (VS Code, Safari). It starts after a few points, so a
-    /// click selects and a double click keeps a preview tab as before. Resting it on another
-    /// tab's middle groups the two when it's let go (Chrome).
     private func reorder(_ tab: ChatTab, at index: Int) -> some Gesture {
         DragGesture(minimumDistance: Size.tabDragStart, coordinateSpace: .global)
             .onChanged { value in
-                // Over a board, a chat's tab can be dragged down onto it: the board stays shown.
                 let board = boardUnder(tab)
-                // A picked tab carries the others: no switch, the selection stays.
                 if drag.value?.id != tab.id, board == nil, workspace.menuTabs(for: tab).count == 1 {
                     workspace.select(tab)
                 }
@@ -220,8 +177,6 @@ struct TabBar: View {
                 }
                 let layout = layout
                 let strip = strip(layout)
-                // Drawn within the strip; where it lands follows the pointer, which may go past
-                // either end (first, or last up to `+`).
                 let dx = min(max(value.translation.width, -strip.minX(index)), max(0, strip.content - strip.maxX(index)))
                 let grab = drag.value?.id == tab.id ? drag.value?.grab ?? 0 : grabbed(index, at: value.startLocation.x, strip)
                 let x = pointer(index, grab: grab, translation: value.translation.width, strip)
@@ -256,7 +211,6 @@ struct TabBar: View {
                 }
                 let layout = layout
                 let strip = strip(layout)
-                // The picked tabs move with it, as one.
                 let many = workspace.menuTabs(for: tab)
                 if let id = ended.groupWith, let other = layout.tabs.first(where: { $0.id == id }) {
                     drag.value = nil
@@ -285,9 +239,6 @@ struct TabBar: View {
             }
     }
 
-    // MARK: A group dragged by its chip
-
-    /// A chip and its tabs in view, or a tab in none: what a dragged group passes as one.
     private struct Unit {
         let start: CGFloat
         let end: CGFloat
@@ -318,7 +269,6 @@ struct TabBar: View {
         return units
     }
 
-    /// Where the dragged group's block would land, by unit.
     private func groupTarget(_ moving: GroupDrag, _ units: [Unit]) -> (from: Int, to: Int)? {
         guard let from = units.firstIndex(where: { $0.group == moving.id }) else { return nil }
         let c = units[from].centre + moving.dx
@@ -371,13 +321,11 @@ struct TabBar: View {
             }
     }
 
-    /// The chat a dragged tab would send to the strip (a board tile's, the tab dropped on its middle).
     private var displaced: Chat? {
         guard let board = workspace.activeTab.board, let tile = board.incoming?.preview.displaced else { return nil }
         return board.chats[tile]
     }
 
-    /// The board shown while a chat's tab is dragged: it can take the chat in.
     private func boardUnder(_ tab: ChatTab) -> ChatTab? {
         let active = workspace.activeTab
         return active.board != nil && tab.chat != nil && tab.agent == nil && active !== tab ? active : nil
@@ -388,9 +336,7 @@ struct TabBar: View {
         let strip = strip(layout)
         HStack(spacing: Size.tabGap) {
             ExplorerButton(workspace: workspace, size: tabHeight).storyID(StoryID.Titlebar.explorer)
-            // KoreNet's devices, beside the explorer: its pane opens in the explorer's place.
             NetworkButton(size: tabHeight, pane: (workspace.devicesOpen, { workspace.devicesOpen.toggle() }))
-            // A box's window only: a window on this Mac's folder stays one.
             let boxButton = workspace.hasBoxButton
             if boxButton, let box = workspace.box { BoxSyncButton(workspace: workspace, box: box, size: tabHeight) }
             if let explorerDock {
@@ -409,12 +355,9 @@ struct TabBar: View {
                         .storyID(StoryID.Titlebar.overflow)
                 }
             }
-            // Never wider than the tabs at full size (a close question's a little wider), so the
-            // rest of the row still drags the window.
             .frame(maxWidth: strip.cap)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stripWidth.value = $0 }
             .onChange(of: workspace.activeID) { list.value = nil }
-            // The active tab is always in view: shown, opened, or moved by a close before it.
             .onChange(of: ActiveSpot(id: workspace.activeID, count: workspace.tabs.count)) { reveal(strip) }
             .onChange(of: strip.overflows) { _, overflows in
                 if !overflows { list.value = nil }
@@ -424,9 +367,6 @@ struct TabBar: View {
                     [OptionItem("New Tab") { workspace.newTab() }, workspace.newBoardItem] + ChatPasting.menuItems(workspace)
                 }
                 .storyID(StoryID.Titlebar.newtab)
-            // The strip's empty end: what the + menu has, a held chat pasted at the end. Its
-            // target a tab tall over the spacer (a bare Spacer is 0 tall, so a right-click found
-            // nothing), without changing how the strip lays out.
             Spacer(minLength: Space.xl)
                 .overlay {
                     Color.clear.frame(height: tabHeight)
@@ -435,7 +375,6 @@ struct TabBar: View {
                                 + ChatPasting.menuItems(workspace, after: workspace.tabs.last)
                         }
                 }
-            // A box folder's name too; its box's cue is on the box button.
             Text(workspace.folder.lastPathComponent)
                 .font(Chrome.label)
                 .foregroundStyle(Theme.secondary)
@@ -443,11 +382,8 @@ struct TabBar: View {
                 .truncationMode(.middle)
                 .layoutPriority(-1)
                 .tip(workspace.box?.label ?? workspace.folder.path)
-            // A restricted folder: one quiet line to trust it.
             TrustCue(workspace: workspace)
-            // Kore's tailnet of this window's device not signed in: one quiet line, Sign in on it.
             OwnCueLine(box: workspace.box?.alias, story: StoryID.Net.titleCue(workspace.box?.alias)).layoutPriority(-1)
-            // A Mac folder synced with a box folder that has chats open there: one quiet line.
             if let paired = workspace.paired { PairedBoxCue(paired: paired) }
             if let chat = workspace.activeTab.chat {
                 AgentsButton(chat: chat, height: tabHeight).storyID(StoryID.Titlebar.agents, press: chat.agentMap.toggle)
@@ -467,7 +403,6 @@ struct TabBar: View {
         .padding(.trailing, Space.md)
         .frame(height: height)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame.value = $0 }
-        // `»N`'s list hangs under the row, over the chat (the bar is above it, see FolderWindow).
         .overlay(alignment: .topLeading) {
             if let place = list.value {
                 HiddenTabsList(
@@ -478,7 +413,6 @@ struct TabBar: View {
                 .offset(x: place.x, y: height)
             }
         }
-        // A group's popup hangs under its chip, over the chat, as the list does.
         .overlay(alignment: .topLeading) {
             if let edit = workspace.groupEdit, let k = strip.chips.firstIndex(where: { $0.id == edit.id }) {
                 let bar = barFrame.value
@@ -509,7 +443,6 @@ struct TabBar: View {
             if let monitor = doubleClicks.value { NSEvent.removeMonitor(monitor) }
             doubleClicks.value = nil
         }
-        // Empty space drags the window (tabs and buttons take their own clicks).
         .background {
             Theme.background
                 .gesture(WindowDragGesture())
@@ -517,9 +450,6 @@ struct TabBar: View {
         }
     }
 
-    /// The tabs, sharing the strip's width; past their narrowest they scroll, a soft edge on a
-    /// side with more past it. A tab group's chip comes before its tabs, a line of its colour
-    /// under them.
     private func tabs(_ strip: TabStrip, _ layout: StripLayout) -> some View {
         let grouped = !strip.chips.isEmpty
         let resting = drag.value?.groupWith
@@ -533,8 +463,6 @@ struct TabBar: View {
                         }
                     }
                 } else {
-                    // No groups: the tabs alone, as before groups (a switch diffs only tabs). A tab
-                    // held on another still outlines it: the first group is made this way.
                     ForEach(Array(layout.tabs.enumerated()), id: \.element.id) { index, _ in
                         tab(index, strip, layout, resting: resting)
                     }
@@ -547,9 +475,6 @@ struct TabBar: View {
             .background(StripScroller.Finder(scroller: scroller))
         }
         .scrollBounceBehavior(.basedOnSize)
-        // Arithmetic on the offset, a scroll's only work; the bar redraws only when a tab comes
-        // wholly into view or leaves it. A tab more or fewer, or a new width, is worked out with
-        // the strip where it was.
         .onChange(of: strip, initial: true) {
             let shown = shown.value
             scroller.moved = { shown.value = strip.shown($0) }
@@ -561,7 +486,6 @@ struct TabBar: View {
         .storyID(StoryID.Tabs.strip)
     }
 
-    /// A chip or a tab, in the strip's order.
     private struct Item: Identifiable {
         enum Kind { case chip(Int), tab(Int) }
         let id: UUID
@@ -590,10 +514,7 @@ struct TabBar: View {
         return TabItem(
             tab: tab, workspace: workspace, height: tabHeight, label: strip.label, isActive: workspace.activeID == tab.id,
             isSelected: workspace.selection.contains(tab.id), groupTarget: outline)
-            // The close question takes the room it needs.
             .frame(width: strip.width(index))
-            // Dropped on a board tile's middle, the tile's chat comes to the strip
-            // where this tab was: its ghost holds the place.
             .overlay {
                 if dragged, let ghost = displaced {
                     GhostTab(chat: ghost, height: tabHeight).offset(x: -shift(index, strip, layout))
@@ -601,7 +522,6 @@ struct TabBar: View {
             }
             .offset(x: shift(index, strip, layout))
             .zIndex(dragged ? 1 : 0)
-            // The others slide aside as the dragged one passes; it follows the pointer.
             .animation(reduceMotion || dragged ? nil : Motion.fade, value: slideKey(strip, layout))
             .simultaneousGesture(reorder(tab, at: index))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
@@ -627,13 +547,11 @@ struct TabBar: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { chipFrames.value[chip.id] = $0 }
     }
 
-    /// What the others slide aside for: the dragged tab's landing place, or the dragged group's.
     private func slideKey(_ strip: TabStrip, _ layout: StripLayout) -> Int? {
         if let moving = groupDrag.value { return groupTarget(moving, units(strip, layout)).map { -1 - $0.to } }
         return drag.value?.drop.place
     }
 
-    /// The line under each open group's tabs in view: from its chip to its last tab.
     private func lines(_ strip: TabStrip, _ layout: StripLayout) -> [GroupLines.Line] {
         let groups = workspace.tabGroups
         return strip.chips.enumerated().compactMap { k, chip in
@@ -651,8 +569,6 @@ struct TabBar: View {
         }
     }
 
-    /// Scrolls the active tab wholly into view, clear of the soft edges, if it isn't: at once, as
-    /// the switch itself is; a tab just opened, once the strip has laid it out.
     private func reveal(_ strip: TabStrip) {
         let id = workspace.activeID
         let (workspace, scroller) = (workspace, scroller)
@@ -663,7 +579,6 @@ struct TabBar: View {
         if scroller.content >= strip.content - 0.5 { go() } else { DispatchQueue.main.async(execute: go) }
     }
 
-    /// `»N`: opens its list under it, in the window, closing whatever else is open; or closes it.
     private func toggleList() {
         guard list.value == nil else {
             list.value = nil
@@ -687,9 +602,6 @@ struct TabBar: View {
 }
 
 extension TabBar {
-    /// The tabs sit in the title bar, where a double click zooms the window. A double click
-    /// on a tab keeps its preview instead (VS Code), and the window never sees it; empty
-    /// title-row space still zooms and drags as before.
     fileprivate func watchDoubleClicks(in window: NSWindow?) {
         guard let window, doubleClicks.value == nil else { return }
         let frames = tabFrames
@@ -697,7 +609,6 @@ extension TabBar {
         let workspace = workspace
         doubleClicks.value = WindowEvents.monitor(.leftMouseDown) { [weak window] event in
             guard let window, event.window === window, event.clickCount == 2, let content = window.contentView else { return event }
-            // Window coordinates (bottom-left) to SwiftUI's global ones (top-left).
             let point = CGPoint(x: event.locationInWindow.x, y: content.bounds.height - event.locationInWindow.y)
             guard area.value.contains(point), let id = frames.value.first(where: { $0.value.contains(point) })?.key,
                 let tab = workspace.tabs.first(where: { $0.id == id })
@@ -709,19 +620,9 @@ extension TabBar {
     }
 }
 
-/// The tab strip's layout, from its width alone: tabs share it at 220 down to `Size.tabNamed`
-/// each, then show their names' first letters, the active tab's name before them, down to
-/// `Size.tabLetters`; past that the strip scrolls, `»N` after it counting the tabs out of view,
-/// as many whole tabs in view as fit. A strip too narrow for one such tab shows marks alone.
-/// Tab groups' chips take their own width first, with their names while a tab still fits beside
-/// them at letters (an open group's is its dot alone only once tabs show marks). Arithmetic, so a
-/// switch, a new tab or a scroll measures nothing.
 struct TabStrip: Equatable {
-    /// What a tab shows beside its mark.
     enum Label { case name, letters, mark }
 
-    /// A tab group's chip: before tab `before` (`count`: after the last), its width with its
-    /// name, and whether it's folded (a folded chip keeps its name).
     struct Chip: Equatable {
         let id: UUID
         let before: Int
@@ -730,27 +631,17 @@ struct TabStrip: Equatable {
     }
 
     let count: Int
-    /// The tab asking before its close stops a turn: wider than the rest.
     let asking: Int?
-    /// Each tab's width, but the asking one's.
     let tab: CGFloat
     let label: Label
-    /// The active tab's name before the strip, this wide; 0 while the tabs show theirs.
     let name: CGFloat
-    /// More tabs than fit at their narrowest: the strip scrolls, `»N` after it.
     let overflows: Bool
-    /// The scrolling part's width.
     let visible: CGFloat
     let chips: [Chip]
-    /// The open chips show their names (else their dots; a folded one always has its name).
     let chipNames: Bool
-    /// Each chip's width as laid out.
     let chipWidths: [CGFloat]
-    /// Where each tab and each chip starts.
     private let tabX: [CGFloat]
     private let chipX: [CGFloat]
-    /// What the asking tab takes past the others, and the most the strip takes (`cap`): read at
-    /// the zoom when it's made, so the arithmetic after needs no actor.
     private let extra: CGFloat
     let cap: CGFloat
 
@@ -779,8 +670,6 @@ struct TabStrip: Equatable {
             if overflows { room -= Size.tabOverflow + gap }
             return (room, overflows)
         }
-        // Open groups keep their names (owner, 2026-12-09: the open Workers group showed a bare
-        // dot) while one tab still fits beside them at letters; past that, their dots.
         var chipNames = true
         var (room, overflows) = fit(true)
         if !named, room < Size.tabLetters {
@@ -799,7 +688,6 @@ struct TabStrip: Equatable {
             label = named ? .name : .letters
             tab = min(Size.tabMaxWidth, max(Size.tabMinWidth, share(room)))
         } else if room >= Size.tabLetters {
-            // Whole tabs across the room, scrolled to the start.
             let fit = max(1, ((room + gap) / (Size.tabLetters + gap)).rounded(.down))
             label = .letters
             tab = min(Size.tabNamed, (room + gap) / fit - gap)
@@ -809,7 +697,6 @@ struct TabStrip: Equatable {
         }
         self.tab = tab
         visible = max(0, room + chipRoom(named: chipNames))
-        // Walked once: the chips before each tab, then the tab.
         var tabX: [CGFloat] = []
         var chipX: [CGFloat] = []
         var x: CGFloat = 0
@@ -829,12 +716,10 @@ struct TabStrip: Equatable {
         self.tabX = tabX
         self.chipX = chipX
         self.extra = extra
-        // Every tab at full size, and the chips with their names.
         cap = CGFloat(count) * (Size.tabMaxWidth + gap) + (asking == nil ? 0 : Size.tabAsking - Size.tabMaxWidth)
             + chips.reduce(0) { $0 + $1.named + gap }
     }
 
-    /// Wide enough for names.
     var named: Bool { label == .name }
 
     var slot: CGFloat { tab + Size.tabGap }
@@ -852,16 +737,11 @@ struct TabStrip: Equatable {
         return max(tabs, chips)
     }
 
-    /// Where a tab dragged from `from` lands, the pointer at `x` along the strip: `place` among
-    /// the tabs once it's moved, and `onto` the tab whose middle third the pointer is over (held
-    /// there, a drop groups the two; let go sooner, it lands beside it).
     struct Drop: Equatable {
         let place: Int
         let onto: Int?
     }
 
-    /// Each tab's leading and trailing thirds are the places before and after it, its middle
-    /// third the tab itself; before the first tab is first, past the last (up to `+`) last.
     func drop(at x: CGFloat, from: Int) -> Drop {
         guard count > 0 else { return Drop(place: 0, onto: nil) }
         let from = min(max(from, 0), count - 1)
@@ -881,7 +761,6 @@ struct TabStrip: Equatable {
     }
 
 
-    /// The tabs wholly in view, `first` to `last`, and whether there's more past either edge.
     struct Shown: Equatable {
         var first = 0
         var last = Int.max
@@ -891,16 +770,13 @@ struct TabStrip: Equatable {
         func hides(_ index: Int) -> Bool { index < first || index > last }
     }
 
-    /// How many tabs aren't wholly in view.
     func hidden(_ shown: Shown) -> Int { count - max(0, min(shown.last, count - 1) - shown.first + 1) }
 
-    /// How far along the strip is scrolled, and how wide it is.
     struct Scroll: Equatable {
         var offset: CGFloat = 0
         var visible: CGFloat = 0
     }
 
-    /// What's in view with the strip scrolled so.
     func shown(_ scroll: Scroll) -> Shown {
         let (offset, visible) = (scroll.offset, scroll.visible)
         let lo = offset - 0.5
@@ -914,8 +790,6 @@ struct TabStrip: Equatable {
         return Shown(first: first, last: last, leading: offset > 0.5, trailing: offset + visible < content - 0.5)
     }
 
-    /// Where to scroll from `offset` so the tab is wholly in view, clear of the soft edge on a
-    /// side with more past it. Nil when it's in view already.
     func reveal(_ index: Int, from offset: CGFloat) -> CGFloat? {
         guard index >= 0, index < count, visible > 0 else { return nil }
         let lo = minX(index) - (index > 0 ? Size.tabFade : 0)
@@ -928,11 +802,8 @@ struct TabStrip: Equatable {
     }
 }
 
-/// What a tab keeps around its title, so the strip's widths say how much of a name shows: its
-/// mark, the room before and after it, and on a named tab whose × always shows, the ×'s.
 @MainActor
 enum TabTitle {
-    /// Before the mark.
     static func lead(_ label: TabStrip.Label) -> CGFloat {
         switch label {
         case .name: Space.xl
@@ -941,23 +812,16 @@ enum TabTitle {
         }
     }
 
-    /// Between the mark and the title.
     static func gap(_ label: TabStrip.Label) -> CGFloat { label == .letters ? Space.sm : Space.md }
 
-    /// After the title: `Space.md`; before an × that always shows, its glyph, its reach to the
-    /// tab's edge (`Space.sm`) and `Space.xs`.
     static func trail(keepsClose: Bool) -> CGFloat { keepsClose ? Size.closeGlyph + Space.sm + Space.xs : Space.md }
 
-    /// The title's room in a tab `width` wide.
     static func room(_ width: CGFloat, _ label: TabStrip.Label, keepsClose: Bool) -> CGFloat {
         guard label != .mark else { return 0 }
         return width - lead(label) - Size.logoTab - gap(label) - trail(keepsClose: keepsClose && label == .name)
     }
 }
 
-/// The strip's AppKit scroll view, found from inside it (`Finder`): where it's scrolled, read and
-/// set at once, and `moved` on every change, the reader's or ours (SwiftUI's own scroll geometry
-/// missed a move made between two layouts).
 @MainActor
 private final class StripScroller: ObservableObject {
     var moved: ((TabStrip.Scroll) -> Void)?
@@ -969,7 +833,6 @@ private final class StripScroller: ObservableObject {
         return TabStrip.Scroll(offset: clip.bounds.minX, visible: clip.bounds.width)
     }
 
-    /// The width the scroll view has laid its content out to.
     var content: CGFloat { view?.documentView?.frame.width ?? 0 }
 
     func scroll(to x: CGFloat) {
@@ -1032,20 +895,17 @@ private final class StripScroller: ObservableObject {
     }
 }
 
-/// The active tab and how many there are: either changing may take it out of view.
 private struct ActiveSpot: Equatable {
     let id: UUID
     let count: Int
 }
 
-/// Where `»N`'s list hangs, in the bar: from its left, how wide, and how tall it may be.
 private struct HiddenTabsPlace: Equatable {
     let x: CGFloat
     let width: CGFloat
     let room: CGFloat
 }
 
-/// The strip's mask: a soft edge on a side with tabs past it.
 private struct TabStripFade: View {
     @ObservedObject var shown: Local<TabStrip.Shown>
 
@@ -1061,12 +921,10 @@ private struct TabStripFade: View {
     }
 }
 
-/// The active tab's name before the strip, while the tabs are too narrow for theirs.
 private struct ActiveTabName: View {
     let tab: ChatTab
     let workspace: Workspace
     let tint: Color?
-    /// A tab's: the reminder's tint is a pill as tall as the tabs beside it.
     let height: CGFloat
 
     var body: some View {
@@ -1082,7 +940,6 @@ private struct ActiveTabName: View {
                 ReminderMark(due: ChatReminders.due(tab), story: StoryID.Titlebar.tabName)
             }
         }
-            // Inside the tint, with or without one, so setting or clearing a reminder moves nothing.
             .padding(.horizontal, Space.md)
             .frame(height: height)
             .background {
@@ -1090,21 +947,17 @@ private struct ActiveTabName: View {
                     RoundedRectangle(cornerRadius: Radius.control).fill(Theme.reminderTint).allowsHitTesting(false)
                 }
             }
-            // The whole of its room takes a right-click, not just the text.
             .frame(maxWidth: .infinity, alignment: .leading)
             .tip([tab.title, tab.agent == nil ? ChatReminders.tip(tab.chat) : nil].compactMap { $0 }.joined(separator: "\n"))
-            // The chat's own menu, as its tab's.
             .koreContextMenu("tab") { TabMenu.items(for: tab, in: workspace) }
             .storyID(StoryID.Titlebar.tabName)
     }
 }
 
-/// `»N` after a strip too long for its room: how many tabs are out of view; a click lists them.
 private struct OverflowButton: View {
     let strip: TabStrip
     @ObservedObject var shown: Local<TabStrip.Shown>
     private var hidden: Int { strip.hidden(shown.value) }
-    /// The strip's tabs: a hidden one's reminder that came turns `»N` red.
     let tabs: [ChatTab]
     private var due: Bool { tabs.indices.contains { shown.value.hides($0) && ChatReminders.due(tabs[$0]) } }
     let isOpen: Bool
@@ -1133,24 +986,18 @@ private struct OverflowButton: View {
     }
 }
 
-/// `»N`'s list: the tabs out of view in the strip's order, each with its mark and name. A row
-/// shows its tab, which the strip brings into view. ↑ ↓ move the lit row and Return picks it;
-/// Esc, a pick or a click anywhere else closes it, and that click still does what it was aimed at.
 private struct HiddenTabsList: View {
     let allTabs: [ChatTab]
     let workspace: Workspace
     let files: FilesStore?
     @ObservedObject var shown: Local<TabStrip.Shown>
-    /// A grouped tab's row carries its group's colour.
     var groups = TabGroups()
     private var tabs: [ChatTab] { allTabs.enumerated().compactMap { shown.value.hides($0.offset) ? $0.element : nil } }
     let width: CGFloat
     let room: CGFloat
-    /// `»N`: a click on it isn't outside (its own action closes the list).
     let anchor: () -> CGRect
     let pick: (ChatTab) -> Void
     let close: () -> Void
-    /// The one lit row, by its place in `tabs`: the pointer's or the keys'. The first until either moves.
     @StateObject private var lit = Local<Int?>(nil)
     @StateObject private var listHeight = Local<CGFloat>(0)
     @StateObject private var frame = Held(CGRect.zero)
@@ -1173,7 +1020,6 @@ private struct HiddenTabsList: View {
                 if let index, tabs.indices.contains(index) { proxy.scrollTo(tabs[index].id) }
             }
         }
-        // As tall as its rows, up to eight and a half of them and the room the window gives it.
         .frame(width: width, height: min(max(listHeight.value, 1), Size.hiddenTabsMax, room))
         .panel(.panel)
         .cornerMarks(Theme.cornerOption)
@@ -1209,7 +1055,6 @@ private struct HiddenTabsList: View {
             .padding(.horizontal, Space.md)
             .frame(height: Size.Picker.row)
             .background {
-                // The lit row's shape, under its fill.
                 if tab.agent == nil, tab.chat?.reminder != nil {
                     RoundedRectangle(cornerRadius: Radius.chip).fill(Theme.reminderTint).allowsHitTesting(false)
                 }
@@ -1218,12 +1063,10 @@ private struct HiddenTabsList: View {
         }
         .buttonStyle(.plain)
         .hoverFill(lit, Theme.Row.selected(.surface))
-        // The tab's own menu, as in the strip; over the chat the list covers.
         .koreContextMenu("tab", modal: true) { TabMenu.items(for: tab, in: workspace) }
         .storyID(StoryID.Titlebar.hiddenTab(tab.id))
     }
 
-    /// ↑ ↓ from the lit row, stopping at the ends.
     private func move(_ step: Int) {
         guard !tabs.isEmpty else { return }
         lit.value = min(max((lit.value ?? 0) + step, 0), tabs.count - 1)
@@ -1233,7 +1076,6 @@ private struct HiddenTabsList: View {
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard let window = window.value, event.window === window, let content = window.contentView else { return event }
         if event.type == .keyDown {
-            // Any other key closes the list and goes on (⌘1–9 to their tab).
             guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
                 close()
                 return event
@@ -1255,7 +1097,6 @@ private struct HiddenTabsList: View {
     }
 }
 
-/// Where a chat a drop sends to the strip would be: a dashed tab with its mark and name.
 private struct GhostTab: View {
     let chat: Chat
     let height: CGFloat
@@ -1279,21 +1120,15 @@ private struct GhostTab: View {
 }
 
 private struct TabItem: View {
-    /// The close button takes clicks 24 tall, and on to the tab's edge, `Space.sm` past it: the
-    /// tab's own button is on its left. Only the height is given back.
     private static let closeRoom = HitTarget.reach(height: Size.closeGlyph)
     private static let closeReach = EdgeInsets(top: closeRoom.top, leading: 0, bottom: closeRoom.bottom, trailing: Space.sm)
 
     let tab: ChatTab
     let workspace: Workspace
     let height: CGFloat
-    /// Its name; else its name's first letters, the × over their end; else its mark alone, centred.
     let label: TabStrip.Label
-    /// A switch changes only the old and new tab, rather than every tab observing activeID.
     let isActive: Bool
-    /// Picked with others (⇧ or ⌘-click): only the tabs picked or let go redraw.
     var isSelected = false
-    /// A dragged tab rests on this one: a drop groups them, in this colour.
     var groupTarget: TabGroupColor? = nil
     @StateObject private var hovered = Local(false)
 
@@ -1301,16 +1136,13 @@ private struct TabItem: View {
 
     private var dirty: Bool { tab.file?.isDirty == true }
 
-    /// `tabs.file[<path>]` for a file tab, else `tabs.tab[<id>]`.
     private var storyKey: StoryID {
         if let file = tab.file { return StoryID.Tabs.file(workspace.relativePath(file.path)) }
         return StoryID.Tabs.tab(tab.id)
     }
 
-    /// A chat brought here from a box: the box's alias, for the tab's quiet mark.
     private var movedFrom: String? { tab.agent == nil ? tab.chat.flatMap { ChatPlaces.shared.moved($0)?.alias } : nil }
 
-    /// A box chat that lives elsewhere now.
     private var isReplica: Bool { tab.chat.map { ChatPlaces.shared.replica($0) != nil } ?? false }
 
     private var help: String {
@@ -1327,8 +1159,6 @@ private struct TabItem: View {
         return [tab.title, ChatReminders.tip(tab.chat)].compactMap { $0 }.joined(separator: "\n")
     }
 
-    /// When file tabs share a name, each shows the nearest folder that tells it apart from
-    /// the others: "phase-08-work-view", or "…/phase-08" when the folders between are shared.
     private var duplicateParent: String? {
         guard let file = tab.file else { return nil }
         let others = workspace.tabs.compactMap { other -> [String]? in
@@ -1347,20 +1177,17 @@ private struct TabItem: View {
         Group {
             if workspace.asking(tab) { question } else { item }
         }
-        // Width set by the tab bar (220 down to 48, like browser tabs); titles truncate, clip, then go.
         .frame(height: height)
         .background(
             isActive ? Theme.surface : (isSelected ? Theme.tabSelected : hovered.value ? Theme.tabHover : .clear),
             in: RoundedRectangle(cornerRadius: Radius.control)
         )
         .background {
-            // A reminder on its chat: a slight red over its fill.
             if tab.agent == nil, tab.chat?.reminder != nil {
                 RoundedRectangle(cornerRadius: Radius.control).fill(Theme.reminderTint).allowsHitTesting(false)
             }
         }
         .overlay {
-            // Picked, not shown: a quiet edge besides the fill, lighter than the active tab.
             if isSelected && !isActive {
                 RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.tabSelectedEdge, lineWidth: Stroke.hairline)
                     .allowsHitTesting(false)
@@ -1376,7 +1203,6 @@ private struct TabItem: View {
                             .strokeBorder(Theme.TabGroups.target(color), style: StrokeStyle(lineWidth: Stroke.emphasis, dash: Size.Board.slotDash))
                     }
                     .allowsHitTesting(false)
-                    // Gone with the drop, at once: the tab moves under it.
                     .transition(.identity)
                     .storyMark(StoryID.TabGroups.target)
             }
@@ -1386,8 +1212,6 @@ private struct TabItem: View {
         .koreContextMenu("tab") { TabMenu.items(for: tab, in: workspace) }
     }
 
-    /// Closing a running chat's tab asks first, in the tab, as a command's Stop does: Cancel where
-    /// the × was, so a double click's second half goes back, and Stop, in red, before it.
     private var question: some View {
         HStack(spacing: Space.sm) {
             Text("Stop turn?")
@@ -1408,21 +1232,15 @@ private struct TabItem: View {
         .frame(maxHeight: .infinity)
     }
 
-    /// The × shows: on hover, on the active tab, and as a dirty file's dot.
     private var closeShown: Bool { hovered.value || isActive || dirty }
 
-    /// A name ends before an × that always shows (the active tab's, a dirty file's dot); any
-    /// other × shows over the title's end, which fades out under it.
     private var keepsClose: Bool { label == .name && (isActive || dirty) }
 
     private var item: some View {
-        // Two sibling buttons (select, close) rather than tap gestures: plain clicks, nothing
-        // to compete with the title bar's own window dragging.
         HStack(spacing: 0) {
             select
             if label == .mark { close }
         }
-        // Over the title's end, so an inactive tab keeps no room for it and nothing moves as it shows.
         .overlay(alignment: .trailing) {
             if label != .mark { close }
         }
@@ -1430,11 +1248,8 @@ private struct TabItem: View {
 
     private var select: some View {
         Button {
-            // ⇧ picks a range from the active tab, ⌘ one more tab; a plain click shows it alone.
             let kind = Workspace.TabClick.of(NSApp.currentEvent?.modifierFlags)
             workspace.click(tab, kind)
-            // A double click on a preview tab keeps it (VS Code). Read from the event, so
-            // no second gesture competes with the button or the window drag.
             if kind == .select, NSApp.mouseClickCount == 2 { workspace.keep(tab) }
         } label: {
             HStack(spacing: TabTitle.gap(label)) {
@@ -1449,20 +1264,16 @@ private struct TabItem: View {
             .padding(.leading, TabTitle.lead(label))
             .padding(.trailing, label == .mark ? 0 : TabTitle.trail(keepsClose: keepsClose))
             .frame(maxHeight: .infinity)
-            // A replica: dimmed, it lives elsewhere.
             .opacity(isReplica ? 0.5 : 1)
             .animation(Motion.fade, value: isReplica)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // Attach to the selection button too: its hit area owns hover over a clipped name.
         .tip(help)
         .accessibilityLabel(tab.title)
         .storyID(storyKey)
     }
 
-    /// The name, cut with an ellipsis where the room ends, in all the room to the tab's end but
-    /// the ×'s when that always shows; fading out under the × hover shows over it.
     private var name: some View {
         HStack(spacing: Space.md) {
             Text(tab.title)
@@ -1470,7 +1281,6 @@ private struct TabItem: View {
                 .foregroundStyle(TabMark.fileTint(tab, in: workspace.files) ?? (isActive ? Theme.text : Theme.secondary))
                 .strikethrough(tab.file?.notice == .deleted)
                 .lineLimit(1)
-                // A fork's title is cut in the middle, so its " (fork n)" always shows.
                 .truncationMode(Workspace.forkBase(tab.title) != nil ? .middle : .tail)
             if let from = movedFrom {
                 Text("from \(from)").font(Chrome.label).foregroundStyle(Theme.tertiary).lineLimit(1).layoutPriority(-1)
@@ -1483,8 +1293,6 @@ private struct TabItem: View {
         .modifier(UnderClose(shown: closeShown && !keepsClose))
     }
 
-    /// The name's first letters, as many as the room takes, cut with no ellipsis; fading out
-    /// under the × while it shows.
     private var letters: some View {
         Color.clear
             .overlay(alignment: .leading) {
@@ -1505,7 +1313,6 @@ private struct TabItem: View {
         } label: {
             Group {
                 if dirty && !closeHovered.value {
-                    // VS Code's dirty dot, turning back into the × under the pointer.
                     Circle()
                         .fill(isActive ? Theme.text : Theme.secondary)
                         .frame(width: Size.Editor.tabDirty, height: Size.Editor.tabDirty)
@@ -1523,13 +1330,10 @@ private struct TabItem: View {
         .onHover { closeHovered.value = $0 }
         .opacity(closeShown ? 1 : 0)
         .tip("Close tab")
-        // Hidden on an inactive tab until hover: pressed by its action.
         .storyID(storyKey.part(.close), press: { workspace.requestClose(tab) })
     }
 }
 
-/// A title with the × over its end: it fades out before the ×'s glyph, clear under it. Masked
-/// only while the × shows, so a tab at rest draws its title alone.
 private struct UnderClose: ViewModifier {
     let shown: Bool
 
@@ -1549,13 +1353,8 @@ private struct UnderClose: ViewModifier {
     }
 }
 
-/// A tab follows the work owned by its chat, including helpers and commands that outlive
-/// a turn. An agent tab follows that agent alone; sibling work stays on the parent chat.
 @MainActor
 enum TabWork {
-    /// What a chat's mark shows: the model at work (the CLI's spinner), only background commands
-    /// running while the model is idle or waits on an approval (">_", bg-command-cue.html C), or
-    /// nothing. A running sub-agent is the model at work.
     enum Kind: Equatable { case idle, working, background }
 
     static func kind(working: Bool, waitingForNetwork: Bool, approvalWaiting: Bool, commands: Bool) -> Kind {
@@ -1573,26 +1372,21 @@ enum TabWork {
     static func running(_ chat: Chat, agent: String? = nil) -> Bool {
         guard chat.hasWork else { return false }
         guard let agent else {
-            // Armed scheduled jobs are waiting, rather than executing work (`Summary.running`, the
-            // title row's count too).
             return chat.isWorking || chat.isWaitingForNetwork || chat.commands.summary.running > 0
         }
-        // agent(_:) is a lookup; observe the version that changes when its status changes.
         _ = chat.transcript.agentsVersion
         return chat.transcript.agent(agent)?.status == .running
             || chat.commands.stoppable.contains { $0.owner == .sub(agent) }
     }
 }
 
-/// File icon, agent avatar, provider mark, or Kore's muted mark for an empty tab. Work
-/// changes the owning tab's mark even when another tab is selected.
 private struct TabMark: View {
+    static let reportsHeldTip = "A report waits for Arsenal"
     let tab: ChatTab
     let active: Bool
     let story: StoryID
     var tint: Color? = nil
 
-    /// The same file status colours names and glyphs in the strip, its overflow and title.
     static func fileTint(_ tab: ChatTab, in files: FilesStore?) -> Color? {
         guard let file = tab.file else { return nil }
         if file.notice == .deleted { return Theme.Git.deleted }
@@ -1619,36 +1413,42 @@ private struct TabMark: View {
                     background: info.background, place: .tab)
                     .storyMark(story.part(running ? .working : .done))
             } else if !running, tab.agent == nil, chat.interruptedForResources {
-                // Kore's resource guard ended its runaway command: the chat's line says which.
                 TabWarning()
                     .tip(TabStopTip.of(chat) ?? "")
                     .storyMark(story.part(.stoppedForResources))
             } else if !running, tab.agent == nil, chat.interruptedByAccount {
-                // Its work stopped for an account switch or sign-out: worth a look.
                 TabWarning()
                     .tip(TabStopTip.of(chat) ?? "")
                     .storyMark(story.part(.stoppedForAccount))
             } else if running, tab.agent == nil, chat.isBusy || chat.isWaitingForNetwork, chat.connection.stuck {
-                // Offline or stalled: nothing to spin for (the chat's row says which).
                 TabWarning()
                     .tip(chat.connection.word ?? "")
                     .storyMark(story.part(.stuck))
             } else if running, tab.agent == nil, TabWork.kind(chat) == .background {
-                // Only background commands run: ">_", the amber point on it while an approval waits.
                 let needsYou = !chat.approvals.pending.isEmpty
                 BackgroundPrompt(provider: chat.provider, needsYou: needsYou, arsenal: chat.arsenal)
                     .storyMark(story.part(.background))
                     .overlay { if needsYou { Color.clear.storyMark(story.part(.needsYou)) } }
             } else if running {
-                // The system spinner is grey: multiplied, it takes the CLI's colour.
                 ProgressView().controlSize(.small).frame(width: Size.spinner, height: Size.spinner)
                     .colorMultiply(WorkingSpinner.tint(chat.provider, arsenal: chat.arsenal))
                     .storyMark(story.part(.working))
             } else if tab.agent == nil, let left = chat.reminderLeft {
-                // A reminder still to come: its time left where the logo was.
                 ReminderLeft(text: left, story: story)
             } else {
                 ChatLogo(chat: chat, size: Size.logoTab, story: story)
+                    .overlay(alignment: .topTrailing) {
+                        if let mark = chat.boxAttention {
+                            Circle().fill(mark == .failed ? Theme.danger : Theme.accent).frame(width: Size.dot, height: Size.dot)
+                                .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
+                                .storyMark(story.part(mark == .waiting ? .needsYou : .done))
+                        } else if chat.arsenalReportsHeld || chat.boxReportsHeld {
+                            Circle().fill(Theme.accent).frame(width: Size.dot, height: Size.dot)
+                                .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
+                                .tip(Self.reportsHeldTip)
+                                .storyMark(story.part(.reportsHeld))
+                        }
+                    }
             }
         } else if let board = tab.board {
             BoardMark(board: board, active: active, story: story)
@@ -1661,9 +1461,6 @@ private struct TabMark: View {
     }
 }
 
-/// A board's mark: the grid glyph, taking its chats' most urgent state (a spinner while one
-/// works, the accent while one waits, red if one failed, ⚠ when stuck, an accent dot for a
-/// finished one not yet seen).
 private struct BoardMark: View {
     let board: BoardModel
     let active: Bool
@@ -1675,7 +1472,6 @@ private struct BoardMark: View {
         case .working:
             let running = board.orderedChats.filter { TabWork.running($0) }
             if running.allSatisfy({ TabWork.kind($0) == .background }) {
-                // Every running chat only waits on background commands.
                 BackgroundPrompt(provider: running.first?.provider ?? .claude, arsenal: running.first?.arsenal)
                     .storyMark(story.part(.background))
             } else {
@@ -1702,7 +1498,6 @@ private struct BoardMark: View {
     }
 }
 
-/// A tab's warning: the symbol in the spinner's slot, as every other mark in the strip.
 private struct TabWarning: View {
     var body: some View {
         Image(systemName: "exclamationmark.triangle.fill")
@@ -1733,12 +1528,6 @@ private struct NewTabButton: View {
     }
 }
 
-// MARK: - History
-
-/// The clock at the end of the tab bar: every chat the CLIs have for this folder, where chats
-/// are opened, archived and brought back.
-/// Provider picker sitting where the composer will appear. A CLI that isn't on the Mac shows the
-/// not-installed mark; a click grows the bar upward into its install card (cli-install.html).
 private struct EmptyTab: View {
     let tab: ChatTab
     let workspace: Workspace
@@ -1771,7 +1560,6 @@ private struct EmptyTab: View {
                         }
                         .storyID(StoryID.NewTab.provider(provider.id))
                     }
-                    // This Mac's Kore: not a box's window, whose chats run elsewhere.
                     if box == nil { UpdateCue() }
                 }
                 .padding(Space.md)
@@ -1788,7 +1576,6 @@ private struct EmptyTab: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// A box's window: the box's own CLIs, never this Mac's installs, and nothing to install here.
     private func missing(_ provider: Provider, _ accounts: AccountStore) -> Bool {
         guard let box = workspace.box else { return accounts.isMissing(provider.id) }
         return box.connection.providers.first { $0.id == provider.id }?.installed == false
@@ -1797,9 +1584,7 @@ private struct EmptyTab: View {
 
 private struct ProviderButton: View {
     let provider: Provider
-    /// Not on the Mac: the not-installed mark, and a click offers to install it.
     var missing = false
-    /// A box's window: missing there means "Not on <alias>", and there's nothing to install.
     var elsewhere: String?
     let action: () -> Void
     @StateObject private var hovered = Local(false)
@@ -1829,12 +1614,7 @@ private struct ProviderButton: View {
     }
 }
 
-/// Gives the window an empty compact toolbar, so macOS draws a 40pt title bar with the
-/// traffic lights centered in it (the tab bar fills that row). In full screen the toolbar is
-/// removed: there macOS moves it into an overlay window over the top of the content, which
-/// would take the tab bar's clicks. Reports full screen so the tab bar can adjust, and in full
-/// screen how far the title bar has slid down over the window (the pointer at the top of the
-/// screen brings it, under the menu bar), so the tab row can move down out from under it.
+// In full screen macOS moves the toolbar into an overlay window that would take the tab bar's clicks.
 struct TitleBar: NSViewRepresentable {
     let onFullScreenChange: (Bool) -> Void
     let onReveal: (CGFloat) -> Void
@@ -1846,7 +1626,6 @@ struct TitleBar: NSViewRepresentable {
         let onFullScreenChange: (Bool) -> Void
         let onReveal: (CGFloat) -> Void
         private var observers: [NSObjectProtocol] = []
-        /// The title bar's own observers, in full screen.
         private var revealObservers: [NSObjectProtocol] = []
         private var reveal: CGFloat = 0
 
@@ -1864,8 +1643,6 @@ struct TitleBar: NSViewRepresentable {
             observers = []
             guard let window else { return watchReveal(false) }
             sync()
-            // Before the move in, so the toolbar never shows over the content; after a move in or
-            // out, or to another screen (a display unplugged), from the window as it is.
             observe(NSWindow.willEnterFullScreenNotification, of: window) { $0.apply(fullScreen: true) }
             let after = [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification, NSWindow.didChangeScreenNotification]
             for name in after {
@@ -1904,8 +1681,6 @@ struct TitleBar: NSViewRepresentable {
             }
         }
 
-        /// In full screen the title bar's container sits in a window of its own over the top of
-        /// the screen, slid up out of it; macOS moves it frame by frame as it slides in and out.
         private func watchReveal(_ on: Bool) {
             revealObservers.forEach(NotificationCenter.default.removeObserver)
             revealObservers = []
@@ -1928,12 +1703,8 @@ struct TitleBar: NSViewRepresentable {
     }
 }
 
-/// How far the title bar reaches down over a full-screen window, as AppKit has placed it: 0
-/// while it's slid up out of sight, and out of full screen (where it's the window's own,
-/// transparent over the tab row).
 @MainActor
 package enum TitleBarReach {
-    /// The view holding the title bar and the traffic lights.
     package static func container(_ window: NSWindow) -> NSView? {
         window.standardWindowButton(.closeButton)?.superview?.superview
     }
@@ -1949,14 +1720,11 @@ package enum TitleBarReach {
 
 @MainActor
 enum TabMenu {
-    /// A chat's right-click wherever it shows: its tab, the active chat's name before a narrow
-    /// strip, its row in `»N`'s list. With other tabs picked, what suits them all.
     static func items(for tab: ChatTab, in workspace: Workspace) -> [OptionItem] {
         let many = workspace.menuTabs(for: tab)
         return many.count > 1 ? items(many, in: workspace, at: tab) : items(tab, in: workspace) { rename(tab, in: workspace) }
     }
 
-    /// Kore's own question with the name in its field (`KoreAsk.name`), over the tab's window.
     static func rename(_ tab: ChatTab, in workspace: Workspace) {
         guard let chat = tab.chat else { return }
         let window = workspace.window
@@ -1965,8 +1733,6 @@ enum TabMenu {
         }
     }
 
-    /// The tab's right-click: the same for a box's chat as for a Mac's (its operations go to the
-    /// box through the chat).
     static func items(_ tab: ChatTab, in workspace: Workspace, rename startRename: @escaping () -> Void) -> [OptionItem] {
         var items: [OptionItem] = []
         if tab.isPreview { items.append(OptionItem("Keep Open") { workspace.keep(tab) }) }
@@ -1974,10 +1740,8 @@ enum TabMenu {
         if let chat = tab.chat, tab.agent == nil {
             items.append(Arsenal.shared.row(chat))
         }
-        // 1.10: a box chat comes here, a chat brought here goes back.
         items += ChatMirrorTabs.menuItems(tab, in: workspace)
         items += ChatMoving.menuItems(tab, in: workspace)
-        // A chat moves onto a board: into one of its sections, or a new one.
         if tab.chat != nil, tab.agent == nil {
             for boardTab in workspace.boardTabs {
                 guard let board = boardTab.board else { continue }
@@ -2012,20 +1776,16 @@ enum TabMenu {
             }
         }
         items.append(.rule)
-        // 1.11: the tab's chat copied or cut, as History's row; a chat held pasted right after
-        // this tab (past its group).
         let clip = ChatPasting.tabItems(tab, in: workspace) + ChatPasting.menuItems(workspace, after: tab)
         if !clip.isEmpty { items += clip + [.rule] }
         items.append(OptionItem("Close Tab") { workspace.requestClose(tab) })
         return items
     }
 
-    /// A picked tab's right-click: what makes sense for all of them at once.
     static func items(_ many: [ChatTab], in workspace: Workspace, at clicked: ChatTab? = nil) -> [OptionItem] {
         var items: [OptionItem] = []
         let previews = many.filter(\.isPreview)
         if !previews.isEmpty { items.append(OptionItem("Keep Open") { previews.forEach(workspace.keep) }) }
-        // Chats onto a board, each into the section picked.
         let chats = many.filter { $0.chat != nil && $0.agent == nil && $0.board == nil }
         if !chats.isEmpty {
             for boardTab in workspace.boardTabs {
@@ -2055,7 +1815,6 @@ enum TabMenu {
             items.append(OptionItem("Remove from Group") { workspace.removeFromGroup(many) })
         }
         items.append(.rule)
-        // The clipboard holds one chat: copying is a single tab's; a held one pastes after the clicked tab.
         let paste = ChatPasting.menuItems(workspace, after: clicked)
         if !paste.isEmpty { items += paste + [.rule] }
         items.append(OptionItem("Close \(n) Tabs") { workspace.requestClose(many) })
@@ -2063,7 +1822,6 @@ enum TabMenu {
     }
 }
 
-/// The tip on a chat tab's ⚠ after Kore stopped its work (storylines read it too).
 @MainActor package enum TabStopTip {
     package static func of(_ chat: Chat) -> String? {
         if chat.interruptedForResources { return GuardLines.tabTip(on: chat.resourcesOn) }
@@ -2073,9 +1831,8 @@ enum TabMenu {
 }
 
 extension Workspace {
-    /// The + menu's New Board: in a box window, greyed with why (`boxBoardLine`).
     var newBoardItem: OptionItem {
-        guard box != nil else { return OptionItem("New Board") { self.newBoard() } }
+        guard box != nil, !boxLaysOut else { return OptionItem("New Board") { self.newBoard() } }
         return OptionItem("New Board", enabled: false, key: "Mac windows only")
     }
 }

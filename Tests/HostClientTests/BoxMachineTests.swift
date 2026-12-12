@@ -3,13 +3,10 @@ import HostClient
 import LinkProtocol
 import Testing
 
-/// What a box is, how it's named, what it lacks next to this Mac, and how its agents go on.
 @MainActor
 @Suite(.serialized)
 struct BoxMachineTests {
     private func machine(_ kind: FakeSSH.Kind) throws -> BoxMachine { try #require(BoxMachine.parse(kind.detection)) }
-
-    // MARK: Detection
 
     @Test func eachKindOfMachineReadsAsItIs() throws {
         let debian = try machine(.linuxSystemd)
@@ -52,7 +49,6 @@ struct BoxMachineTests {
         let deep = BoxMachine.script()
         #expect(deep.contains("for t in \(BoxMachine.compared.joined(separator: " "))"))
         #expect(deep.contains("\"$k\" facts"))
-        // Run here, the same script says what this Mac is.
         let parsed = BoxMachine.parse("uname=Darwin arm64\nmacos=15.2\nv.claude=2.1.322\nfacts={\"claudeMCP\":[\"files\"],\"claudeAgents\":[],\"claudePlugins\":[],\"claudeSkills\":[],\"codexMCP\":[]}\n")
         #expect(parsed?.versions["claude"] == "2.1.322")
         #expect(parsed?.facts?.claudeMCP == ["files"])
@@ -69,8 +65,6 @@ struct BoxMachineTests {
         #expect(here.platform == BoxBinary.here)
         #expect(here.has("launchctl"))
     }
-
-    // MARK: Destinations
 
     @Test func anyDestinationIsOneSafeWord() throws {
         let typed = try #require(BoxAddress("me@box.example.com:2222"))
@@ -91,7 +85,6 @@ struct BoxMachineTests {
         }
         #expect(BoxList.alias("me@box:2200") == "me@box:2200")
         #expect(SyncBox.validAlias("me@box:2200"))
-        // The link's ssh: the user and port as options, the host after `--`.
         #expect(SSHTransport.arguments(alias: "me@box:2200", grant: "mac").suffix(10) == ["-o", "User=me", "-o", "Port=2200", "--", "box", "~/.local/bin/kore-host", "attach", "--as", "mac"])
     }
 
@@ -105,8 +98,6 @@ struct BoxMachineTests {
         #expect(list.boxes.map(\.alias) == ["me@10.0.0.5:2222"])
         #expect(defaults.stringArray(forKey: "boxHosts") == ["me@10.0.0.5:2222"])
     }
-
-    // MARK: The row's line
 
     @Test func aReadyBoxSaysWhatItLacksMostFirst() throws {
         var box = BoxList.Box(alias: "pod")
@@ -128,13 +119,10 @@ struct BoxMachineTests {
         #expect(BoxFix.tryAgain.title == "Try again")
     }
 
-    // MARK: Agents
-
     @Test func eachAgentInstallsUnderTheHomeWithoutSudo() throws {
         let debian = try machine(.linuxSystemd)
         let claude = try BoxAgent.claude.install(on: debian, name: "mybox").get()
         #expect(claude.contains("get https://claude.ai/install.sh \"$t/install.sh\" 60 claude.ai"))
-        // npm's there: the package under a user prefix. Without it: codex's own binary.
         let pi = try machine(.aarch64)
         #expect(try BoxAgent.codex.install(on: pi, name: "pi").get().contains("npm install -g --prefix \"$HOME/.npm-global\" --fetch-timeout=300000 --fetch-retries=1 @openai/codex"))
         let codex = try BoxAgent.codex.install(on: debian, name: "mybox").get()
@@ -146,7 +134,6 @@ struct BoxMachineTests {
             #expect(!script.contains("sudo"))
             #expect(!script.lowercased().contains("api_key"))
         }
-        // What's missing first, said with the command that adds it.
         let alpine = try machine(.linuxNoSystemd)
         if case .failure(let why) = BoxAgent.claude.install(on: alpine, name: "pod") {
             #expect(why == BoxSetup.Failure(message: "bash isn't on pod · claude's install needs it", fix: .copy("sudo apk add bash")))
@@ -155,8 +142,6 @@ struct BoxMachineTests {
         }
     }
 
-    /// The first look goes over SSH (no kore-host to ask yet); once linked, the install, the git
-    /// identity and the looks after them are the box's jobs, and no SSH command reaches it.
     @Test func installingAnAgentAsksTheBoxThenLooksAgain() async throws {
         let fake = try FakeSSH(.aarch64)
         defer { fake.finish() }
@@ -197,8 +182,6 @@ struct BoxMachineTests {
         #expect(list.box("me@box")?.note == .init(line: "me@box needs a key · ssh-copy-id me@box", action: .copy("ssh-copy-id me@box")))
     }
 
-    // MARK: Parity
-
     @Test func parityListsWhatTheBoxLacksWithASafeFixEach() throws {
         var mac = try machine(.macOS)
         mac.versions = ["claude": "2.1.322", "codex": "codex-cli 0.98.0", "gh": "gh version 2.70.0 (2026-01-01)", "git": "git version 2.39.5", "rsync": "openrsync: protocol version 29"]
@@ -232,19 +215,15 @@ struct BoxMachineTests {
             "claude 2.0 on mybox, 2.1 here", "codex isn't on mybox", "gh isn't on mybox", "claude isn't signed in on mybox",
             "git on mybox has no name · Me <me@example.com> here",
         ])
-        // Listed, never copied, and not counted.
         #expect(parity.notes.map(\.line) == ["claude MCP not on mybox: linear, notion, slack +1", "codex MCP not on mybox: linear"])
         let fixes = Dictionary(uniqueKeysWithValues: (parity.differences + parity.notes).map { ($0.id, $0.fix) })
         #expect(fixes["version.claude"] == .install(.claude))
         #expect(fixes["tool.codex"] == .install(.codex))
         #expect(fixes["login.claude"] == .signIn(.claude))
         #expect(fixes["git.identity"] == .gitIdentity(name: "Me", email: "me@example.com"))
-        // Config differences are listed, never copied.
         #expect(fixes["claude.mcp"] == .some(nil))
-        // Same git and rsync builds aside, nothing else differs.
         #expect(fixes["version.git"] == nil)
         #expect(fixes["version.rsync"] == nil)
-        // The same machine against itself: nothing.
         #expect(BoxParity.compare(mac: mac, box: mac, name: "x").isEmpty)
         #expect(BoxLogin.said(BoxAccounts.Line(said: "Signed in as a@b.c.", signedIn: true)) == BoxLogin(signedIn: true, who: "a@b.c"))
     }

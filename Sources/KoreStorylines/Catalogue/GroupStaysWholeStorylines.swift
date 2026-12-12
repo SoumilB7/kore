@@ -2,12 +2,6 @@ import AppKit
 import Foundation
 import KoreUI
 
-// A group the front tab is in stays whole when something new opens from it (the owner's report:
-// "whenever I open a file or add a chat in between of a chat of a group, the rest of the chats
-// of that group are unloaded"): the new tab goes right after the group's last member, outside
-// it; the group keeps its members, in order, folded or open as it was; no chat in it reloads.
-
-/// What the group's chats were before: each chat and its CLI's backend, by place.
 @MainActor
 private final class GroupBefore {
     var chats: [ObjectIdentifier] = []
@@ -17,7 +11,6 @@ private final class GroupBefore {
 }
 
 private enum GroupWhole {
-    /// The group's tabs' chats as they are now.
     @MainActor static func note(_ story: StoryContext) throws {
         let workspace = try TabGroupProbe.workspace(story)
         let before = story.stash(GroupBefore.self) { GroupBefore() }
@@ -28,15 +21,11 @@ private enum GroupWhole {
         before.folded = try TabGroupProbe.group(story).folded
     }
 
-    /// The group as it was: the same chats in the same order, each on the same backend with
-    /// its rows, and folded as it was.
     @MainActor static func same(_ story: StoryContext) throws -> Bool {
         let workspace = try TabGroupProbe.workspace(story)
         let before = story.stash(GroupBefore.self) { GroupBefore() }
         let members = try TabGroupProbe.members(story).map { workspace.tabs[$0] }
         let folded = try TabGroupProbe.group(story).folded
-        // A CLI that was running is the same one (a chat not started yet may start: the tab in
-        // front starts its CLI as it shows).
         let backends = members.map { $0.chat?.storyBackend.map(ObjectIdentifier.init) }
         let kept = backends.count == before.backends.count && zip(before.backends, backends).allSatisfy { $0 == nil || $0 == $1 }
         return members.compactMap(\.chat).map(ObjectIdentifier.init) == before.chats
@@ -45,7 +34,6 @@ private enum GroupWhole {
             && folded == before.folded
     }
 
-    /// What differs from before, for a failure's message.
     @MainActor static func changed(_ story: StoryContext) -> String? {
         guard let workspace = try? TabGroupProbe.workspace(story), let ids = try? TabGroupProbe.members(story) else { return nil }
         let before = story.stash(GroupBefore.self) { GroupBefore() }
@@ -63,7 +51,6 @@ private enum GroupWhole {
         return out.joined(separator: "; ")
     }
 
-    /// Where things are now, for a failure's message.
     @MainActor static func found(_ story: StoryContext) -> String? {
         guard let workspace = try? TabGroupProbe.workspace(story) else { return nil }
         let strip = workspace.tabs.enumerated().map { index, tab in
@@ -76,8 +63,6 @@ private enum GroupWhole {
     }
 }
 
-/// A group of three (tabs 1–3) beside a fourth tab; with the middle one in front, a file opens
-/// (Go to File) and then a new chat (⌘T): each lands right after the group, which stays whole.
 final class GroupStaysWhole: TabGroupStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static let file = "notes.md"

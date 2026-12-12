@@ -1,12 +1,7 @@
 import Foundation
 import KoreUI
 
-// Locators for the active chat's transcript (phase 12, §3), counted as the user sees them:
-// 1-based, in order. Each resolves through the transcript store to the row's StoryID and, when
-// the row isn't built (above the window, or folded away), brings it into view from the model side.
-
 extension Locator {
-    /// The final answer of the active chat's `turn`-th turn.
     package static func answer(turn: Int) -> Locator {
         entry("answer \(turn)") { transcript in
             let turns = transcript.turns
@@ -19,7 +14,6 @@ extension Locator {
         }
     }
 
-    /// The `n`-th message the user sent in the active chat.
     package static func userMessage(_ n: Int) -> Locator {
         entry("message \(n)") { transcript in
             let messages = transcript.entries.filter { $0.kind == .user }
@@ -28,7 +22,6 @@ extension Locator {
         }
     }
 
-    /// The `n`-th message from a peer (another session) in the active chat.
     package static func peerMessage(_ n: Int) -> Locator {
         entry("peer message \(n)") { transcript in
             let messages = transcript.entries.filter { $0.kind == .peer }
@@ -37,7 +30,6 @@ extension Locator {
         }
     }
 
-    /// The fold ("Worked for …") of the active chat's `turn`-th turn.
     package static func fold(turn: Int) -> Locator {
         entry("turn \(turn)'s fold") { transcript in
             let turns = transcript.turns
@@ -48,8 +40,7 @@ extension Locator {
         }
     }
 
-    /// The card of the sub-agent with this name (its description, as the card shows it).
-    package static func agentCard(name: String) -> Locator {
+    static func agentCard(name: String) -> Locator {
         entry("agent “\(name)”") { transcript in
             let agents = transcript.entries.filter { $0.kind == .agent }
             guard let agent = agents.last(where: { $0.agentName == name }), let id = agent.agentID else {
@@ -60,7 +51,6 @@ extension Locator {
         }
     }
 
-    /// The row of the `n`-th tool call named `tool` (Bash, Read, …) in the active chat.
     package static func tool(_ tool: String, _ n: Int = 1) -> Locator {
         entry("\(tool) call \(n)") { transcript in
             let calls = transcript.entries.filter { $0.kind == .tool && $0.toolName == tool }
@@ -70,7 +60,6 @@ extension Locator {
         }
     }
 
-    /// A transcript locator: `find` names the entry to reveal and the element's id.
     private static func entry(
         _ description: String, _ find: @escaping @MainActor (StoryTranscript) -> Result<(UUID, StoryID), LocatorMiss>
     ) -> Locator {

@@ -4,7 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Choosing several rows in the tree (⌘ and ⇧ clicks), on a temp folder.
 @MainActor
 @Suite("Files: choosing several", .serialized)
 final class FilesStorePickTests {
@@ -55,7 +54,6 @@ final class FilesStorePickTests {
         store.pickOnly(root + "/a.md")
         store.pickRange(to: root + "/c.md")
         #expect(store.chosen == [root + "/a.md", root + "/b.md", root + "/c.md"])
-        // The anchor stays: a shorter range from it.
         store.pickRange(to: root + "/b.md")
         #expect(store.chosen == [root + "/a.md", root + "/b.md"])
         store.pickOnly(root + "/c.md")
@@ -81,14 +79,11 @@ final class FilesStorePickTests {
     @Test func escStepsBackToNothingChosenAndNewItemsGoToTheRoot() {
         store.pickOnly(root + "/a.md")
         store.pickToggle(root + "/b.md")
-        // Several chosen: down to the one with the keys.
         #expect(store.stepBack())
         #expect(store.picked.isEmpty && store.selection == root + "/b.md")
-        // One chosen: nothing.
         #expect(store.stepBack())
         #expect(store.selection == nil && store.chosen.isEmpty)
         #expect(store.targetFolder() == root)
-        // Nothing left to clear: Esc goes on to the rest.
         #expect(!store.stepBack())
         store.startNew(folder: false)
         #expect(store.edit == .newFile(parent: root))
@@ -99,7 +94,6 @@ final class FilesStorePickTests {
     }
 }
 
-/// Sticky folders: which open folders pin over the tree for a top row.
 @Suite("Files: sticky folders")
 struct StickyFoldersTests {
     struct R: TreeRowShape, Equatable {
@@ -111,7 +105,6 @@ struct StickyFoldersTests {
 
     private func ids(_ rows: [R], top: Int) -> [String] { FilesStore.stickyFolders(rows: rows, top: top).map(\.id) }
 
-    /// src/ (open) > ui/ (open) > a.swift, b.swift; z.txt
     private let nested = [
         R(id: "src", depth: 0, isFolder: true, isOpen: true),
         R(id: "src/ui", depth: 1, isFolder: true, isOpen: true),
@@ -124,9 +117,7 @@ struct StickyFoldersTests {
     @Test func nestedRowsPinTheirOpenFoldersRootFirst() {
         #expect(ids(nested, top: 2) == ["src", "src/ui"])
         #expect(ids(nested, top: 3) == ["src", "src/ui"])
-        // Out of ui: only src stays.
         #expect(ids(nested, top: 4) == ["src"])
-        // An open folder at the top shows its own row: only the folders above it.
         #expect(ids(nested, top: 1) == ["src"])
     }
 
@@ -138,7 +129,6 @@ struct StickyFoldersTests {
     }
 
     @Test func aCompactChainIsOneRow() {
-        // "a / b / c" shown as one row (its id the last folder), its files one level in.
         let rows = [
             R(id: "a/b/c", depth: 0, isFolder: true, isOpen: true),
             R(id: "a/b/c/x.txt", depth: 1),
@@ -156,7 +146,6 @@ struct StickyFoldersTests {
         ]
         #expect(ids(rows, top: 1) == ["src"])
         #expect(ids(rows, top: 3) == ["src", "src/open"])
-        // A parent that isn't an open folder (rows out of step) stops the walk.
         let broken = [R(id: "x", depth: 0, isFolder: true, isOpen: false), R(id: "x/f", depth: 1)]
         #expect(ids(broken, top: 1).isEmpty)
     }

@@ -3,7 +3,6 @@ import KoreTrust
 import Synchronization
 import Tailnet
 
-/// Shared pieces: a scratch folder, the v2 fixtures, a hand-turned clock, hex.
 enum TestKit {
     static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Fixtures/link/v2")
@@ -29,7 +28,6 @@ enum TestKit {
     }
 }
 
-/// A clock tests move by hand.
 final class FakeClock: Sendable {
     private let time = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
     var now: Date { time.withLock { $0 } }
@@ -48,13 +46,10 @@ extension Data {
     var hex: String { map { String(format: "%02x", $0) }.joined() }
 }
 
-/// The far end of a socketpair playing an HTTP server: it reads one request head, answers with
-/// `response`, and closes. What it read comes back through `request`.
 final class FakeHTTPServer: Sendable {
     private let seen = Mutex<[String]>([])
     var requests: [String] { seen.withLock { $0 } }
 
-    /// The client's end of a fresh pair whose server end answers `response`.
     func connection(answering response: String) throws -> Int32 {
         let (client, server) = try Sockets.pair()
         let thread = Thread { [self] in

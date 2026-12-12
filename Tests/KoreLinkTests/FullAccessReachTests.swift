@@ -8,20 +8,17 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// What the owner's last pick of Full access may not reach (the review of 0.3.7): a chat the link,
-/// a phone or Arsenal makes starts at most at its cap, never in the remembered mode; and a chat's
-/// agent never allows commands in a chat it made, forked or woke.
+private let koreFullAccessReachDomain = testDomain("kore-full-access-reach")
+
 extension AgentChannelTests {
     @MainActor
     @Suite("Full access: starting modes and self-approval", .serialized)
     struct FullAccessReachTests {
         typealias Rig = SendWakeTests.Rig
 
-        /// New chats would start in Auto (Codex's Approve for me), were the last pick read: the
-        /// highest kept, as Full access never is (owner, 2026-11-22).
         static func rememberFullAccess() {
-            let defaults = UserDefaults(suiteName: "kore-full-access-reach")!
-            defaults.removePersistentDomain(forName: "kore-full-access-reach")
+            let defaults = UserDefaults(suiteName: koreFullAccessReachDomain)!
+            defaults.removePersistentDomain(forName: koreFullAccessReachDomain)
             let memory = ModeMemory(defaults: defaults)
             memory.remember("auto", for: .claude)
             memory.remember("approveForMe", for: .codex)
@@ -43,14 +40,11 @@ extension AgentChannelTests {
 
         func chat(_ id: String?) -> Chat? { id.flatMap { AgentReads.chatsByID()[$0] } }
 
-        // MARK: Starting modes
-
         @Test func aNewChatFromTheLinkOrAPhoneStartsInTheFirstModeOnABoardToo() throws {
             Self.rememberFullAccess()
             defer { ModeMemory.standIn = nil }
             let rig = try Rig([])
             defer { rig.finish() }
-            // A chat the person starts here takes the last pick: the leak's source.
             let own = Chat(provider: .claude, folder: rig.home.folder)
             #expect(own.controls.mode == "auto")
             let board = try #require(rig.home.linkNewBoard())
@@ -71,7 +65,6 @@ extension AgentChannelTests {
                 fork.controls.mode = full
                 Workspace.linkCaps(fork)
                 #expect(fork.controls.mode == cap, "\(provider.id)")
-                // At or below Auto, a fork keeps its original's mode.
                 fork.controls.mode = "acceptEdits"
                 Workspace.linkCaps(fork)
                 #expect(fork.controls.mode == (provider == .claude ? "acceptEdits" : cap))
@@ -85,16 +78,13 @@ extension AgentChannelTests {
             defer { rig.finish() }
             rig.caller.setMode("auto", remember: false)
             await rig.caller.modeSettled()
-            // New.
             let made = try await call(rig, "chat.new", ["provider": "claude"])
             #expect(made.ok, "\(made)")
             #expect(chat(made.chat)?.controls.mode == "auto")
-            // Woken.
             let woken = try await rig.send("login page", "hello")
             #expect(woken.ok, "\(woken)")
             let opened = try #require(rig.tabs.first { $0.listedId == SendWakeTests.login.id })
             #expect(opened.controls.mode == "auto")
-            // Forked (its own chat): in its mode, Auto.
             await rig.caller.start()
             let backend = try #require(WakeBackend.made.last)
             backend.sink.yield(.text("b1", .answer, "Done.", agent: .main))
@@ -102,15 +92,12 @@ extension AgentChannelTests {
             let forked = try await call(rig, "chat.fork", ["chat": rig.caller.id.uuidString])
             #expect(forked.ok, "\(forked)")
             #expect(chat(forked.chat)?.controls.mode == "auto")
-            // A caller in Edit automatically: no higher than it.
             rig.caller.setMode("acceptEdits", remember: false)
             await rig.caller.modeSettled()
             let lower = try await call(rig, "chat.new", ["provider": "claude"])
             #expect(chat(lower.chat)?.controls.mode == "acceptEdits")
         }
 
-        /// From a Claude chat in Auto, a Codex chat asked for in Read only starts in it (the
-        /// ArsenalReach storyline's step), by its label or its id.
         @Test(arguments: ["read only", "readOnly"]) func aCodexChatAskedForInReadOnlyStartsInIt(_ mode: String) async throws {
             let rig = try Rig([])
             defer { rig.finish() }
@@ -135,9 +122,6 @@ extension AgentChannelTests {
             #expect(chat(made.chat)?.controls.mode == "approveForMe")
         }
 
-        // MARK: Self-approval
-
-        /// Kore's hook ask for `command`, as claude sends it in Auto, and its card.
         static func card(_ id: String, _ command: String = "sudo reboot") throws -> Approval {
             let json = #"{"type":"control_request","request_id":"\#(id)","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"\#(command)"},"tool_use_id":"toolu_\#(id)","decision_reason_type":"hook","decision_reason":"Kore asks you first.","decision_reason_hook_event":"PreToolUse","decision_reason_hook_source":"settings"}}"#
             let value = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
@@ -146,7 +130,6 @@ extension AgentChannelTests {
             return try #require(translator.take().events.compactMap { if case .approvalRequested(let a) = $0 { a } else { nil } }.first)
         }
 
-        /// A plain permission card (not Auto's ask).
         static func permission(_ id: String) -> Approval {
             var card = Approval(id: id, title: "Run ls", detail: nil, body: nil, canAlwaysAllow: false, questions: [])
             card.tool = "Bash"
@@ -169,7 +152,6 @@ extension AgentChannelTests {
             backend.sink.yield(.text("b1", .answer, "Done.", agent: .main))
             #expect(await until { rig.caller.transcript.entries.contains { $0.kind == .answer } })
             let forked = try #require(chat(try await call(rig, "chat.fork", ["chat": rig.caller.id.uuidString]).chat))
-            // One the person opened: its card is the agent's to run.
             #expect(rig.home.start(provider: "claude"))
             let unrelated = try #require(rig.home.activeTab.chat)
 
@@ -181,7 +163,6 @@ extension AgentChannelTests {
                 let plain = Self.permission("p-\(name)")
                 target.approvals.apply(.approvalRequested(plain))
                 let allowed = try await call(rig, "cards.answer", ["chat": target.id.uuidString, "card": plain.id, "allow": true])
-                // A chat it made, woke or forked is its to allow too, as any other (the owner, 2026-12-08).
                 #expect(ran.ok && ran.message == "Ran once.", "\(name): \(ran)")
                 #expect(!always.ok, "\(name): answered already: \(always)")
                 #expect(allowed.ok && allowed.message == "Allowed once.", "\(name): \(allowed)")
@@ -199,7 +180,6 @@ extension AgentChannelTests {
             c.arsenalOrigins = Chat.origins(madeBy: b)
             #expect(c.arsenalStarted(by: b) && c.arsenalStarted(by: a) && b.arsenalStarted(by: a))
             #expect(!c.arsenalStarted(by: other) && !a.arsenalStarted(by: b) && !a.arsenalStarted(by: c))
-            // A box chat goes by its id on kore-host.
             c.hostKey = "box-chat-1"
             let d = Chat(provider: .claude, folder: folder, modeMemory: ModeMemory(defaults: nil))
             d.arsenalOrigins = Chat.origins(madeBy: c)

@@ -5,8 +5,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// A box's files as a test holds them: whether it says 1.12's `fsOps2`, and the verbs it was
-/// asked. The 1.12 verbs answer from what the test set.
 @MainActor
 private final class OpsBox: BoxFileSource {
     let alias = "box"
@@ -51,9 +49,6 @@ private final class OpsBox: BoxFileSource {
     func watch(_ key: String, _ folders: Set<String>, changed: (@MainActor (BoxChange) -> Void)?) async -> Bool { false }
 }
 
-/// Link 1.12 on the Mac: a box that says `fsOps2` is asked its verbs and no shell runs; an older
-/// box is never sent a shell instead (it says it needs an update; Kore doesn't own the box). The SSH stand-in runs the command here and writes
-/// each call to a log.
 @Suite("box file verbs or the shell", .serialized)
 @MainActor
 struct FsOpsFallbackTests {
@@ -85,8 +80,6 @@ struct FsOpsFallbackTests {
         func finish() { try? FileManager.default.removeItem(at: root) }
     }
 
-    // MARK: Sync deletes
-
     @Test func anOlderBoxIsNeverDeletedInByTheShell() async throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -112,8 +105,6 @@ struct FsOpsFallbackTests {
         #expect(HostConnection.turns(long).allSatisfy { $0.reduce(0) { $0 + $1.1.utf8.count } <= LinkFsOps.applyBytes })
     }
 
-    // MARK: Pairing's look at the box
-
     @Test func anOlderBoxIsCountedByTheShell() async throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -132,8 +123,6 @@ struct FsOpsFallbackTests {
         #expect(try await HostSync.boxSide(rig.work.path, via: rig.ssh, link: box).get() == nil)
         #expect(rig.shellRuns == 0)
     }
-
-    // MARK: Carries
 
     @Test func anOlderBoxIsNeverListedByFind() async throws {
         let rig = try Rig()
@@ -176,8 +165,6 @@ struct FsOpsFallbackTests {
         #expect(rig.shellRuns == 0 && FileManager.default.fileExists(atPath: landing.path))
     }
 
-    // MARK: A real box
-
     @Test func aRealBoxSaysTheCapAndDeletesItself() async throws {
         let rig = try BoxRig()
         let connection = rig.connection()
@@ -196,14 +183,12 @@ struct FsOpsFallbackTests {
     }
 }
 
-/// A sync's rsync never hangs for good: `--timeout` on the Mac's side, and on the box's through
-/// `--rsync-path` (openrsync doesn't pass its own on). Only the argv is looked at.
+// openrsync doesn't pass --timeout to the remote rsync; give it there via --rsync-path.
 @Suite("sync rsync timeouts")
 @MainActor
 struct SyncRsyncTimeoutTests {
     let box = SyncBox.via("/usr/bin/ssh", alias: "mybox", base: nil)
 
-    /// The box sets its own processes' priority: a low round is low on this Mac only.
     @Test func aLowPriorityRoundNicesNothingOnTheBox() {
         let argv = HostSync.rsyncArguments(box, low: true)
         #expect(argv.contains("--timeout=60"))
@@ -218,8 +203,6 @@ struct SyncRsyncTimeoutTests {
         #expect(argv.contains("--rsync-path=rsync --timeout=120"))
     }
 
-    /// 0.3.13: a round is compressed. openrsync asks the box for `rsync --server … -z …`, which
-    /// its pipe has taken since 0.3.10 (`PipeArgvTests`).
     @Test func aRoundIsCompressed() {
         #expect(HostSync.rsyncArguments(box, low: false).contains("-z"))
         #expect(HostSync.rsyncArguments(box, low: true).contains("-z"))

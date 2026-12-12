@@ -1,12 +1,8 @@
 import Foundation
 import KoreCore
 
-/// A chat whose turn ended on its plan's limit, continued at the reset while Stay awake is on.
-/// At the reset it reads the plan's limits again (the usage popup's read): clear, it sends
-/// "Continue" once; still limited, it moves to the next reset and sends nothing. The ×, the owner
-/// sending, and Stay awake turned off cancel it.
 @MainActor
-package final class LimitContinuation {
+final class LimitContinuation {
     package struct Pending: Equatable {
         package let turn: String
         package var at: Date
@@ -16,35 +12,25 @@ package final class LimitContinuation {
         didSet { if pending != oldValue { changed(pending) } }
     }
 
-    /// Reads the plan's limits; nil when they couldn't be read.
     package var read: () async -> PlanReading? = { nil }
     package var send: () -> Void = {}
     package var changed: (Pending?) -> Void = { _ in }
 
-    /// A limit still spent but saying no reset is looked at again after this, then after twice
-    /// as long each time it still says none, up to `recheckCap`: each look reads the plan's limits,
-    /// a CLI started for it when the chat's own isn't running.
     package static let recheck: TimeInterval = 30 * 60
-    package static let recheckCap: TimeInterval = 4 * 60 * 60
-    /// Limits that can't be read (the network not back after a wake) are tried again after this,
-    /// up to `retries` times; then it continues anyway, and a new limit failure starts it over.
+    static let recheckCap: TimeInterval = 4 * 60 * 60
     package static let retry: TimeInterval = 60
     package static let retries = 3
 
     private let clock: any AwakeClock
     private var timer: AwakeTimer?
     private var attempt = 0
-    /// Looks in a row that found the limit spent with no reset said.
     private var rechecks = 0
-    /// Bumped by every schedule and cancel, so a read that comes back late is dropped.
     private var generation = 0
 
     package init(clock: any AwakeClock) {
         self.clock = clock
     }
 
-    /// The turn ended on the plan's limit, which resets `at`; nil when the CLI didn't say, and
-    /// the plan's limits tell.
     package func schedule(turn: String, at: Date?) {
         generation &+= 1
         attempt = 0
@@ -80,7 +66,6 @@ package final class LimitContinuation {
         }
     }
 
-    /// The reset came: read the limits, then continue or wait for the next reset.
     package func due() async {
         guard let current = pending else { return }
         let generation = generation

@@ -1,32 +1,20 @@
-#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
+#if canImport(Darwin)
 import Foundation
 import KoreCore
 
-/// Kore's notebook engine over Jupyter (z-docs/design/notebook.html, the nb spike): one
-/// `jupyter server` for the whole app, started on the first notebook opened, on 127.0.0.1 at a
-/// port Kore picks with a random token, and a kernel per open notebook. Nothing runs while no
-/// notebook is open: the server stops `grace` after the last one closes.
-///
-/// Its folders are Kore's own (Caches/jupyter: config, runtime), so the owner's ~/.jupyter
-/// server config can't change it and nothing is written to ~/Library/Jupyter; kernel specs are
-/// read from Jupyter's usual places, so the owner's kernels show. Notebooks are saved by Kore
-/// (`Notebook.data()`), never through the server's contents API.
 @MainActor
 package final class JupyterEngine: NotebookEngine {
     package static let shared = JupyterEngine()
 
-    /// How long the server outlives the last notebook (a reopen within it doesn't wait ~4 s).
     package var grace: Duration { get { life.grace } set { life.grace = newValue } }
     private let home: URL
     private var own: JupyterServer?
     private var starting: Task<JupyterServer, Error>?
     private var sessions: [String: (session: JupyterKernel, sessionID: String?)] = [:]
-    /// Existing servers the owner connected ("Select another kernel…"), and their tokens.
-    package let remotes: JupyterRemotes
+    let remotes: JupyterRemotes
     private var life: ServerLifetime!
     private var python: String?
 
-    /// `home`: Kore's folder for Jupyter (Caches/jupyter). `sleep` is the grace timer's clock.
     package init(home: URL = KoreFolders.caches.appendingPathComponent("jupyter", isDirectory: true),
                  grace: Duration = .seconds(60),
                  sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -38,15 +26,10 @@ package final class JupyterEngine: NotebookEngine {
 
     package var isServerRunning: Bool { own != nil }
 
-    /// At launch: when the last run left a server record (it crashed or was killed with
-    /// notebooks open), stop that server and its kernels' process groups, off the main thread.
-    /// No record (the usual case) costs one file check.
     package nonisolated static func sweepAfterCrash(home: URL = KoreFolders.caches.appendingPathComponent("jupyter", isDirectory: true)) {
         guard FileManager.default.fileExists(atPath: home.appendingPathComponent("server.json").path) else { return }
         DispatchQueue.global(qos: .utility).async { JupyterServer.sweep(home: home) }
     }
-
-    // MARK: NotebookEngine
 
     package var server: URL? { nil }
 
@@ -71,8 +54,6 @@ package final class JupyterEngine: NotebookEngine {
     }
 
     package func open(notebook path: URL, spec: String) async throws -> any KernelSession {
-        // A restricted folder's notebook runs nothing: no server, no kernel (`FolderTrust`; the
-        // notebook says so before it gets here).
         if FolderTrust.shared.isRestricted(containing: path) { throw NotebookEngineError("This folder is restricted.") }
         life.opened()
         let server: JupyterServer
@@ -148,8 +129,6 @@ package final class JupyterEngine: NotebookEngine {
     package func knownServers() -> [URL] { remotes.known() }
     package func forget(server: URL) { remotes.forget(server) }
 
-    // MARK: The server's life
-
     private func startedServer() async throws -> JupyterServer {
         if let own, own.isAlive { return own }
         own = nil
@@ -167,8 +146,7 @@ package final class JupyterEngine: NotebookEngine {
         return s
     }
 
-    /// Stops the server now (and its kernels): the last notebook's grace ran out, or Kore quits.
-    package func stopServer() async {
+    func stopServer() async {
         life.reset()
         for (_, entry) in sessions { entry.session.disconnect() }
         sessions = [:]
@@ -177,8 +155,6 @@ package final class JupyterEngine: NotebookEngine {
         await server.stop()
     }
 
-    /// Kore is quitting: SIGTERM to Kore's server, which shuts its kernels down (no waiting), and
-    /// the kernels Kore started on other servers end, waiting at most about 1 s.
     package func terminate() {
         own?.terminate()
         own = nil
@@ -197,24 +173,18 @@ package final class JupyterEngine: NotebookEngine {
         env["JUPYTER_RUNTIME_DIR"] = home.appendingPathComponent("runtime").path
         env["JUPYTER_PLATFORM_DIRS"] = nil
         env["PYTHONUNBUFFERED"] = "1"
-        // Kore's own kernel specs (environments "Select another kernel…" found) before Jupyter's.
         env["JUPYTER_PATH"] = ([home.appendingPathComponent("data").path] + (env["JUPYTER_PATH"].map { [$0] } ?? [])).joined(separator: ":")
         return env
     }
 }
 
-/// Finding Python and Jupyter on the login shell's PATH, and the kernel specs, with no server.
-package enum JupyterLocator {
-    /// Python interpreters to try, in order: Kore's own venv (the Install card makes it), then the
-    /// login shell's `python3`.
+enum JupyterLocator {
     package static func candidates(home: URL = FileManager.default.homeDirectoryForCurrentUser, path: String) -> [String] {
         var out = [home.appendingPathComponent(".venvs/kore/bin/python").path]
         for dir in path.split(separator: ":") { out.append(String(dir) + "/python3") }
         return out.filter { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    /// The install command for the card: pip into Kore's venv when the Python is externally
-    /// managed (Homebrew's), else a user install.
     package static func installCommand(python: String, externallyManaged: Bool) -> String {
         externallyManaged
             ? "\(python) -m venv ~/.venvs/kore && ~/.venvs/kore/bin/python -m pip install jupyter_server ipykernel"
@@ -245,7 +215,6 @@ package enum JupyterLocator {
         return firstMissing ?? .noPython
     }
 
-    /// `jupyter kernelspec list --json` (~0.25 s), for the picker before any server runs.
     package static func kernelSpecs(python: String, environment: [String: String]) async throws -> [KernelSpecInfo] {
         guard let out = await run(python, ["-m", "jupyter", "kernelspec", "list", "--json"], environment: environment, timeout: 20),
               let specs = (try? NotebookJSON.parse(Data(out.utf8)))?["kernelspecs"]?.object else {
@@ -254,8 +223,7 @@ package enum JupyterLocator {
         return parseSpecs(specs)
     }
 
-    /// Kernel specs from `kernelspec list --json` or GET /api/kernelspecs (same shape per spec).
-    package static func parseSpecs(_ specs: [String: NotebookJSON]) -> [KernelSpecInfo] {
+    static func parseSpecs(_ specs: [String: NotebookJSON]) -> [KernelSpecInfo] {
         specs.compactMap { name, value -> KernelSpecInfo? in
             guard let spec = value["spec"]?.object else { return nil }
             return KernelSpecInfo(name: name, displayName: spec["display_name"]?.string ?? name,
@@ -263,10 +231,6 @@ package enum JupyterLocator {
         }.sorted { $0.name < $1.name }
     }
 
-    // MARK: Other environments
-
-    /// Python environments near a notebook: its folder's (and parents') .venv / venv, ~/.venvs/*,
-    /// conda's envs. Interpreters only (no check that they work).
     package static func environments(near folder: URL?, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [String] {
         let files = FileManager.default
         var dirs: [URL] = []
@@ -284,13 +248,11 @@ package enum JupyterLocator {
             .filter { files.isExecutableFile(atPath: $0) && seen.insert(($0 as NSString).resolvingSymlinksInPath).inserted }
     }
 
-    /// The Python version when this interpreter has ipykernel; nil otherwise.
     static func ipykernelPython(_ python: String) async -> String? {
         let out = await run(python, ["-I", "-c", "import ipykernel, sys; print('%d.%d' % sys.version_info[:2])"], environment: ProcessInfo.processInfo.environment, timeout: 10)
         return out?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
     }
 
-    /// A stable spec name per interpreter: `kore-<folder>-<hash>`.
     static func specName(_ python: String) -> String {
         let label = envLabel(python).lowercased().filter { $0.isLetter || $0.isNumber || $0 == "-" }
         var h: UInt64 = 1469598103934665603
@@ -298,13 +260,11 @@ package enum JupyterLocator {
         return "kore-\(label.prefix(24))-\(String(h % 0xFFFFFF, radix: 16))"
     }
 
-    /// The environment's name for the picker: the project folder for .venv/venv, else the env's own.
     static func envLabel(_ python: String) -> String {
         let env = URL(fileURLWithPath: python).deletingLastPathComponent().deletingLastPathComponent()
         return [".venv", "venv"].contains(env.lastPathComponent) ? env.deletingLastPathComponent().lastPathComponent : env.lastPathComponent
     }
 
-    /// The kernel spec Kore's server reads (`home/data/kernels/<name>/kernel.json`).
     static func writeSpec(_ spec: KernelSpecInfo, home: URL) {
         guard let python = spec.interpreter else { return }
         let dir = home.appendingPathComponent("data/kernels/\(spec.name)")
@@ -317,7 +277,6 @@ package enum JupyterLocator {
         try? Data(json.pythonJSON().utf8).write(to: dir.appendingPathComponent("kernel.json"), options: .atomic)
     }
 
-    /// Runs a shell command line (the install card's); success, and the last line of its output.
     static func runShell(_ command: String, environment: [String: String], timeout: Double) async -> (Bool, String?) {
         await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -341,7 +300,6 @@ package enum JupyterLocator {
         }
     }
 
-    /// Runs a short command; its stdout, or nil when it failed or took longer than `timeout` s.
     static func run(_ executable: String, _ arguments: [String], environment: [String: String], timeout: Double) async -> String? {
         await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -369,10 +327,8 @@ extension String {
     fileprivate var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
-/// When the server runs: from the first notebook opened until `grace` after the last one closed.
-/// A notebook opened within the grace keeps it. `sleep` is the clock (virtual in tests).
 @MainActor
-package final class ServerLifetime {
+final class ServerLifetime {
     package var grace: Duration
     package private(set) var open = 0
     private let sleep: @Sendable (Duration) async throws -> Void
@@ -385,7 +341,6 @@ package final class ServerLifetime {
         self.stop = stop
     }
 
-    /// Whether a stop is counting down.
     package var stopping: Bool { pending != nil }
 
     package func opened() {
@@ -407,7 +362,6 @@ package final class ServerLifetime {
         }
     }
 
-    /// The server stopped some other way (quit, stopServer): nothing counts down, nothing is open.
     package func reset() {
         pending?.cancel()
         pending = nil

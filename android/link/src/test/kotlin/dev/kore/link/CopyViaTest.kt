@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** `chat.copyVia` (cap "copyVia") as the phone sends it, on the contract's bytes (the Mac round-trips them too). */
 class CopyViaTest {
     private val dir = File(System.getProperty("kore.fixturesV1") ?: error("kore.fixturesV1 not set"))
 

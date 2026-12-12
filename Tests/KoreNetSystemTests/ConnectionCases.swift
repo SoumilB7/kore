@@ -9,16 +9,11 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// The connection cases (`z-docs/phases/phase-18-korenet/connection-cases.md`), one scenario per
-/// row that the suite's other scenarios don't already walk: a box with installed Tailscale and
-/// Kore's own both there, moving between them, its SSH alias on its tailnet address.
 extension KoreNetSystemTests {
-    /// When `held` first held, in virtual time since `from` (nil: never).
     @MainActor final class Moment {
         var at: Duration?
         var from: Duration
         init(_ clock: VirtualClock) { from = clock.now }
-        /// The event happens now (inside the step's action, after the owner's pause).
         func start(_ clock: VirtualClock) { from = clock.now }
         func note(_ held: Bool, _ clock: VirtualClock) -> Bool {
             if held, at == nil { at = clock.now - from }
@@ -30,10 +25,6 @@ extension KoreNetSystemTests {
         box.device.flatMap { w.mac.directory.all[$0.uuidString.lowercased()] }
     }
 
-    /// The box set up over SSH (its alias on its Tailscale address), on KoreNet, Kore's own signed
-    /// in beside Tailscale and stopped (mybox before 14:49:48 IST, 2026-11-23). A mybox window is
-    /// open while it signs in, as it was there: the box tells its node over a link, and with none
-    /// up (its standby can start after the upgrade's link let go) nothing would carry it.
     @MainActor static func liveBox(_ w: World, ownSignedIn: Bool = true) async throws -> BoxNode {
         await w.koreNetOn()
         let box = try await w.sshBox("mybox", beside: true, ownSignedIn: ownSignedIn, sshOverTailnet: true)
@@ -52,17 +43,12 @@ extension KoreNetSystemTests {
         return box
     }
 
-    /// A move past its bound: what the Mac and the box did meanwhile (KNS_DEBUG).
     @MainActor static func slow(_ w: World, _ box: BoxNode, _ moved: Moment, _ name: String) {
         guard (moved.at ?? .seconds(999)) > .seconds(10), ProcessInfo.processInfo.environment["KNS_DEBUG"] != nil else { return }
         print("SLOW \(name)\n  mac: " + w.mac.traced.suffix(40).joined(separator: "\n  mac: "))
         print("  box: " + box.journalLines.suffix(30).joined(separator: "\n  box: "))
     }
 
-    /// C7 · the live failure (0.3.8, 2026-11-23): tailscaled stops on mybox while a mybox window
-    /// is open; kore-host moves to Kore's own within a second. The Mac knows that node from the
-    /// box's `net.node` and moves the link there within seconds, never "Reconnecting…" for ever.
-    /// Before the fix it only redialled the old node and SSH (both on the dead address).
     @Test func c07BoxTailscaledStopsWithAWindowOpen() async throws {
         try await play("C7 box tailscaled stops, own on standby, window open (the live failure)") { w in
             let box = try await Self.liveBox(w)
@@ -86,8 +72,6 @@ extension KoreNetSystemTests {
         }
     }
 
-    /// C8 · tailscaled comes back (the restore timer, 14:54:43): kore-host hears its socket's
-    /// folder and moves back within seconds (one node at a time), and the Mac's link follows.
     @Test func c08BoxTailscaledComesBack() async throws {
         try await play("C8 box tailscaled back: kore-host moves back within seconds, the link follows") { w in
             let box = try await Self.liveBox(w)
@@ -113,8 +97,6 @@ extension KoreNetSystemTests {
         }
     }
 
-    /// C9 · the box moves both ways while nothing is open on the Mac; the next window connects
-    /// at once on whichever node it's on (no SSH: its alias's address is dead meanwhile).
     @Test func c09BoxMovesWithNothingOpen() async throws {
         try await play("C9 box moves both ways with no window open") { w in
             let box = try await Self.liveBox(w)
@@ -132,12 +114,9 @@ extension KoreNetSystemTests {
         }
     }
 
-    /// C10 · a Mac that never heard the box's own node (0.3.8 kept one key): the box is found by
-    /// its name (`mybox-kore`, the same user), its identity proof holds, and its key is kept.
     @Test func c10OwnNodeFoundByItsName() async throws {
         try await play("C10 own node never told to the Mac: found as mybox-kore, proven, kept") { w in
             let box = try await Self.liveBox(w)
-            // What 0.3.8 kept: the installed node only.
             let id = box.device!.uuidString.lowercased()
             w.mac.directory.update {
                 $0[id]?.nodeKeys = [box.nodeKey]
@@ -157,10 +136,6 @@ extension KoreNetSystemTests {
         }
     }
 
-    /// C11 · Kore's own never signed in on the box, then tailscaled stops: nothing reaches it
-    /// (SSH rides the dead address). The card says what it tries, then gives up into a clear
-    /// line, never "Reconnecting…" for ever; the row asks for the box's sign-in. Signed in, the
-    /// parked link finds the new node by itself.
     @Test func c11NothingReachesItThenOwnSignsIn() async throws {
         try await play("C11 own never signed in, tailscaled stops: gives up clearly, signs in, comes back") { w in
             let box = try await Self.liveBox(w, ownSignedIn: false)
@@ -179,16 +154,12 @@ extension KoreNetSystemTests {
         }
     }
 
-    /// C12 · Kore's own node removed in the admin console while Tailscale overrides: the box hears
-    /// it gone from its peers, says signed out at once (the Mac's row), and asks to sign in again.
     @Test func c12OwnRemovedInAdminWhileTailscaleOverrides() async throws {
         try await play("C12 own removed in admin while Tailscale overrides: said at once") { w in
             let box = try await Self.liveBox(w)
             await w.step("a mybox window opens", .event("window"), until: { w.mac.link(box)?.isOnline == true }) { w.mac.openWindow(box) }
             await w.step("mybox-kore removed in the admin console", .event("admin remove")) { box.removeOwnInAdmin() }
             w.mac.closeWindow(box)
-            // Heard at the box's next tailnet session (no bus is held while it listens); the sign-in
-            // is on the page its new node waits on, so that page first.
             await w.step("a mybox window opens again", .event("window"), until: {
                 box.ownTailnet?.why == .loggedOut && Self.entry(w, box)?.own?.why == .loggedOut && box.ownTailnet?.page != nil
             }) { w.mac.openWindow(box) }
@@ -199,10 +170,6 @@ extension KoreNetSystemTests {
         }
     }
 
-    /// C13 · the Mac on Kore's own (Tailscale quit): KoreNet carries Kore's traffic only (owner,
-    /// 0.3.10b), so SSH to a box's tailnet address never rides it; the link stays on KoreNet. A
-    /// box with no tailnet of its own whose Tailscale stops has no node at all: the card gives up
-    /// and says SSH needs Tailscale on this Mac; its Tailscale back, the link is back.
     @Test func c13SSHNeverRidesKoresOwnOnTheMac() async throws {
         try await play("C13 Mac on Kore's own: SSH to a tailnet address never rides it") { w in
             var opened: [URL] = []
@@ -236,8 +203,6 @@ extension KoreNetSystemTests {
         }
     }
 
-    /// C16 · installed Tailscale signed out on the box (`tailscale logout`): Kore's own carries it,
-    /// the link follows; signed in again, its bus says so and the box and the link move back.
     @Test func c16BoxTailscaleSignedOutThenIn() async throws {
         try await play("C16 box Tailscale signed out, own carries it; signed in, back") { w in
             let box = try await Self.liveBox(w)
@@ -255,8 +220,6 @@ extension KoreNetSystemTests {
         }
     }
 
-    /// C17 · a box on Kore's own only; Tailscale installed and started there later: kore-host
-    /// hears its socket appear and moves to it (one node at a time), the link follows.
     @Test func c17TailscaleInstalledLaterOnABox() async throws {
         try await play("C17 Tailscale installed later on an own-only box: it takes over") { w in
             await w.koreNetOn()
@@ -280,9 +243,6 @@ extension KoreNetSystemTests {
         }
     }
 
-    /// C19 · an SSH-only box (KoreNet off there) whose installed Tailscale re-registered as a new
-    /// node (`mybox-1`, a new address) while its alias still names the old one: SSH goes to the
-    /// new address (`-o HostName=`), and the card would say so.
     @Test func c19SSHGoesToTheBoxsCurrentTailnetAddress() async throws {
         try await play("C19 SSH-only box re-registered: SSH via its current address") { w in
             await w.koreNetOn()
@@ -298,9 +258,6 @@ extension KoreNetSystemTests {
         }
     }
 
-    /// C30 · Kore at login before Tailscale's daemon answers (item 20): it waits (looks at 1, 2,
-    /// 3, 4, 5 s) instead of starting Kore's own, so there's never a second node or a flap; once
-    /// Tailscale answers, its node is the Mac's.
     @Test func c30MacLoginBeforeTailscaleAnswers() async throws {
         try await play("C30 Mac login before Tailscale answers: no second node, no flap") { w in
             await w.koreNetOn()

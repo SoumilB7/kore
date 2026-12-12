@@ -7,11 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
 
-/**
- * The manifest as Android 14+ checks it at startForeground: every foreground service's type has
- * its FOREGROUND_SERVICE_<TYPE> permission and one of that type's prerequisites declared (else a
- * SecurityException). Read straight from the XML: no Robolectric.
- */
+// Android 14+ throws SecurityException at startForeground unless each FGS type's permission is declared.
 class ManifestTest {
     private val ns = "http://schemas.android.com/apk/res/android"
     private val root: Element = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
@@ -20,7 +16,6 @@ class ManifestTest {
     private fun elements(tag: String): List<Element> = root.getElementsByTagName(tag).let { l -> (0 until l.length).map { l.item(it) as Element } }
     private val permissions = elements("uses-permission").map { it.getAttributeNS(ns, "name") }.toSet()
 
-    /** Android 14's rule per type (developer.android.com, foreground service types): a manifest permission it accepts without a prompt. */
     private val prerequisites = mapOf(
         "connectedDevice" to setOf("android.permission.CHANGE_NETWORK_STATE", "android.permission.CHANGE_WIFI_STATE", "android.permission.CHANGE_WIFI_MULTICAST_STATE", "android.permission.NFC", "android.permission.TRANSMIT_IR"),
     )
@@ -42,7 +37,6 @@ class ManifestTest {
     }
 
     @Test fun theServicesStartForegroundWithTheTypeTheManifestDeclares() {
-        // startForeground(…, type) must name a type the manifest declares for that service.
         val src = File(listOf("src/main/kotlin", "app/src/main/kotlin").first { File(it).exists() }, "dev/kore/phone/background")
         for (f in listOf("SignInService.kt")) {
             val text = File(src, f).readText()

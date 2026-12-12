@@ -5,10 +5,6 @@ import LinkProtocol
 import src
 import Testing
 
-/// Against a real kore-host on this Mac, run on purpose only: `KORE_HOST_BIN=<path to kore-host>`.
-/// A daemon in a scratch folder with one served folder and a grant; the client reaches it through
-/// `kore-host attach` on a pipe (no SSH). Handshake, folders, a new chat with one tiny haiku turn
-/// streamed back, then a second client that shows the chat from its copy and catches up.
 @MainActor
 @Suite(.serialized)
 struct RealHostTests {
@@ -18,7 +14,6 @@ struct RealHostTests {
     func endToEnd(_ cli: String, _ model: String) async throws {
         let provider = try #require(Registry.provider(cli))
         let bin = try #require(Self.binary)
-        // Short: the socket's path has to fit in sun_path.
         let root = URL(fileURLWithPath: "/tmp/kbx-\(UUID().uuidString.prefix(6))")
         let project = root.appendingPathComponent("proj")
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
@@ -56,7 +51,6 @@ struct RealHostTests {
             }
         }
 
-        // Handshake, folders, a new chat, one turn.
         let connection = connect()
         connection.retain()
         #expect(await until { connection.isOnline })
@@ -64,7 +58,6 @@ struct RealHostTests {
         #expect(folders.map(\.path) == [project.path])
         let backend = LinkChatBackend(connection: connection, provider: provider, folder: project.path, chatId: nil, model: model)
         let log = EventLog(backend.events)
-        // The box forwards each model request's tokens for Kore's share of the plan.
         let counted = Counted()
         backend.usage = { request in Task { @MainActor in counted.requests.append(request) } }
         try await backend.start()
@@ -85,7 +78,6 @@ struct RealHostTests {
         await backend.close()
         connection.release()
 
-        // A second client: the chat shows from the copy, then catches up without rebuilding.
         let again = connect()
         let reopened = LinkChatBackend(connection: again, provider: provider, folder: project.path, chatId: chatId, model: nil)
         let second = EventLog(reopened.events)

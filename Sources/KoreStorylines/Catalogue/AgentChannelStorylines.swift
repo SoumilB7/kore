@@ -4,12 +4,6 @@ import KoreLink
 import KoreUI
 import src
 
-/// The agent channel end to end (`z-docs/agent-protocol.md`), through the built `kore` binary
-/// run as a terminal would run it. A grant alone opens nothing while the switch is off; the
-/// switch on, the socket appears. `kore` from outside Kore's chats is refused until the test seam
-/// lets external callers watch; then `kore ls` lists the chat, `kore log` reads its turn, a
-/// follow sees the next turn's rows and its wait on a card, and `kore pending` lists that card.
-/// Stop all closes the socket, and `kore` is refused again.
 final class AgentWatchReads: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     static let first = "Say hello"
@@ -68,11 +62,6 @@ final class AgentWatchReads: ChatStoryline {
     static var socketMode: Int? { (try? FileManager.default.attributesOfItem(atPath: socketPath))?[.posixPermissions] as? Int }
 }
 
-/// The built `kore` (beside this app's binary), run as a terminal would: outside Kore's chats,
-/// with no pass, at this run's socket; or, with `under`, inside a chat's process tree: a stand-in
-/// for the chat's CLI that Kore records as started with that chat's pass (the seam a real launch
-/// goes through), with `kore` its child, as a tool's shell would run it. Its output is read off
-/// the main thread.
 final class KoreRun: @unchecked Sendable {
     private let lock = NSLock()
     private var data = Data()
@@ -86,15 +75,10 @@ final class KoreRun: @unchecked Sendable {
     static var binary: URL { Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("kore-command") }
 
     var output: String { lock.withLock { String(decoding: data, as: UTF8.self) } }
-    /// Its exit status, once it has exited and everything it wrote is read.
     var status: Int32? { lock.withLock { eof ? ended : nil } }
-    /// From its start (under a stand-in: from the go) to its exit.
     var elapsed: Duration? { lock.withLock { took } }
     var pid: pid_t? { process?.processIdentifier }
 
-    /// `pass`: the KORE_AGENT_PASS it carries. `under`: the pass of the chat whose CLI it runs
-    /// under (nil: outside every chat). `input`: written to its stdin, which closes after unless
-    /// `keepInput`. `environment`: more variables.
     @MainActor
     func start(
         _ arguments: [String], pass: String? = nil, under cli: String? = nil, input: Data? = nil, keepInput: Bool = false,
@@ -107,7 +91,6 @@ final class KoreRun: @unchecked Sendable {
         environment["KORE_AGENT_SOCKET"] = AgentWatchReads.socketPath
         environment.merge(extra) { $1 }
         if cli != nil {
-            // Waits for its go (once Kore has recorded it), then runs `kore` as its child.
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.arguments = [
                 "-fc", "zmodload zsh/datetime; read -r _; s=$EPOCHREALTIME; \"$@\"; c=$?; "
@@ -156,10 +139,8 @@ final class KoreRun: @unchecked Sendable {
         if keepInput { self.input = stdin.fileHandleForWriting } else { try? stdin.fileHandleForWriting.close() }
     }
 
-    /// More on its stdin (`keepInput`).
     func write(_ more: Data) { try? input?.write(contentsOf: more) }
 
-    /// Closes its stdin.
     func closeInput() {
         try? input?.close()
         input = nil
@@ -168,8 +149,6 @@ final class KoreRun: @unchecked Sendable {
     func stop() { process?.terminate() }
 }
 
-/// Runs `kore <arguments>` to its end and checks its exit status and output. `{short}` in an
-/// argument is the active chat's short id.
 struct RunKore: Step {
     let arguments: [String]
     let what: String
@@ -183,7 +162,6 @@ struct RunKore: Step {
         self.check = { _, status, out in check(status, out) }
     }
 
-    /// Exits 0 and prints every one of `expect`'s strings.
     init(_ arguments: [String], _ what: String, expect: @escaping @MainActor (StoryContext) throws -> [String]) {
         self.arguments = arguments
         self.what = what

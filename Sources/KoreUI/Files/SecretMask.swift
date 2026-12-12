@@ -1,15 +1,9 @@
 import AppKit
 import KoreCore
 
-/// A `.env` file's values as bullets, as a password field shows them: the glyphs are swapped
-/// while laid out (`shouldGenerateGlyphs`, beside folding's), the text itself never changes, so
-/// copy, find, save and undo see the real values. Menlo's bullet has the same advance as every
-/// other glyph, so nothing moves when a line is shown. The caret's line (while the editor has
-/// the keys) and the line under the pointer show their values.
 extension CodeEditorController {
     var masksSecrets: Bool { colorer.language.family == .dotenv }
 
-    /// The secret values on lines touching `span` that aren't shown, as character ranges.
     func secretRanges(in span: NSRange) -> [NSRange] {
         guard masksSecrets, span.length > 0 else { return [] }
         let string = document.storage.string as NSString
@@ -32,7 +26,6 @@ extension CodeEditorController {
         return ranges
     }
 
-    /// The caret's line shows its value while the editor has the keys.
     func revealSecrets() {
         guard masksSecrets else { return }
         let focused = textView.window?.firstResponder === textView
@@ -57,7 +50,6 @@ extension CodeEditorController {
         }
     }
 
-    /// Lays out `range`'s glyphs again: bullets on or off.
     func remask(_ range: NSRange) {
         guard let layout = textView.layoutManager else { return }
         let safe = NSIntersectionRange(range, NSRange(location: 0, length: document.storage.length))
@@ -68,7 +60,6 @@ extension CodeEditorController {
         textView.updateTrackingAreas()
     }
 
-    /// The bullet glyph in `font`, or nil when it has none.
     static func bullet(in font: NSFont) -> CGGlyph? {
         var character: UniChar = 0x2022
         var glyph: CGGlyph = 0

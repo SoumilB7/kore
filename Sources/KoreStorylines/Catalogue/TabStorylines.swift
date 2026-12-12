@@ -2,15 +2,9 @@ import AppKit
 import KoreUI
 import src
 
-/// Three chats, each with its own rows, draft and place in its transcript, switched between by
-/// their tabs: each comes back exactly as it was left, with the composer holding its draft and
-/// the caret in it. Typing in one chat leaves nothing to undo in another; a fourth chat lets the
-/// longest unseen one's view go, and it comes back where it was too; and a reply that streams
-/// in while its chat is hidden is all there when it shows.
 final class TabSwitching: Storyline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
-    /// A long answer: a few screens of paragraphs, so there's a middle to leave the reader in.
     static func answer(_ chat: Int, turn: Int) -> String {
         (1...30).map { "Chat \(chat), answer \(turn), paragraph \($0): the scripted CLI says enough here to fill a line or two of the transcript, and then a little more, so that each paragraph wraps." }
             .joined(separator: "\n\n")
@@ -20,7 +14,6 @@ final class TabSwitching: Storyline {
         CLIScript(turns: (1...3).map { turn in [.startTurn, .stream(.answer, answer(chat, turn: turn), chunk: 400), .finishTurn(.completed)] })
     }
 
-    /// A chat in a new tab: two long turns, a draft typed, and the reader a little way up.
     static func chat(_ n: Int, draft: String) -> [any Step] {
         [
             UseScript(script(n)), StartChat("claude"),
@@ -35,7 +28,6 @@ final class TabSwitching: Storyline {
         [OpenFolder()] + Self.chat(1, draft: "draft one") + Self.chat(2, draft: "draft two") + Self.chat(3, draft: "draft three") + [
             SwitchTab(1), SwitchTab(2), SwitchTab(3), SwitchTab(1), SwitchTab(3), SwitchTab(2), SwitchTab(1),
 
-            // Undo stays with the chat it was typed in.
             TypeText(" more"),
             Expect("the typing in chat 1's draft") { try $0.activeChat().draft == "draft one more" },
             SwitchTab(2),
@@ -44,14 +36,11 @@ final class TabSwitching: Storyline {
             },
             SwitchTab(1),
 
-            // A fourth chat: chat 3, the longest unseen, is let go, and comes back as it was.
             StartChat("claude"), WaitForFocus(.id(StoryID.Composer.field)),
-            // The composer keeps its focus through the start: typing waits for it to show the new chat.
             Expect("the new chat's empty draft in the composer") { story in SwitchTab.composerText(story) == "" },
             TypeText("draft four"),
             SwitchTab(3), SwitchTab(2), SwitchTab(1), SwitchTab(3), SwitchTab(4), SwitchTab(3),
 
-            // A reply streaming into a hidden chat is all there when it shows.
             SwitchTab(1), Pace(20), Send("chat 1, third"),
             Expect("chat 1's reply streaming") { try $0.activeChat().isRunning },
             Press(.tab(2)),
@@ -71,17 +60,12 @@ final class TabSwitching: Storyline {
     }
 }
 
-/// A chat left mid-way up its transcript, then let go as three other chats show (only the last
-/// three shown keep their views), comes back after a while with its rows drawn where the reader
-/// was: never parked past the real rows on a height that only estimates them.
 final class TabComesBackDrawn: Storyline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
 
     static let turns = 8
 
-    /// Answers of very different heights (a line, then screens of paragraphs, lists and code), so
-    /// the lazy stack's estimates for rows it hasn't built are well off.
     static func answer(_ chat: Int, turn: Int) -> String {
         guard turn % 2 == 0 else { return "Chat \(chat), answer \(turn): short." }
         let paragraphs = (1...(10 * turn)).map { i in
@@ -99,29 +83,24 @@ final class TabComesBackDrawn: Storyline {
 
     override func steps() -> [any Step] {
         [OpenFolder()] + Self.chat(1) + [
-            // Mid-way up: well away from both ends.
             Scroll(.answer(turn: Self.turns), to: .by(-6000)), WaitIdle(),
         ] + Self.chat(2) + Self.chat(3) + Self.chat(4) + [
             Press(.tab(2)), WaitIdle(), Press(.tab(3)), WaitIdle(), Press(.tab(4)), WaitIdle(),
             Linger(seconds: 3),
             Press(.tab(1)), WaitIdle(),
             ExpectRowsDrawn(),
-            // And once the blank check has looked (two seconds after the last move).
             Linger(seconds: 3),
             ExpectRowsDrawn(),
         ]
     }
 }
 
-/// Nothing for a while.
 private struct Linger: Step {
     let seconds: Double
     var label: String { "Wait \(Int(seconds)) s" }
     func run(_ story: StoryContext) async throws { try await Task.sleep(for: .seconds(seconds)) }
 }
 
-/// The active transcript shows rows: one of its messages or answers in view, inside AppKit's
-/// content.
 private struct ExpectRowsDrawn: Step {
     var label: String { "Expect the transcript's rows drawn" }
 
@@ -144,7 +123,6 @@ private struct ExpectRowsDrawn: Step {
     }
 }
 
-/// Text deltas a second for the scripted CLI's replies from here on, in every chat.
 struct Pace: Step {
     let rate: Double
     var label: String { "Stream at \(Int(rate)) deltas a second" }
@@ -155,8 +133,6 @@ struct Pace: Step {
     }
 }
 
-/// Clicks the nth tab, then finds its chat as it was last left: the same rows, its draft in the
-/// composer with the caret there, and the same row at the same place in the transcript.
 struct SwitchTab: Step {
     let n: Int
     var label: String { "Switch to tab \(n), and find it as it was" }
@@ -184,7 +160,6 @@ struct SwitchTab: Step {
         }
     }
 
-    /// What the composer's field shows.
     @MainActor static func composerText(_ story: StoryContext) -> String? {
         var view = StoryElement(StoryID.Composer.field)?.view
         while let current = view {
@@ -195,7 +170,6 @@ struct SwitchTab: Step {
         return nil
     }
 
-    /// Where a transcript row's top is in its window, while it's built and in view.
     @MainActor static func top(of id: StoryID) -> CGFloat? {
         guard let element = StoryElement(id), let frame = element.frame, let view = element.registeredView,
             !view.visibleRect.isEmpty
@@ -203,7 +177,6 @@ struct SwitchTab: Step {
         return frame.maxY
     }
 
-    /// The chat's message and answer rows, oldest first: the ones that can mark a place.
     @MainActor static func rowIDs(_ chat: Chat) -> [StoryID] {
         chat.storyTranscript.entries.compactMap { entry in
             switch entry.kind {
@@ -215,13 +188,11 @@ struct SwitchTab: Step {
     }
 }
 
-/// What each chat looked like when its tab was left.
 @MainActor
 final class TabMemory {
     struct Left {
         let rows: [StoryRow]
         let draft: String
-        /// A row in view and its top in the window.
         let place: (id: StoryID, top: CGFloat)?
 
         @MainActor init(_ chat: Chat) {
@@ -236,10 +207,6 @@ final class TabMemory {
 
 
 
-/// Thirty tabs in a window a thousand points wide: they shrink to their first letters, the
-/// active tab's name shows before them, and `»N` counts the tabs out of view. Its list holds
-/// them, a running chat with its spinner and a file among them; picking one shows it and brings
-/// it into view, as ⌘9 and a new tab do. Closed back down to four, the strip is as it was.
 final class TabOverflow: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [[.startTurn, .wait(.interrupt), .finishTurn(.interrupted)]]) }
@@ -258,7 +225,6 @@ final class TabOverflow: ChatStoryline {
                 ExpectElement(.id(StoryID.Titlebar.tabName)),
                 StripCheck.counted,
 
-                // The list: the tabs out of view, the running chat's spinner in its row.
                 Press(.id(StoryID.Titlebar.overflow)),
                 ExpectElement(.id(StoryID.Titlebar.hiddenTabs), .visible),
                 ExpectElement(.hiddenTab(1).action(.working)),
@@ -277,25 +243,20 @@ final class TabOverflow: ChatStoryline {
                 StripCheck.shown("the first tab", at: 1),
                 StripCheck.counted,
 
-                // ⌘9: the last, brought into view.
                 Key(.cmd("9")),
                 StripCheck.shown("the last tab", at: 30),
 
-                // The file, from the list.
                 Press(.id(StoryID.Titlebar.overflow)),
                 Press(.hiddenTab(2)),
                 Expect("the file's tab active") { $0.app.workspace?.storyActiveFile == Self.notes },
                 StripCheck.shown("the file's tab", at: 2),
 
-                // Esc closes the list. (Back on a chat: a storyline's window, never key, takes no
-                // click in the title row while a file shows.)
                 Key(.cmd("1")),
                 Press(.id(StoryID.Titlebar.overflow)),
                 ExpectElement(.id(StoryID.Titlebar.hiddenTabs), .visible),
                 Key(.escape),
                 ExpectElement(.id(StoryID.Titlebar.hiddenTabs), .absent),
 
-                // A new tab, at the end, in view.
                 Press(.id(StoryID.Titlebar.newtab)),
                 StripCheck.shown("the new tab", at: 31),
             ]
@@ -309,20 +270,12 @@ final class TabOverflow: ChatStoryline {
     }
 }
 
-/// Eleven chat tabs with long names, the window narrowed from wide to small 20 points at a time:
-/// every tab wholly in view shows at least the first few characters of its name, its title
-/// taking the tab's room to its end (an inactive tab keeps nothing back for its hidden ×); the
-/// active one's name shows before the strip once the tabs show first letters; and once even
-/// those won't fit, the strip scrolls, `»N` counting the rest. Never a letter or two beside
-/// empty room. Each width's numbers go to `tab-fit.txt`, three widths' windows to snapshots.
 final class TabFit: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
-    /// The owner's tabs the day the strip cut them to two letters.
     static let titles = [
         "CM-main-review", "CM-MP sync", "CM-data checks", "Ncdex sync", "Evidence portal", "Orders plan",
         "MP_ACCESS fix", "Bugs-list", "Helm chart", "Asana import", "Bugs triage",
     ]
-    /// The fewest characters of its name a tab in view shows: its mark and four.
     static let least = 4
     static let widths: [CGFloat] = Array(stride(from: 1800, through: 640, by: -20))
     static let shots: Set<CGFloat> = [1340, 1440, 1560]
@@ -341,7 +294,6 @@ final class TabFit: ChatStoryline {
     }
 }
 
-/// Sets each window width in turn, waits for the title row to settle, and checks the tabs in view.
 private struct FitAcross: Step {
     let widths: [CGFloat]
     let least: Int
@@ -369,14 +321,11 @@ private struct FitAcross: Step {
     }
 }
 
-/// The title row as drawn: the tabs wholly in the strip, the room each one's title got, the
-/// active name before the strip, and `»N`.
 @MainActor
 struct TabFitReading: Equatable {
     struct Tab: Equatable {
         let title: String
         let active: Bool
-        /// The tab with its ×, and its title's room.
         let frame: CGRect
         let room: CGRect?
     }
@@ -405,7 +354,6 @@ struct TabFitReading: Equatable {
         return reading
     }
 
-    /// The reading once the same one has held for 100 ms (a resize lays out over a few passes).
     static func settled(_ story: StoryContext, width: CGFloat) async throws -> TabFitReading {
         final class Last {
             var reading: TabFitReading?
@@ -423,12 +371,8 @@ struct TabFitReading: Equatable {
         }
     }
 
-    /// While the tabs show their names, a cut name ends in an ellipsis; first letters are clipped.
     var named: Bool { name == nil }
 
-    /// What's wrong: a tab showing fewer than `least` characters of its name (the active one's
-    /// name before the strip, when there), an inactive tab's cut name stopping short of its end,
-    /// or tabs out of view with no `»N` counting them.
     func problems(_ least: Int) -> [String] {
         var problems: [String] = []
         for tab in tabs {
@@ -455,8 +399,6 @@ struct TabFitReading: Equatable {
         return problems
     }
 
-    /// One width's numbers: the strip, the tabs' width and the title room an inactive one got,
-    /// how many show, the fewest characters any shows, and the controls after the strip.
     var line: String {
         let inactive = tabs.first { !$0.active }
         let fewest = tabs.filter { !$0.active }.compactMap { tab in tab.room.map { (Self.visible(tab.title, in: $0.width, ellipsis: named), tab.title) } }.min { $0.0 < $1.0 }
@@ -467,8 +409,6 @@ struct TabFitReading: Equatable {
 
     private func fmt(_ v: CGFloat) -> String { String(format: "%.1f", v) }
 
-    /// How many whole characters of `title` show in `width` at the tabs' 13 pt: cut with an
-    /// ellipsis after them, or clipped.
     static func visible(_ title: String, in width: CGFloat, ellipsis: Bool) -> Int {
         let font = NSFont.systemFont(ofSize: 13)
         func measure(_ s: String) -> CGFloat { (s as NSString).size(withAttributes: [.font: font]).width }
@@ -480,7 +420,6 @@ struct TabFitReading: Equatable {
     }
 }
 
-/// ⌘W on the last tab, made the active one: it closes.
 private struct CloseLast: Step {
     var label: String { "Close the last tab" }
 
@@ -493,22 +432,18 @@ private struct CloseLast: Step {
     }
 }
 
-/// The strip's tabs as the window draws them.
 @MainActor
 enum StripCheck {
-    /// The tab's whole width inside the strip's.
     static func shown(_ what: String, at n: Int) -> Expect {
         Expect("\(what) wholly in the strip", found: { story in frames(story, n).map { "\($0.tab) in \($0.strip)" } ?? "no frame" }) { story in
             frames(story, n).map { inside($0.tab, $0.strip) } ?? false
         }
     }
 
-    /// `»N` counts the tabs not wholly in the strip.
     static let counted = Expect(
         "»N to count the tabs out of view", found: { story in "»\(shownCount() ?? -1), \(outOfView(story)) out of view" }
     ) { story in shownCount() == outOfView(story) }
 
-    /// The tab's frame (its button and its ×) and the strip's.
     static func frames(_ story: StoryContext, _ n: Int) -> (tab: CGRect, strip: CGRect)? {
         guard let id = story.app.workspace?.storyTabID(at: n - 1), let tab = StoryElement(id)?.frame,
             let strip = StoryElement(StoryID.Tabs.strip)?.frame
@@ -518,22 +453,17 @@ enum StripCheck {
 
     static func inside(_ tab: CGRect, _ strip: CGRect) -> Bool { strip.insetBy(dx: -0.5, dy: -0.5).contains(tab) }
 
-    /// The number `»N` shows.
     static func shownCount() -> Int? {
         let prefix = "titlebar.overflow.count["
         return StoryRegistry.ids.lazy.compactMap { id in id.hasPrefix(prefix) ? Int(id.dropFirst(prefix.count).dropLast()) : nil }.first
     }
 
-    /// The tabs not wholly in the strip (built ones out of it, and the ones the strip hasn't built).
     static func outOfView(_ story: StoryContext) -> Int {
         guard let count = story.app.workspace?.tabs.count else { return -1 }
         return count - (0..<count).count { frames(story, $0 + 1).map { inside($0.tab, $0.strip) } ?? false }
     }
 }
 
-/// A Kore started from a chat's shell (an install an agent ran: its pass in the environment) is
-/// still the owner's: a folder window holding one chat, closed and opened again, comes back with
-/// that chat, not an empty New tab.
 final class WindowReopenOneChat: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     private var session: String?
@@ -546,8 +476,6 @@ final class WindowReopenOneChat: ChatStoryline {
         ] + super.steps() + [
             Send("Say OK"), TurnFinished(1),
             Do("Note the chat's session") { [self] story in session = try story.activeChat().listedId },
-            // Its CLI lists it now, as a real one's store would (the scripted CLIs list only forks):
-            // a reopened window keeps a restored chat its CLI lists.
             Do("its CLI lists the chat") { [self] story in
                 guard let session else { throw StoryFailure.modelMissing("the chat's session") }
                 ScriptedWorld.shared.list(session, provider: story.variant?.provider ?? "claude", folder: story.folder, title: "Say OK")

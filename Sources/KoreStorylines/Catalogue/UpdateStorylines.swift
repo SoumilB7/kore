@@ -1,8 +1,6 @@
 import Foundation
 import KoreUI
 
-/// The update cue on the new-tab picker: nothing while Kore is the latest; a newer release shows
-/// its version, a click builds it, and a build that stops short says so and can go again.
 final class UpdateCueOnNewTab: Storyline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override func steps() -> [any Step] {

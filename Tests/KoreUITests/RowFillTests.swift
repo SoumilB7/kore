@@ -3,12 +3,9 @@ import Testing
 
 @testable import KoreUI
 
-/// The one hover and selection vocabulary: on either ground, the hovered row, the selected row
-/// and the ground itself are three different colours, the hover between the other two.
 @Suite("Row fills")
 @MainActor
 struct RowFillTests {
-    /// A fill drawn over the ground, as the screen shows it: its relative luminance.
     private func luminance(_ fill: Color, over ground: Color) -> Double {
         let environment = EnvironmentValues()
         let top = fill.resolve(in: environment)
@@ -28,7 +25,6 @@ struct RowFillTests {
         #expect(hover < selected)
     }
 
-    /// The floating explorer's fault: its rows sit on `surface`, the docked one's selection.
     @Test func aFloatingTreesSelectionIsntItsPanel() {
         #expect(luminance(Theme.Row.selected(.surface), over: Theme.surface) > luminance(Theme.surface, over: Theme.surface))
         #expect(luminance(Theme.Row.hover(.surface), over: Theme.surface) > luminance(Theme.surface, over: Theme.surface))

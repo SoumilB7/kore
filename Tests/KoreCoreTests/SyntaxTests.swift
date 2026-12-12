@@ -3,10 +3,8 @@ import Testing
 
 @testable import KoreCore
 
-/// The editor's scanners for data files, `.env`, diffs and code fences: the kind each token gets.
 @Suite("syntax: data, .env, diffs, fences")
 struct SyntaxTests {
-    /// Each token's text and kind, in order.
     private func tokens(_ language: Language, _ line: String, from state: Language.State = .normal) -> [String] {
         let units = Array(line.utf16)
         var tokens: [Language.Token] = []
@@ -59,7 +57,6 @@ struct SyntaxTests {
         ])
         #expect(tokens(env, #"TOKEN="a b""#) == ["TOKEN=key", "==punctuation", #""=punctuation"#, "a b=secret", #""=punctuation"#])
         #expect(tokens(env, "EMPTY=") == ["EMPTY=key", "==punctuation"])
-        // A quoted value over several lines stays secret to its closing quote.
         let open = end(env, #"KEY="-----BEGIN"#)
         #expect(open == .string(quote: .quote, triple: false))
         #expect(tokens(env, "abc", from: open) == ["abc=secret"])

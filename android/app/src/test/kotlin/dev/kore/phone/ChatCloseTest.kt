@@ -10,7 +10,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Closing a chat from the phone: refused, with its first reason, while it would lose work (as Arsenal's close). */
 class ChatCloseTest {
     private fun o(s: String): JsonObject = Json.parseToJsonElement(s).jsonObject
 
@@ -33,16 +32,13 @@ class ChatCloseTest {
     }
 
     @Test fun theFirstHoldWins() {
-        // As ArsenalCloseHold orders them: the turn before a card, a card before the composer.
         assertEquals("It's working: stop it first.", CloseHold.reason(o("""{"running":true,"state":"needsYou","background":{"agents":1}}"""), draft = "x"))
         assertEquals("A card in it waits for an answer.", CloseHold.reason(o("""{"cards":[{}],"background":{"commands":1}}"""), files = 3))
     }
 
     @Test fun closeShowsWhereTheDeviceTakesIt() {
-        // A Mac says so (full control, or the phone's ask view); with only the standard view it doesn't.
         assertTrue(CloseHold.offered(o("""{"can":{"send":true,"close":true}}"""), box = false))
         assertFalse(CloseHold.offered(o("""{"can":{"send":true}}"""), box = false))
-        // A box closes its chats: said from 1.13, assumed before.
         assertTrue(CloseHold.offered(o("""{"can":{"send":true}}"""), box = true))
         assertTrue(CloseHold.offered(o("""{"can":{"send":true,"close":true}}"""), box = true))
         assertFalse(CloseHold.offered(o("""{"can":{"close":false}}"""), box = true))

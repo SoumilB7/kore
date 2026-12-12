@@ -1,17 +1,11 @@
 import Foundation
 import KoreCore
 
-/// The history panel's search of what chats say. The first key starts reading the listed chats
-/// (`ChatTextIndex`, newest first, off the main thread); each key searches what's read so far at
-/// once, and more hits join as files finish. Closing the panel stops the reading, not what it read.
 @MainActor @Observable
 final class ChatSearch {
-    /// Chats whose words hold the query, by id.
     private(set) var hits: [String: ChatTextIndex.Hit] = [:]
-    /// Files are still being read, so more may come.
     private(set) var reading = false
 
-    /// Shorter queries match nearly every chat's words: the titles are enough for them.
     private static let shortest = 2
     private static let refreshAfter: Duration = .milliseconds(120)
 
@@ -21,7 +15,6 @@ final class ChatSearch {
     private var reader: Task<Void, Never>?
     private var searcher: Task<Void, Never>?
     private var refreshing = false
-    /// The chats this opening of the panel has read, so a key doesn't look at the disk again.
     private var readChats: [SessionSummary] = []
 
     init(index: ChatTextIndex = .shared) {
@@ -44,7 +37,6 @@ final class ChatSearch {
         search()
     }
 
-    /// The panel closed.
     func stop() {
         reader?.cancel()
         reader = nil
@@ -73,7 +65,6 @@ final class ChatSearch {
         }
     }
 
-    /// Files finish in bursts: the hits catch up a few times a second.
     private func fileRead() {
         guard !refreshing, reader != nil else { return }
         refreshing = true

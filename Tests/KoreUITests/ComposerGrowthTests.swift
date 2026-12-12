@@ -3,12 +3,9 @@ import Testing
 
 @testable import KoreUI
 
-/// The message rail stays put as the composer grows: half the growth down, so its middle stays
-/// where it was; nothing moves with no growth; another chat or width starts again.
 @MainActor
 @Suite("Message rail: the composer's growth leaves it where it was")
 struct ComposerGrowthTests {
-    /// The rail's middle in the view the transcript had before the composer grew.
     private func middle(full: CGFloat, growth: CGFloat, rail: CGFloat) -> CGFloat {
         let room = full - growth
         return room / 2 + MessageRail.drop(growth: growth, room: room, rail: rail)
@@ -25,7 +22,6 @@ struct ComposerGrowthTests {
     }
 
     @Test func itNeverLeavesItsRoom() {
-        // A rail nearly as tall as its room moves no further than the margin allows.
         let room: CGFloat = 300
         let rail: CGFloat = 250
         let drop = MessageRail.drop(growth: 200, room: room, rail: rail)

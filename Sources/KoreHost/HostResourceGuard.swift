@@ -3,14 +3,6 @@ import KoreCore
 import Observation
 import src
 
-/// kore-host guards its own box (owner 2026-12-03: the Mac doesn't own a box): when a box
-/// chat's or box terminal's command is about to run the box out of memory, the box ends that
-/// command's tree by the Mac's signature and ladder (`GuardEngine`, read from /proc by
-/// `GuardLinux`), stops the chat's turn, and tells its model with the next message. The Mac only
-/// shows what the box says: the ⚠ line (a notice in the chat's log) and ⚠ on the tab.
-///
-/// Cost: nothing runs while no box chat has work and no box terminal is open; armed, one tick
-/// every 2 s reads /proc on a utility task.
 @MainActor
 package final class HostResourceGuard {
     package private(set) static var current: HostResourceGuard?
@@ -20,8 +12,6 @@ package final class HostResourceGuard {
     private let chats: () -> [Chat]
     private let terminals: () -> [String]
     private let showOnTerminal: (String, String) -> Void
-    /// Where an ending runs (SIGTERM, then SIGKILL after the grace: it blocks): off main; tests
-    /// run it in place, so the next reading already has the tree gone.
     private let ending: @Sendable (@escaping @Sendable () -> Void) -> Void
     private let tick: Duration
     private let origin = ContinuousClock.now
@@ -29,8 +19,6 @@ package final class HostResourceGuard {
     private var tracking = 0
     private var working = false
 
-    /// `chats`: the box's live chats; `terminals`: its open terminals' ids; `showOnTerminal`: a
-    /// line into a terminal (id, line).
     package init(system: any GuardSystem, ram: Int64, tick: Duration = .seconds(2), chats: @escaping () -> [Chat],
                  terminals: @escaping () -> [String], showOnTerminal: @escaping (String, String) -> Void,
                  ending: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { end in Task.detached(priority: .userInitiated) { end() } }) {
@@ -43,7 +31,6 @@ package final class HostResourceGuard {
         engine = GuardEngine(GuardThresholds(ram: ram))
     }
 
-    /// The box's guard, made as kore-host starts (on Linux; the Mac runs its own for its own).
     static func start(daemon: HostDaemon) {
         #if !canImport(Darwin)
         guard current == nil else { return }
@@ -58,7 +45,6 @@ package final class HostResourceGuard {
         #endif
     }
 
-    /// Reads the chats' work again whenever it changes (a chat went live, or a terminal opened).
     package func track() {
         tracking &+= 1
         let generation = tracking
@@ -92,7 +78,6 @@ package final class HostResourceGuard {
         }
     }
 
-    /// The engine's decisions for one reading, and doing them (tests call it with made-up readings).
     @discardableResult
     package func decide(_ reading: GuardReading, processes: [GuardProcess]?) -> [GuardAction] {
         var known = Set(chats().map { GuardOwner.chat($0.id.uuidString) })
@@ -129,7 +114,6 @@ package final class HostResourceGuard {
             case .terminal(let id): showOnTerminal(id, line)
             }
         case .docker(let margins):
-            // Containers are never stopped; the box's journal says it.
             HostJournal.note("guard docker", ["margins": "\(margins)"])
         case .notOurs(let margins):
             HostJournal.note("guard not ours", ["margins": "\(margins)"])

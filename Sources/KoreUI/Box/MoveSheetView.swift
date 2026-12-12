@@ -2,9 +2,6 @@ import HostClient
 import src
 import SwiftUI
 
-/// A move's sheet: a small Kore popup in the middle of the window, accent corners, three check
-/// lines and one button. A check that holds the move says what it waits for, with its choice
-/// beside it; nothing spins over the view.
 struct MoveSheetView: View {
     let sheet: MoveSheet
 
@@ -86,8 +83,6 @@ struct MoveSheetView: View {
     }
 }
 
-/// A check line's mark: ✓ when it holds, a soft pulsing point while it waits, a grey point when
-/// it holds the move.
 private struct CheckMark: View {
     enum Kind { case done, waiting, held }
     let state: Kind
@@ -109,7 +104,6 @@ private struct CheckMark: View {
     }
 }
 
-/// Over a window while a move's sheet is open: the window dims a little under the sheet.
 struct MoveSheetLayer: View {
     let workspace: Workspace
 
@@ -128,11 +122,8 @@ struct MoveSheetLayer: View {
     }
 }
 
-/// A replica's composer: one line saying where the chat lives, and its one action. Sends and
-/// edits wait there; nothing here can change it.
 struct ReplicaLine: View {
     let replica: ChatPlaces.Replica
-    /// Its one action: Send back (this Mac holds it), or Continue here (a mirror).
     let action: (title: String, run: () -> Void)?
 
     var body: some View {
@@ -151,7 +142,6 @@ struct ReplicaLine: View {
         .tip(replica.here ? "It runs on this Mac now · read-only here" : "It runs on \(replica.name) · read-only here")
     }
 
-    /// When a mirror last caught up.
     var asOf: Date? = nil
 
     private var line: String {
@@ -162,18 +152,14 @@ struct ReplicaLine: View {
 }
 
 extension StoryID.Boxes {
-    /// A move's sheet: Cancel, Stop and move, Move when it finishes, and the dimmed window around
-    /// it (storylines).
     package static let moveCancel = StoryID(.titlebar, "boxes.move.cancel")
     package static let moveStopFirst = StoryID(.titlebar, "boxes.move.stopfirst")
     package static let moveWaitFirst = StoryID(.titlebar, "boxes.move.waitfirst")
     package static let moveScrim = StoryID(.titlebar, "boxes.move.scrim")
-    /// Its sync line's Merge/Copy answer and Sync with a Mac folder… (storylines).
     package static let moveAnswer = StoryID(.titlebar, "boxes.move.answer")
     package static let movePair = StoryID(.titlebar, "boxes.move.pair")
 }
 
 extension Workspace {
-    /// The move sheet's heading and its first two check lines, while it shows (storylines).
     package var storyMoveSheet: [String]? { moveSheet.map { [$0.heading, $0.idleLine, $0.syncLine] } }
 }

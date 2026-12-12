@@ -3,24 +3,18 @@ import KoreCore
 import LinkProtocol
 import Observation
 
-/// Logins on the box: each CLI's, through the link's account commands, and GitHub's (`auth.gh`).
-/// The box runs the login without a browser; the Mac shows the page and any code, the owner
-/// approves in the Mac's browser, and the token stays on the box.
 @MainActor @Observable
 package final class BoxAccounts {
     package enum Step: Equatable, Sendable {
         case idle
         case starting
-        /// The page to open (and the code to enter there, or to paste back from it).
         case waiting(HostWire.Page)
         case submitting(HostWire.Page)
         case failed(String)
     }
 
     package struct Line: Equatable, Sendable {
-        /// What the box last said of the login ("Signed in as …", "… isn't signed in.").
         package var said: String?
-        /// Signed in, as the box said it; nil until it says.
         package var signedIn: Bool?
         package var step = Step.idle
 
@@ -31,23 +25,15 @@ package final class BoxAccounts {
         }
     }
 
-    /// GitHub's line, beside the CLIs'.
     package static let gitHub = "gh"
 
-    /// The box's Claude accounts as last listed (`account.list`, Claude only: Codex keeps one
-    /// login on a box), the account each chat runs on as last said, and each folder's default.
     package private(set) var claude: [LinkAccount] = []
-    package private(set) var chatLogins: [String: String] = [:]
-    package private(set) var folderLogins: [String: String] = [:]
-    /// The chat whose Account popup shows the accounts (nil: a chat not made on the box yet), and
-    /// its folder there: a status read is that chat's account's.
+    private(set) var chatLogins: [String: String] = [:]
+    private(set) var folderLogins: [String: String] = [:]
     package var viewing: (chatId: String?, folder: String?) = (nil, nil)
 
-    /// The account the chat shown runs on, as last said: "main" until the box says otherwise.
     package var viewedLogin: String { viewing.chatId.flatMap { chatLogins[$0] } ?? viewing.folder.flatMap { folderLogins[$0] } ?? LinkAccount.main }
 
-    /// Reads the list again (one `claude auth status` per account on the box). False when the box
-    /// refused or doesn't know the command (a box before this one): its one login stands.
     @discardableResult
     package func listClaude() async -> Bool {
         let (chatId, folder) = viewing
@@ -59,8 +45,6 @@ package final class BoxAccounts {
         return true
     }
 
-    /// The shown chat runs on `login` from now on (and its folder's new chats start on it): the
-    /// box stops its work and starts its CLI again on its session. The box's reason when it refused.
     package func switchClaude(to login: String) async -> String? {
         let (chatId, folder) = viewing
         let result = await connection.command {
@@ -72,7 +56,6 @@ package final class BoxAccounts {
         return nil
     }
 
-    /// One account's plan and limits, read on the box (Codex: its one login, "main").
     package func usage(_ provider: String, _ login: String) async throws -> PlanReading {
         let result = await connection.command { HostWire.accountUsage(id: $0, provider: provider, login: login) }
         guard result.ok, let reading = result.reading else {
@@ -91,7 +74,6 @@ package final class BoxAccounts {
         if key == Self.gitHub, let on = connection.ghSignedIn {
             line.said = on ? "Signed in" : "Not signed in"
             line.signedIn = on
-            // Signed in while the page was up: done.
             if on, case .waiting = line.step { line.step = .idle }
         }
         return line
@@ -105,7 +87,6 @@ package final class BoxAccounts {
 
     private var alias: String { connection.alias }
 
-    /// Who the CLI on the box is signed in as.
     package func refresh(_ provider: String) async {
         let result = await connection.command { HostWire.refresh(id: $0, provider: provider) }
         if result.ok, let email = result.account?.email {
@@ -122,10 +103,6 @@ package final class BoxAccounts {
         Task { _ = await signInToEnd(provider) }
     }
 
-    /// The CLI's own sign-in on the box, to its end: its page (`open`, once, as it's known: a
-    /// Mac's Move of a Claude login opens it here), the code pasted in the box's line, then what
-    /// the box says. Nil when it signed in; else why not.
-    /// `login`: Claude's sign-in goes to the box's added account of that name, never its default.
     package func signInToEnd(_ provider: String, login: String? = nil, open: (@MainActor (URL) -> Void)? = nil) async -> String? {
         let failed = "Couldn't sign in on \(NodeNames.name(alias))"
         guard !busy(provider) else { return "It's already signing in on \(NodeNames.name(alias))" }
@@ -147,13 +124,11 @@ package final class BoxAccounts {
         return done.ok ? nil : done.message ?? failed
     }
 
-    /// The code the page showed, pasted back (Claude's login).
     package func submit(_ provider: String, code: String) {
         guard case .waiting(let page) = line(provider).step, !code.isEmpty else { return }
         set(provider) { $0.step = .submitting(page) }
         Task {
             let result = await connection.command { HostWire.submit(id: $0, provider: provider, input: code) }
-            // On success the sign-in's end follows; a refused code leaves the page up to try again.
             if !result.ok { set(provider) { $0.step = .waiting(page) } }
         }
     }
@@ -164,7 +139,6 @@ package final class BoxAccounts {
         Task { _ = await connection.command { HostWire.cancelSignIn(id: $0, provider: provider) } }
     }
 
-    /// GitHub's CLI on the box: a device code to enter on GitHub's page; the box says when it's in.
     package func signInGitHub() {
         guard !busy(Self.gitHub) else { return }
         set(Self.gitHub) { $0.step = .starting }

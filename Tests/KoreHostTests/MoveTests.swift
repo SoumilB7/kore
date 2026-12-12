@@ -6,17 +6,12 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// Link 1.10: a chat moving between the box and a Mac. The session files' folder rewrite (the
-/// shared helper both sides use), and the box's side: release, abort, the replica's refusals,
-/// a return that fast-forwards and one that comes in as a new chat.
 @Suite("kore-host, chat moves", .serialized)
 @MainActor
 struct MoveTests {
     static let box = "/home/dev/Onfinance"
     static let mac = "/Users/dev/Code/Onfinance"
 
-    /// Rows shaped as the claude CLI (2.1) writes them: the folder, a subfolder, a sibling
-    /// sharing its start, a nested `cwd`, and a folder only said in text.
     static func claudeRows(_ folder: String, session: String) -> String {
         [
             #"{"type":"custom-title","customTitle":"Repos","sessionId":"\#(session)"}"#,
@@ -32,14 +27,12 @@ struct MoveTests {
             + "\n"
     }
 
-    /// Rows shaped as codex (0.159) writes a rollout: the session's meta, a turn's context, and
-    /// a message whose text names the folder (left as said).
     static func codexRows(_ folder: String) -> String {
         [
             #"{"timestamp":"2026-11-10T06:29:00.000Z","type":"session_meta","payload":{"id":"019a","timestamp":"2026-11-10T06:29:00.000Z","cwd":"\#(folder)","originator":"codex_cli_rs","cli_version":"0.159.3","source":"vscode","model_provider":"openai"}}"#,
             #"{"timestamp":"2026-11-10T06:29:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>\#(folder)</cwd>\n</environment_context>"}]}}"#,
             #"{"timestamp":"2026-11-10T06:29:02.000Z","type":"turn_context","payload":{"cwd":"\#(folder)/web","approval_policy":"on-request","model":"gpt-6-luna","effort":"low"}}"#,
-        ].joined(separator: "\n")  // no newline after the last row
+        ].joined(separator: "\n")
     }
 
     func scratch() throws -> URL {
@@ -69,7 +62,6 @@ struct MoveTests {
         try FolderRewrite(from: [Self.mac], to: Self.box).files(files, from: macSide, to: back)
 
         func read(_ base: URL, _ path: String) throws -> String { String(decoding: try Data(contentsOf: base.appendingPathComponent(path)), as: UTF8.self) }
-        // Box → Mac: every row's `cwd` (subfolders too) moved; a sibling, text and non-rows not.
         #expect(try read(macSide, files[0]) == Self.claudeRows(Self.mac, session: session).replacingOccurrences(of: "\(Self.mac)-other", with: "\(Self.box)-other")
             .replacingOccurrences(of: "look in \(Self.mac)/src", with: "look in \(Self.box)/src"))
         #expect(try read(macSide, files[1]) == Self.subagentRows(Self.mac, session: session))
@@ -77,9 +69,7 @@ struct MoveTests {
         let rollout = try read(macSide, files[4])
         #expect(rollout.contains(#""cwd":"\#(Self.mac)""#) && rollout.contains(#""cwd":"\#(Self.mac)/web""#) && rollout.contains("<cwd>\(Self.box)</cwd>"))
         #expect(!rollout.hasSuffix("\n"))
-        // Mac → box: the same bytes as before.
         for path in files { #expect(try Data(contentsOf: back.appendingPathComponent(path)) == Data(contentsOf: boxSide.appendingPathComponent(path))) }
-        // A folder JSON escapes is matched as written.
         let odd = FolderRewrite(from: [#"/home/dev/a "b""#], to: "/x")
         #expect(odd.line(Data(#"{"cwd":"/home/dev/a \"b\"/c"}"#.utf8)) == Data(#"{"cwd":"/x/c"}"#.utf8))
     }
@@ -105,8 +95,6 @@ struct MoveTests {
         print("rewrote \(written / 1_000_000) MB, resident grew \(grew / 1024) KiB")
         #expect(grew < 16 << 20)
     }
-
-    // MARK: The box's side
 
     @MainActor
     final class Rig {
@@ -147,14 +135,12 @@ struct MoveTests {
         try write(Self.subagentRows(folder, session: rig.session), rig.projects.appendingPathComponent("\(rig.session)/subagents/agent-a1.jsonl"))
         let client = try await StreamClient(rig.host, grant: rig.grant)
 
-        // A stale gen, and a watch grant, are refused.
         #expect(try await command(client, .chatRelease, ControlArgs(chatId: rig.hc.id, phase: "prepare", gen: 3)).code == .staleGen)
         let prepared = try await command(client, .chatRelease, ControlArgs(chatId: rig.hc.id, phase: "prepare", gen: 0))
         let move = try #require(prepared.move)
         #expect(move.files == ["\(rig.session).jsonl", "\(rig.session)/subagents/agent-a1.jsonl"] && move.root == rig.projects.path)
         #expect(move.sessionId == rig.session && move.title == "Repos" && move.gen == 0)
         #expect(rig.hc.isFrozen && rig.hc.record.transcript == rig.projects.appendingPathComponent("\(rig.session).jsonl").path)
-        // Frozen: it takes nothing, and a second move is refused.
         #expect(rig.host.host.apply(.send(chatId: rig.hc.id, text: "hi"), id: "s", control: .full) { _ in }?.code == .moving)
         #expect(try await client.call(rig.hc.id, .send(text: "hi", files: [], queued: nil, id: "m")).code == .moving)
         #expect(try await command(client, .chatRelease, ControlArgs(chatId: rig.hc.id, phase: "prepare", gen: 0)).code == .moving)
@@ -163,7 +149,6 @@ struct MoveTests {
         #expect(try await command(client, .chatRelease, ControlArgs(chatId: rig.hc.id, phase: "abort", gen: 0, moveId: move.moveId)).ok)
         #expect(rig.hc.ownedHere && rig.hc.gen == 0 && HostMeta.meta(rig.hc).moving == nil)
 
-        // A link lost mid-move aborts it too.
         let again = try #require(try await command(client, .chatRelease, ControlArgs(chatId: rig.hc.id, phase: "prepare", gen: 0)).move)
         #expect(rig.hc.isFrozen && !again.moveId.isEmpty)
         client.close()
@@ -175,7 +160,6 @@ struct MoveTests {
         defer { rig.host.finish() }
         let client = try await StreamClient(rig.host, grant: rig.grant)
         let folder = rig.host.folder.path
-        // Not watched on this link: settled, and it says so.
         let unwatched = try await command(client, .syncFlush, ControlArgs(folder: folder))
         #expect(unwatched.settled == true && unwatched.watching == false)
         client.socket.send(.cmd(id: "w", .control(.syncWatch, ControlArgs(folder: folder))))
@@ -184,10 +168,8 @@ struct MoveTests {
         try await Task.sleep(for: .milliseconds(120))
         let flushed = try await command(client, .syncFlush, ControlArgs(folder: folder))
         #expect(flushed.settled == true && flushed.watching == true && flushed.pending == 0)
-        // Its change went before the answer.
         let answer = try #require(client.frames.firstIndex { (try? JSONDecoder().decode(MoveResult.self, from: $0))?.id == flushed.id })
         #expect(client.frames[..<answer].contains { StreamWire.type($0) == "sync.changed" && String(decoding: $0, as: UTF8.self).contains("fresh.txt") })
-        // A watch grant can't.
         #expect(LinkPolicy.checkBox(.syncFlush, ControlArgs(folder: folder), nil, control: .standard) != .allow)
     }
 
@@ -202,21 +184,17 @@ struct MoveTests {
         let committed = try await command(client, .chatRelease, ControlArgs(chatId: rig.hc.id, phase: "commit", gen: 0, moveId: move.moveId, host: "MacBook"))
         #expect(committed.owner?.host == "laptop" && committed.owner?.gen == 1 && rig.hc.isReplica)
 
-        // A replica: no message, no call, no CLI; its meta says where it lives.
         #expect(rig.host.host.apply(.send(chatId: rig.hc.id, text: "hi"), id: "s", control: .full) { _ in }?.code == .elsewhere)
         #expect(try await client.call(rig.hc.id, .send(text: "hi", files: [], queued: nil, id: "m")).code == .elsewhere)
         #expect(rig.host.host.live(rig.hc) == nil)
         #expect(HostMeta.meta(rig.hc).owner?.name == "MacBook" && HostMeta.meta(rig.hc).can.send == false)
 
-        // The Mac mirrors two events; a repeat is skipped, a gap answers where to send from.
         let events = MirrorItems([StreamItem(s: 0, e: .userMessage(text: "on the Mac", attachments: [], id: "x1")), StreamItem(s: 1, e: .text("e1", .answer, "ok", agent: .main))])
         #expect(try await command(client, .chatMirror, ControlArgs(chatId: rig.hc.id, gen: 1, seq: 0, events: events)).mirrored == 2)
         #expect(try await command(client, .chatMirror, ControlArgs(chatId: rig.hc.id, gen: 1, seq: 1, events: MirrorItems(Array(events.items.suffix(1))))).mirrored == 2)
         #expect(try await command(client, .chatMirror, ControlArgs(chatId: rig.hc.id, gen: 1, seq: 5, events: events)).mirrored == 2)
         #expect(try await command(client, .chatMirror, ControlArgs(chatId: rig.hc.id, gen: 0, seq: 2, events: events)).code == .staleGen)
 
-        // The Mac sends it back: the box seeds staging with its own copy in the Mac's words, so
-        // only the new tail travels.
         let macFolder = "/Users/dev/Code/Onfinance"
         let backId = UUID().uuidString.lowercased()
         let back = ControlArgs(chatId: rig.hc.id, provider: "claude", sessionId: rig.session, gen: 1, moveId: backId, host: "MacBook")
@@ -227,7 +205,6 @@ struct MoveTests {
         #expect(staged.fastForward == true && staged.files == ["\(rig.session).jsonl"])
         let seeded = URL(fileURLWithPath: staged.root).appendingPathComponent("\(rig.session).jsonl")
         #expect(try String(contentsOf: seeded, encoding: .utf8) == Self.claudeRows(macFolder, session: rig.session).replacingOccurrences(of: "\(macFolder)-other", with: "\(boxFolder)-other").replacingOccurrences(of: "look in \(macFolder)", with: "look in \(boxFolder)"))
-        // What the Mac's rsync leaves: the seed plus a new row.
         let handle = try FileHandle(forWritingTo: seeded)
         try handle.seekToEnd()
         try handle.write(contentsOf: Data((#"{"type":"user","uuid":"u9","cwd":"\#(macFolder)","sessionId":"\#(rig.session)"}"# + "\n").utf8))
@@ -243,8 +220,6 @@ struct MoveTests {
         #expect(now == Self.claudeRows(boxFolder, session: rig.session) + #"{"type":"user","uuid":"u9","cwd":"\#(boxFolder)","sessionId":"\#(rig.session)"}"# + "\n")
         #expect(!FileManager.default.fileExists(atPath: staged.root))
 
-        // A return at a gen the box didn't give, while the box keeps the session for its own
-        // chat: refused, the copy stays on the Mac. One the box no longer has: a new chat.
         func stale(_ session: String) async throws -> MoveResult {
             var args = ControlArgs(chatId: rig.hc.id, provider: "claude", sessionId: session, phase: "prepare", gen: 1, moveId: UUID().uuidString.lowercased(), host: "MacBook")
             let staged = try #require(try await command(client, .chatAdopt, args).move)

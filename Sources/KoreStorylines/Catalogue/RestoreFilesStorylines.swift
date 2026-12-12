@@ -3,15 +3,8 @@ import KoreCore
 import KoreUI
 import src
 
-// "Restore files too" after a rollback: the notice offers it with the count; a click shows one
-// Kore popup listing what it does, asked once; restored, the files are exactly as they were before
-// the cut message, and what it replaced or removed is in the Trash (here, the run's own). A file
-// the owner changed since is left as it is and listed. Never on its own; a message sent drops it.
-
 @MainActor
 enum RestoreStory {
-    /// A first plain turn, then three files over two turns: a.txt in both, b.txt changed and c.txt
-    /// made in the second.
     static var script: CLIScript {
         CLIScript(turns: [
             CLIScript.reply("Ready."),
@@ -26,7 +19,6 @@ enum RestoreStory {
 
     final class Trash { var folder: URL?; var before: (@Sendable (URL) throws -> Void)? }
 
-    /// The offer's button, on the notice it was made with.
     static var button: Locator {
         Locator("the restore button") { app in
             guard let id = app.workspace?.activeTab.chat?.restoreOfferNotice else { return .failure(LocatorMiss("no offer")) }
@@ -34,7 +26,6 @@ enum RestoreStory {
         }
     }
 
-    /// No offer: no notice has the button.
     static var noButton: Expect {
         Expect("no restore button") { story in
             guard let chat = try? story.activeChat(), let id = chat.restoreOfferNotice else { return true }
@@ -46,14 +37,12 @@ enum RestoreStory {
         FileManager.default.contents(atPath: story.folder.appendingPathComponent(name).path).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    /// What's in the run's Trash, by content.
     static func trashed(_ story: StoryContext) -> Set<String> {
         guard let folder = story.stash(Trash.self, make: { Trash() }).folder else { return [] }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return Set(names.compactMap { FileManager.default.contents(atPath: folder.appendingPathComponent($0).path).map { String(decoding: $0, as: UTF8.self) } })
     }
 
-    /// The folder's files before the turns, and a Trash of the story's own.
     static var setUp: [any Step] {
         [
             Do("a.txt and b.txt in the folder; the Trash the story's own") { story in
@@ -72,8 +61,6 @@ enum RestoreStory {
             Expect("the turns' edits on disk") { story in
                 read(story, "a.txt") == "a2\n" && read(story, "b.txt") == "b1\n" && read(story, "c.txt") == "c1\n"
             },
-            // The turn's record (each file's hash as it left it) comes a moment after its end, as
-            // the backends keep it: an edit or a rollback before it would be read as the turn's.
             Until("the last turn kept for a restore", timeout: .seconds(10)) { story in
                 guard let session = try story.activeChat().listedId else { return false }
                 return FileHistory.of(session).records.contains { $0.files.contains { $0.path.hasSuffix("/c.txt") } }
@@ -85,7 +72,6 @@ enum RestoreStory {
         Do("the run's Trash back") { story in FileRestore.trasher.value = story.stash(Trash.self, make: { Trash() }).before }
     }
 
-    /// Back to before "edit a": both edit turns cut.
     static var rollBack: [any Step] {
         [
             Press(Locator.userMessage(2).action(.rollback)),
@@ -94,7 +80,6 @@ enum RestoreStory {
         ]
     }
 
-    /// The rollback's offer made and on its notice.
     static func pinned(within seconds: Int = 10) -> Step {
         Until("the offer on its notice", timeout: .seconds(seconds)) { story in try story.activeChat().restoreOfferNotice != nil }
     }
@@ -110,7 +95,6 @@ enum RestoreStory {
         ]
     }
 
-    /// The popup up, its list as `lines` say.
     static func popup(_ lines: [String]) -> [any Step] {
         [
             Press(button),
@@ -123,8 +107,6 @@ enum RestoreStory {
     }
 }
 
-/// Three files edited over two turns, a rollback to before both, then Restore: each file exactly
-/// as it was, the new one gone, what was replaced in the Trash.
 final class RestoreFilesAfterRollback: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .files, .gate] }
     override class var script: CLIScript { RestoreStory.script }
@@ -152,8 +134,6 @@ final class RestoreFilesAfterRollback: ChatStoryline {
     }
 }
 
-/// The owner changed a file after the turns: the offer leaves it out, the popup says why, and the
-/// restore leaves it as it is. Cancel first does nothing; a message sent drops the offer.
 final class RestoreFilesEditedSince: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .files, .gate] }
     override class var script: CLIScript { RestoreStory.script }
@@ -184,7 +164,6 @@ final class RestoreFilesEditedSince: ChatStoryline {
     }
 }
 
-/// A message sent after the rollback: the offer goes (a new turn may change the files).
 final class RestoreFilesOfferGoesOnSend: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .files, .gate] }
     override class var script: CLIScript { RestoreStory.script }
@@ -199,8 +178,6 @@ final class RestoreFilesOfferGoesOnSend: ChatStoryline {
     }
 }
 
-/// Only the newest rollback's notice carries the button: another notice with the same words (an
-/// older one) shows them plainly, so its click can't restore this offer.
 final class RestoreOnlyNewestNotice: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .files, .gate] }
     override class var script: CLIScript { RestoreStory.script }
@@ -241,9 +218,6 @@ final class RestoreOnlyNewestNotice: ChatStoryline {
     }
 }
 
-/// Live (`--live haiku --provider claude`, `--live gpt-6-luna --provider codex`): the real CLI
-/// edits two files over two turns in the run's own folder; a rollback to before both, then Restore:
-/// each file exactly as it was. What it saw is written to `restore-live-<provider>.txt`.
 final class RestoreFilesLive: Storyline {
     override class var tags: Set<Tag> { [.live] }
     override class var variants: [Variant] { [.claude, .codex] }

@@ -1,23 +1,15 @@
 import Foundation
 
-/// What Codex keeps about a sub-agent's thread besides its turns: the nickname and role it was
-/// given (`thread/read` without turns) and, from the end of its rollout, its last answer, the
-/// tokens it used and how long its last turn ran. Its instructions arrive encrypted (multi-agent
-/// v2), so they aren't here.
 public struct CodexAgentThread: Sendable {
     public var nickname: String?
     public var role: String?
-    /// Started with its parent's whole history (`fork_turns` "all": `forkedFromId` is set), or from
-    /// its brief alone; nil when the thread isn't a sub-agent's.
     public var forked: Bool?
     public var result: String?
     public var tokens: Int?
     public var duration: Duration?
-    /// Its rollout, where it was read from, and when that was last written.
     public var path: String?
     public var size: UInt64 = 0
     public var modified: Date?
-    /// How its last turn ended: nil while it runs (or the end isn't in the rollout's tail).
     public var lastEnd: End?
 
     public enum End: Sendable { case completed, aborted }
@@ -27,9 +19,6 @@ public struct CodexAgentThread: Sendable {
         self.role = role
     }
 
-    /// The last `task_complete` and `token_count` in the rollout's final 64 KB: both come at the
-    /// end of a finished turn, so the rest of the file is never read. The last turn's start or
-    /// end there says whether it still runs.
     public mutating func readOutcome(rollout path: String) {
         self.path = path
         guard let handle = FileHandle(forReadingAtPath: path) else { return }
@@ -66,8 +55,6 @@ public struct CodexAgentThread: Sendable {
         }
     }
 
-    /// What became of it as of `now`, for one another client runs: running while its last turn
-    /// hasn't ended and its rollout was written within `quiet`.
     public func outcome(at now: Date = Date(), quiet: TimeInterval = AgentOutcome.quietLimit) -> AgentOutcome {
         switch lastEnd {
         case .completed?: return .finished
@@ -80,7 +67,6 @@ public struct CodexAgentThread: Sendable {
 }
 
 extension CodexSession {
-    /// Sub-agent threads' nicknames, roles and outcomes so far, looked up together.
     public func agentThreads(_ ids: [String]) async -> [String: CodexAgentThread] {
         await withTaskGroup(of: (String, CodexAgentThread?).self) { group in
             for id in Set(ids) {
@@ -97,7 +83,6 @@ extension CodexSession {
         }
     }
 
-    /// Metadata only: no turns are read.
     private func agentThread(_ id: String) async -> (CodexAgentThread, String?)? {
         guard let thread = try? await threadInfo(id), thread["id"] != nil else { return nil }
         var info = CodexAgentThread(nickname: thread["agentNickname"]?.string, role: thread["agentRole"]?.string)
@@ -105,13 +90,11 @@ extension CodexSession {
         return (info, thread["path"]?.string)
     }
 
-    /// Whether a sub-agent's thread was forked from its parent's: nil for one that isn't a sub-agent's.
     public static func forked(_ thread: JSONValue) -> Bool? {
         guard thread["parentThreadId"]?.string != nil else { return nil }
         return thread["forkedFromId"]?.string != nil
     }
 
-    /// A sub-agent's thread, read for how it started (no turns, no rollout).
     public func agentForked(_ id: String) async -> Bool? {
         guard let thread = try? await threadInfo(id) else { return nil }
         return Self.forked(thread)

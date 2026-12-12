@@ -1,22 +1,14 @@
 import Foundation
 
-/// Model requests Kore's chats on a box made (link 1.5): the box forwards each request's tokens in
-/// its chat's events, and the Mac keeps them here, weighed, so Kore's share of the plan's limits
-/// counts the box's work as Kore's. The box keeps no record of its own. Each request once, keyed
-/// by its chat and its own id (copies of one keep the larger weight); a week is kept, in
-/// `usage/forwarded.json` next to the index.
 public struct ForwardedRequest: Codable, Sendable, Equatable {
     public var cli: String
-    /// The box's chat, as "<box>/<chat id>".
     public var chat: String
     public var request: String
     public var time: Date
     public var model: String
     public var agent: String?
     public var units: Double
-    /// The chat's title on the box when it was made, so the ledger names it with the box offline.
     public var title: String?
-    /// The box CLI's login (`PlanSnapshot.account`) when it was made; nil while unknown.
     public var account: String?
 
     public init(
@@ -36,15 +28,12 @@ public struct ForwardedRequest: Codable, Sendable, Equatable {
 
     var key: String { chat + "|" + request }
 
-    /// The box's alias, from "<box>/<chat id>".
     public var box: String { Self.box(chat) ?? chat }
 
     static func box(_ chat: String) -> String? { chat.firstIndex(of: "/").map { String(chat[..<$0]) } }
 }
 
 extension KoreUsage {
-    /// Notes a box chat's request, with the box CLI's login when it's known; a copy already
-    /// noted keeps the larger weight.
     public func forwarded(_ request: ForwardedRequest) {
         loadForwarded()
         var request = request
@@ -61,8 +50,6 @@ extension KoreUsage {
         saveForwarded()
     }
 
-    /// Who a box's CLI is signed in as (an email, as the box said it): requests noted from now
-    /// on carry it, and those noted before without one are taken as its.
     public func boxLogin(box: String, cli: String, email: String?) {
         guard let account = PlanSnapshot.account(email: email), boxLogins[box + "/" + cli] != account else { return }
         boxLogins[box + "/" + cli] = account
@@ -73,9 +60,6 @@ extension KoreUsage {
         saveForwarded()
     }
 
-    /// The box chats' requests for `cli` since `since`, as Kore's: those whose box CLI was
-    /// signed in to `account` (the plan reading's login). With either login unknown, as this
-    /// Mac's CLI on its own counts: only for the main login (`main`).
     func forwardedRequests(cli: String, since: Date, account: String? = nil, main: Bool = true) -> [UsageRequest] {
         loadForwarded()
         return forwardedRequests.values.filter { request in
@@ -87,7 +71,6 @@ extension KoreUsage {
         .map { UsageRequest(time: $0.time, chat: $0.chat, agent: $0.agent, folder: nil, model: $0.model, units: $0.units, kore: true) }
     }
 
-    /// Each box chat's alias and latest title, by its id in the ledger.
     func forwardedChats() -> [String: (box: String, title: String?)] {
         loadForwarded()
         var out: [String: (box: String, title: String?, at: Date)] = [:]
@@ -99,8 +82,6 @@ extension KoreUsage {
         return out.mapValues { ($0.box, $0.title) }
     }
 
-    /// A box's stores moved from `old` (its alias) to `new` (its KoreNet id): the requests kept
-    /// in memory and the logins known for it move too, so nothing writes the old key back.
     public func rekeyBox(from old: String, to new: String) {
         guard old != new else { return }
         loadForwarded()

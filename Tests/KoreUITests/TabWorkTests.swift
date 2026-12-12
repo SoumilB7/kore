@@ -20,8 +20,6 @@ struct TabWorkTests {
         ActiveCommand(id: id, kind: kind, title: id, startedAt: .now, owner: owner)
     }
 
-    /// bg-command-cue.html C: ">_" only while background commands run and the model is idle or
-    /// waits on an approval; the model at work (or offline mid-turn) keeps the spinner.
     @Test func kindMapsTheModelAndItsBackgroundCommands() {
         typealias K = TabWork.Kind
         func kind(_ working: Bool, _ network: Bool, _ approval: Bool, _ commands: Bool) -> K {
@@ -94,8 +92,6 @@ struct TabWorkTests {
         #expect(!TabWork.running(other))
     }
 
-    /// The title row's ">_ N" and the tab's ">_" read one count (owner, 2026-12-09: ">_ 1" over a
-    /// tab with its plain logo): a running command shows in both, an armed job in neither.
     @Test(arguments: ["claude", "codex"])
     func theTitleCountAndTheTabMarkAgree(_ provider: String) throws {
         let chat = try makeChat(provider)

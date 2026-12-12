@@ -7,9 +7,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// Claude's Full access over the link, on the Mac and on a box: the same words and level as
-/// Codex's, never raised into by a link, a phone or a box's client (they stop at Auto), lowered
-/// out of by any of them, and no Kore ask list in it.
 @MainActor
 @Suite("Claude's Full access over the link")
 struct ClaudeFullAccessLinkTests {
@@ -23,13 +20,10 @@ struct ClaudeFullAccessLinkTests {
         let facts = LinkSnapshot.facts(chat("auto"))
         #expect(facts.level == .auto && facts.modes[ClaudeModes.fullAccess] == .danger)
         let raise = LinkCommand.setMode(chatId: "x", modeId: ClaudeModes.fullAccess)
-        // A full grant, and a phone's fingerprint raise (sent as a full grant's setMode): up to Auto.
         #expect(LinkPolicy.check(raise, facts, control: .full) == .deny(.raiseMode, "The link can raise a chat's mode up to Auto."))
         #expect(LinkPolicy.check(raise, facts, control: .standard) == .deny(.raiseMode, "The link can only lower a chat's mode."))
         #expect(!LinkPolicy.allowedModes(facts, control: .full).contains(ClaudeModes.fullAccess))
-        // A box's client driving its chat (1.5 `chat.call`).
         #expect(LinkPolicy.check(ChatCommand.setMode(ClaudeModes.fullAccess), facts, control: .full) != .allow)
-        // A new box chat can't start in it.
         var levels: [String: ModeLevel] = [:]
         for mode in ProviderDescriptor.claude.modes { levels[mode.id] = HostMeta.level(mode) }
         #expect(LinkPolicy.checkBox(.chatNew, ControlArgs(provider: "claude", mode: ClaudeModes.fullAccess), nil, control: .full, levels: levels) != .allow)

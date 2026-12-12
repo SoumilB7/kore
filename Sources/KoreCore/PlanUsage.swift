@@ -1,14 +1,8 @@
 import Foundation
 
-/// The signed-in account and its plan's limits, as the CLI reports them: Claude's `get_usage`
-/// control request, Codex's `account/read` and `account/rateLimits/read`. The CLI makes the
-/// authenticated calls; Kore only reads what it answers. Both APIs are young, so parsing is
-/// lenient: a missing or unknown field leaves a row out and never fails the reading.
 public struct PlanReading: Sendable, Equatable, Codable {
     public var account: PlanAccount
-    /// Nil when the limits couldn't be read.
     public var limits: PlanLimits?
-    /// Why not, as the CLI said it, in one plain line; nil when it said nothing readable.
     public var reason: String?
 
     public init(account: PlanAccount, limits: PlanLimits?, reason: String? = nil) {
@@ -20,19 +14,15 @@ public struct PlanReading: Sendable, Equatable, Codable {
 
 public struct PlanAccount: Sendable, Equatable, Codable {
     public enum Access: Sendable, Equatable {
-        /// A subscription with plan limits.
         case plan
-        /// Billed per token (Console, API key, a cloud provider): no plan limits; how, in a line.
         case perToken(String)
         case signedOut
     }
 
-    /// "Claude Max", "ChatGPT Pro Lite".
     public var plan: String?
     public var email: String?
     public var organization: String?
     public var access: Access
-    /// Where the plan's usage is managed, in the browser.
     public var manage: URL?
 
     public init(plan: String? = nil, email: String? = nil, organization: String? = nil, access: Access, manage: URL? = nil) {
@@ -48,9 +38,7 @@ public struct PlanAccount: Sendable, Equatable, Codable {
 
 public struct PlanLimits: Sendable, Equatable, Codable {
     public var bars: [PlanLimit]
-    /// Information only, in order: extra usage, credits, resets.
     public var extras: [PlanExtra]
-    /// Full resets of the limits the account can use (Codex's reset credits); nil when it has none.
     public var resets: PlanResets?
 
     public init(bars: [PlanLimit], extras: [PlanExtra] = [], resets: PlanResets? = nil) {
@@ -60,12 +48,8 @@ public struct PlanLimits: Sendable, Equatable, Codable {
     }
 }
 
-/// The account's full resets (Codex's rate-limit reset credits): how many, and each one listed.
 public struct PlanResets: Sendable, Equatable, Codable {
     public var available: Int
-    /// Those listed as available or being used, the soonest to expire first and those that never
-    /// expire last; nil when Codex counted them without listing them, and then picks. The list
-    /// may stop short of `available`.
     public var credits: [PlanReset]?
 
     public init(available: Int, credits: [PlanReset]?) {
@@ -73,10 +57,8 @@ public struct PlanResets: Sendable, Equatable, Codable {
         self.credits = credits
     }
 
-    /// The one that expires soonest.
     public var next: PlanReset? { credits?.first }
 
-    /// How many are available beyond those listed.
     public var unlisted: Int {
         guard let credits else { return 0 }
         return max(available - credits.filter { !$0.redeeming }.count, 0)
@@ -84,14 +66,10 @@ public struct PlanResets: Sendable, Equatable, Codable {
 }
 
 public struct PlanReset: Sendable, Equatable, Codable {
-    /// Codex's opaque id for the credit.
     public let id: String
-    /// Its name ("Full reset"); nil when it has none.
     public let title: String?
     public let grantedAt: Date?
-    /// Nil: it never expires; `unreadable` when Codex sent a value Kore can't read.
     public let expiresAt: Date?
-    /// Being used (from another client): listed, but not offered.
     public let redeeming: Bool
 
     public init(id: String, title: String? = nil, grantedAt: Date? = nil, expiresAt: Date?, redeeming: Bool = false) {
@@ -102,19 +80,14 @@ public struct PlanReset: Sendable, Equatable, Codable {
         self.redeeming = redeeming
     }
 
-    /// An expiry Kore couldn't read: it sorts with those that never expire.
     public static let unreadable = Date.distantFuture
 }
 
-/// What using a full reset did, as Codex answers `account/rateLimitResetCredit/consume`.
 public enum PlanResetOutcome: Sendable, Equatable {
     case reset
-    /// Nothing was near a limit: the credit stays.
     case nothingToReset
     case noCredit
-    /// The credit was used meanwhile (another client, an earlier try).
     case alreadyRedeemed
-    /// An outcome newer than Kore.
     case other(String)
 
     public init(_ result: JSONValue) {
@@ -130,19 +103,11 @@ public enum PlanResetOutcome: Sendable, Equatable {
 
 public struct PlanLimit: Sendable, Equatable, Codable {
     public let title: String
-    /// Percent of the limit used, 0–100 (past 100 once over).
     public let used: Double
     public let resetsAt: Date?
-    /// How long its window is: it began at `resetsAt − window`. Nil when the CLI didn't say.
     public var window: TimeInterval?
-    /// What it's limited to: Claude's model for a model-scoped week ("Fable"), Codex's limit id
-    /// past its own; nil for the plan's plain limit.
     public var scope: String?
-    /// Claude's week as the plan splits it by surface (`seven_day_breakdown`), in points of it.
     public var surfaces: [PlanSurface]
-    /// A window that hasn't begun (Claude's session before its first message): 0%, no reset;
-    /// the row stays and says it starts with the next message. Optional on the wire: older
-    /// boxes and Macs leave it out.
     public var idle: Bool?
 
     public init(
@@ -159,11 +124,9 @@ public struct PlanLimit: Sendable, Equatable, Codable {
     }
 }
 
-/// "Credits 47,162"; a nil key for a value that reads alone ("2 full resets available").
 public struct PlanExtra: Sendable, Equatable, Codable {
     public let key: String?
     public let value: String
-    /// The count of full resets, which the popup offers to use.
     public let isResets: Bool
 
     public init(_ key: String?, _ value: String, isResets: Bool = false) {
@@ -173,23 +136,11 @@ public struct PlanExtra: Sendable, Equatable, Codable {
     }
 }
 
-// MARK: - Claude
-
 extension PlanReading {
     static let claudeUsage = URL(string: "https://claude.ai/settings/usage")
     static let claudeAdminUsage = URL(string: "https://claude.ai/admin-settings/usage")
 
-    /// From `initialize`'s `account` and `get_usage`'s answer: exactly the windows the answer
-    /// gives this account, labelled as the CLI's own panel labels them. Newer CLIs list them
-    /// (`rate_limits.limits`), and the list says which exist; the older fields fill in values
-    /// (and the week's split by surface). Without the list, each field with a utilization is a
-    /// row. Plans differ (an Ultra plan has no session), so no row comes from the plan's name.
-    ///
-    /// `hadSession`: whether this account has shown a session before (`PlanWindowBook`). Only
-    /// an answer without the list needs it: there `five_hour: null` is a session not begun for
-    /// an account that has one, and nothing for one that never has.
     public static func claude(account: JSONValue?, usage: JSONValue, hadSession: Bool? = nil, locale: Locale = .current) -> PlanReading {
-        // No login left (a refresh that failed drops it): signed out, not a per-token key.
         if LoginLapse.claudeAccount(account), usage["rate_limits_available"]?.bool != true {
             return PlanReading(account: .signedOut, limits: nil)
         }
@@ -210,16 +161,12 @@ extension PlanReading {
                 PlanLimit(
                     title: title, used: used, resetsAt: resets, window: hours * 3600, scope: scope,
                     surfaces: UsageAttribution.surfaces(breakdown, used: used),
-                    // Named with nothing used and no reset yet: it starts with the next message.
                     idle: hours == 5 && used == 0 && resets == nil ? true : nil))
         }
-        // A window with a utilization, else none (`JSONValue` takes `nil` as its own `.null`, so
-        // this never says nil through a literal).
         func measured(_ window: JSONValue?) -> JSONValue? {
             guard let window, window["utilization"]?.double != nil else { return Optional<JSONValue>.none }
             return window
         }
-        // A listed limit as a window: its percent (0 when it has none yet) and reset.
         func window(_ entry: JSONValue) -> JSONValue {
             .object(["utilization": .number(entry["percent"]?.double ?? 0), "resets_at": entry["resets_at"] ?? .null])
         }
@@ -263,17 +210,12 @@ extension PlanReading {
         entry["group"]?.string == "session" || (entry["kind"]?.string ?? "").hasPrefix("session")
     }
 
-    /// Whether `get_usage`'s answer says this account has a session window: true or false when
-    /// it says (the list, or a measured `five_hour`), nil when it can't tell (`five_hour: null`
-    /// without the list, an unavailable reading).
-    public static func claudeHasSession(_ usage: JSONValue) -> Bool? {
+    static func claudeHasSession(_ usage: JSONValue) -> Bool? {
         guard usage["rate_limits_available"]?.bool != false, let limits = usage["rate_limits"] else { return nil }
         if let listed = limits["limits"]?.array { return listed.contains(where: isSession) }
         return limits["five_hour"]?["utilization"]?.double != nil ? true : nil
     }
 
-    /// A window the answer names but hasn't measured: `null` itself, or one whose utilization is
-    /// `null`. Absent, or any other shape, isn't one.
     static func notBegun(_ window: JSONValue?) -> Bool {
         switch window {
         case .null?: true
@@ -282,13 +224,11 @@ extension PlanReading {
         }
     }
 
-    /// The account alone: `get_usage` failed, saying `reason`.
     public static func claude(account: JSONValue?, failure reason: String?) -> PlanReading {
         PlanReading(account: claudeAccount(account, subscription: nil), limits: nil, reason: plainReason(reason))
     }
 
-    /// Whether `initialize`'s account names anyone: logged out, it doesn't.
-    public static func claudeSignedIn(_ account: JSONValue?) -> Bool {
+    static func claudeSignedIn(_ account: JSONValue?) -> Bool {
         [account?["email"], account?["subscriptionType"], account?["organization"]].contains { !($0?.string ?? "").isEmpty }
     }
 
@@ -302,7 +242,6 @@ extension PlanReading {
             manage: admin ? claudeAdminUsage : claudeUsage)
     }
 
-    /// "Claude Max" as the CLI names it; a bare "max" becomes that too.
     public static func claudePlan(_ raw: String?) -> String? {
         guard let raw = nonEmpty(raw) else { return nil }
         let words = raw.split(whereSeparator: { $0 == " " || $0 == "_" }).map { $0.prefix(1).uppercased() + $0.dropFirst() }
@@ -327,8 +266,6 @@ extension PlanReading {
         }
     }
 
-    /// "On · $12.40 of $50 this month", while extra usage is on. Amounts are in cents (minor
-    /// units, `decimal_places` of them).
     static func extraUsage(_ extra: JSONValue?, locale: Locale) -> PlanExtra? {
         guard extra?["is_enabled"]?.bool == true else { return nil }
         let places = extra?["decimal_places"]?.int ?? 2
@@ -344,7 +281,6 @@ extension PlanReading {
         return PlanExtra("Extra usage", line)
     }
 
-    /// "$12.40", "$50": cents only when there are some.
     static func amount(_ value: Double, currency: String, locale: Locale) -> String {
         let whole = value.rounded() == value
         let format = FloatingPointFormatStyle<Double>.Currency(code: currency, locale: locale)
@@ -353,13 +289,9 @@ extension PlanReading {
     }
 }
 
-// MARK: - Codex
-
 extension PlanReading {
     static let codexUsage = URL(string: "https://chatgpt.com/codex/settings/usage")
 
-    /// From `account/read`'s answer and `account/rateLimits/read`'s (nil when that failed,
-    /// saying `reason`). Each limit id's windows, Codex's own first; its credits and full resets.
     public static func codex(account: JSONValue, rateLimits: JSONValue?, failure reason: String? = nil, locale: Locale = .current)
         -> PlanReading
     {
@@ -415,8 +347,6 @@ extension PlanReading {
         return PlanLimits(bars: bars, extras: extras, resets: resets)
     }
 
-    /// The available count, and the credits listed as available or being used, the soonest to
-    /// expire first (one that never expires goes last). None listed reads as a count alone.
     static func codexResets(_ summary: JSONValue?) -> PlanResets? {
         guard let count = summary?["availableCount"]?.int, count > 0 else { return nil }
         let credits = (summary?["credits"]?.array ?? []).compactMap { credit -> PlanReset? in
@@ -430,7 +360,6 @@ extension PlanReading {
         return PlanResets(available: count, credits: credits.isEmpty ? nil : soonestFirst(credits))
     }
 
-    /// By expiry, those that never expire last; in Codex's order where they tie.
     static func soonestFirst(_ credits: [PlanReset]) -> [PlanReset] {
         credits.enumerated()
             .sorted { a, b in
@@ -440,7 +369,6 @@ extension PlanReading {
             .map(\.element)
     }
 
-    /// Codex's names for its windows; others from their length.
     static func windowLabel(_ minutes: Int?) -> String {
         guard let minutes, minutes > 0 else { return "Limit" }
         switch minutes {
@@ -455,7 +383,6 @@ extension PlanReading {
         }
     }
 
-    /// "ChatGPT Pro Lite" from `prolite`; "ChatGPT" when the plan isn't known.
     public static func codexPlan(_ raw: String?) -> String {
         let named: [String: String] = [
             "prolite": "Pro Lite", "promax": "Pro Max", "ent26": "Enterprise", "enterprise_cbp_automation": "Enterprise",
@@ -468,10 +395,7 @@ extension PlanReading {
     }
 }
 
-// MARK: - Shared
-
 extension PlanReading {
-    /// An ISO 8601 string (fractions of a second to any length) or seconds since 1970.
     static func date(_ value: JSONValue?) -> Date? {
         if let seconds = value?.double { return Date(timeIntervalSince1970: seconds) }
         guard let text = value?.string else { return nil }
@@ -480,7 +404,6 @@ extension PlanReading {
         return formatter.date(from: text.replacing(/\.\d+/, with: ""))
     }
 
-    /// The first line of a CLI's message, unless it's JSON or empty.
     static func plainReason(_ message: String?) -> String? {
         guard let line = message?.split(whereSeparator: \.isNewline).first?.trimmingCharacters(in: .whitespaces),
             !line.isEmpty, !line.hasPrefix("{"), !line.hasPrefix("[")
@@ -494,16 +417,9 @@ extension PlanReading {
     }
 }
 
-// MARK: - Reading
-
-/// One reading per call, from the chat's own CLI when it runs, else from a short-lived one that
-/// is sent nothing but the requests below and closed after.
 public enum PlanUsage {
-    /// How long a short-lived CLI may take to answer before it's closed.
     static let deadline: Duration = .seconds(30)
 
-    /// From a running Claude session (`get_usage`, without the behaviour breakdown). Throws
-    /// only when the session's process has gone.
     public static func claude(_ session: ClaudeSession, executable: URL? = nil) async throws -> PlanReading {
         let account = await session.capabilities["account"]
         do {
@@ -525,20 +441,16 @@ public enum PlanUsage {
         }
     }
 
-    /// The reading, with what this account's answers have said about its session
-    /// (`PlanWindowBook`): noted when this one says, asked when it can't tell.
     static func reading(account: JSONValue?, usage: JSONValue, accountFile: URL?, book: PlanWindowBook = .shared) -> PlanReading {
         let key = PlanWindowBook.key(accountFile: accountFile, email: account?["email"]?.string)
         if let key, let said = PlanReading.claudeHasSession(usage) { book.note(key, session: said) }
         return PlanReading.claude(account: account, usage: usage, hadSession: key.flatMap(book.hasSession))
     }
 
-    /// From a short-lived `claude -p` that is never sent a message.
     public static func claude(executable: URL? = nil) async throws -> PlanReading {
         try await claude(executable: executable, timeout: deadline)
     }
 
-    /// The deadline includes resolving and initializing the child, before a session is returned.
     static func claude(executable: URL?, timeout: Duration) async throws -> PlanReading {
         try await bounded(timeout) {
             let session = try await ClaudeSession.start(
@@ -553,20 +465,15 @@ public enum PlanUsage {
         }
     }
 
-    /// From a running Codex app-server. Read-only: `account/read` and `account/rateLimits/read`.
     public static func codex(_ server: CodexAppServer) async throws -> PlanReading {
         let replies = await server.requests([
             ("account/read", [:]),
-            // With the reset credits' details (a lookup of their own), so a reset can name the
-            // one to use.
             ("account/rateLimits/read", [:]),
         ])
         guard replies.count == 2 else { throw CodexAppServer.Failure.notRunning }
         return try codex(account: replies[0], rateLimits: replies[1])
     }
 
-    /// From `account/read`'s and `account/rateLimits/read`'s answers. A lapsed login in either
-    /// (`LoginLapse`) is a signed-out CLI, never the CLI's sentence.
     static func codex(
         account accountReply: Result<JSONValue, any Error>, rateLimits: Result<JSONValue, any Error>, log: PlanSnapshotLog = .shared
     ) throws -> PlanReading {
@@ -585,7 +492,6 @@ public enum PlanUsage {
         }
     }
 
-    /// From a short-lived `codex app-server`.
     public static func codex(executable: URL? = nil) async throws -> PlanReading {
         try await codex(executable: executable, timeout: deadline)
     }
@@ -607,7 +513,7 @@ public enum PlanUsage {
         var errorDescription: String? { "Usage request timed out" }
     }
 
-    /// The losing task is cancelled and awaited: a timeout cannot leave a detached CLI behind.
+    // Cancel and await the losing task, or a timeout leaves a detached CLI running.
     private static func bounded<Value: Sendable>(
         _ timeout: Duration, operation: @escaping @Sendable () async throws -> Value
     ) async throws -> Value {
@@ -624,21 +530,17 @@ public enum PlanUsage {
         }
     }
 
-    /// `account/rateLimitResetCredit/consume`'s params: the attempt's key (the same on a retry of
-    /// that attempt, so a credit is never used twice), and the credit (nil: Codex picks).
-    public static func resetParams(credit: String?, attempt: UUID) -> JSONValue {
+    // Reuse the attempt key on retries so Codex never spends a reset credit twice.
+    static func resetParams(credit: String?, attempt: UUID) -> JSONValue {
         var params: [String: JSONValue] = ["idempotencyKey": .string(attempt.uuidString.lowercased())]
         if let credit { params["creditId"] = .string(credit) }
         return .object(params)
     }
 
-    /// Uses one full reset of the account's limits, through a running Codex app-server. Not
-    /// read-only: it spends the credit.
     public static func useReset(_ server: CodexAppServer, credit: String?, attempt: UUID) async throws -> PlanResetOutcome {
         PlanResetOutcome(try await server.request("account/rateLimitResetCredit/consume", resetParams(credit: credit, attempt: attempt)))
     }
 
-    /// The same through a short-lived `codex app-server`.
     public static func useReset(credit: String?, attempt: UUID, executable: URL? = nil) async throws -> PlanResetOutcome {
         let server = try await CodexAppServer.start(cwd: FileManager.default.homeDirectoryForCurrentUser, executable: executable)
         let deadline = Task {
@@ -652,7 +554,6 @@ public enum PlanUsage {
         return try await useReset(server, credit: credit, attempt: attempt)
     }
 
-    /// `initialize` names no account: logged out, or signed in another way (an API key).
     private static func claudeLoggedIn(_ executable: URL?) async -> Bool {
         (try? await ClaudeAuth.status(executable: executable).loggedIn) ?? true
     }

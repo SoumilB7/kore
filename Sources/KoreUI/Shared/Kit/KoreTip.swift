@@ -1,11 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Kore's own hover tip, in place of macOS's tooltip: one line or two on Kore's surface, below
-/// and right of the pointer, after the pointer rests on a view for a moment. One at a time; it
-/// goes at a press, a key, a scroll or the pointer leaving, and stays away while an option popup
-/// or a question (`KoreAsk`) is up. Nothing runs while no view is hovered: a view only notes the
-/// pointer coming and going.
 @MainActor @Observable
 package final class KoreTip {
     package static let shared = KoreTip()
@@ -15,17 +10,13 @@ package final class KoreTip {
     @ObservationIgnored private var owner: Int?
     @ObservationIgnored private var host: NSHostingView<TipBubble>?
     @ObservationIgnored private var monitor: Any?
-    /// A tip shown a moment ago: the next comes at once, as macOS's do along a toolbar.
     @ObservationIgnored private var warmUntil = Date.distantPast
     package static var delay: Duration = .milliseconds(700)
     static let warmFor: TimeInterval = 1.5
-    /// Storylines: the tip up now.
     package static var storyShown: String? { shared.text }
 
-    /// The text the pointer's view asked for (shown, or on its way).
     @ObservationIgnored private var wanted: String?
 
-    /// The pointer came onto the view with id `owner`.
     package func enter(_ text: String, owner: Int) {
         guard !text.isEmpty else { return }
         leave(owner: self.owner ?? owner)
@@ -39,7 +30,6 @@ package final class KoreTip {
         }
     }
 
-    /// The pointer left the view with id `owner` (or a later one took over).
     package func leave(owner: Int) {
         guard self.owner == owner else { return }
         pending?.cancel()
@@ -49,15 +39,12 @@ package final class KoreTip {
         hide()
     }
 
-    /// An AppKit view's tip for what's under the pointer now (a cut-off cell's whole text): the
-    /// same text keeps its tip, another starts anew, nil takes it away.
     func set(_ text: String?, owner: Int) {
         guard let text, !text.isEmpty else { return leave(owner: owner) }
         if self.owner == owner, wanted == text { return }
         enter(text, owner: owner)
     }
 
-    /// An id for an AppKit view's tips.
     static func owner(_ view: NSView) -> Int { -abs(ObjectIdentifier(view).hashValue) }
 
     package func hide() {
@@ -87,8 +74,6 @@ package final class KoreTip {
         }
     }
 
-    /// Storylines: the tip as the pointer resting at `point` (window coordinates) shows it, with
-    /// no real pointer moved. It goes as any tip does (`hide`).
     package func storyShow(_ text: String, at point: CGPoint, in window: NSWindow) {
         guard let content = window.contentView else { return }
         hide()
@@ -101,14 +86,12 @@ package final class KoreTip {
         self.host = host
     }
 
-    /// Below and right of the pointer (past the cursor's arrow), kept inside the window.
     static func place(size: CGSize, below pointer: CGPoint, in bounds: CGRect, flipped: Bool) -> CGRect {
         let room = bounds.insetBy(dx: Space.xs, dy: Space.xs)
         let width = min(size.width, room.width), height = min(size.height, room.height)
         let gap = Size.Tip.pointerGap
         var x = pointer.x
         var y = flipped ? pointer.y + gap : pointer.y - gap - height
-        // No room below: above the pointer instead.
         if flipped ? y + height > room.maxY : y < room.minY { y = flipped ? pointer.y - Space.xs - height : pointer.y + Space.xs }
         x = min(max(x, room.minX), room.maxX - width)
         y = min(max(y, room.minY), room.maxY - height)
@@ -121,7 +104,6 @@ package final class KoreTip {
     }
 }
 
-/// The tip itself: Kore's raised surface, its border, label text.
 struct TipBubble: View {
     let text: String
 
@@ -141,7 +123,6 @@ struct TipBubble: View {
     }
 }
 
-/// Notes the pointer on the view; the tip itself is `KoreTip`'s.
 private struct KoreTipModifier: ViewModifier {
     let text: String
     @StateObject private var id = Held(KoreTipModifier.next())
@@ -163,6 +144,5 @@ private struct KoreTipModifier: ViewModifier {
 }
 
 extension View {
-    /// Kore's hover tip (`KoreTip`), where macOS's `.help` was.
     func tip(_ text: String) -> some View { modifier(KoreTipModifier(text: text)) }
 }

@@ -7,8 +7,6 @@ import Testing
 import LinkProtocol
 @testable import src
 
-/// The same answer reads the same on the Mac's card, a phone's (the Mac's link) and a box's
-/// (kore-host's): the plan card, "Implement this plan?" and a question's Submit and Skip.
 @MainActor
 @Suite("Card words, Mac and link")
 struct CardWordsTests {

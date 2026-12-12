@@ -6,31 +6,23 @@ import UniformTypeIdentifiers
 #endif
 import KoreCore
 
-/// A video or audio file attached to a message, as the model is given it: no CLI reads one
-/// itself (Claude's, asked to read a screen recording by its path, hung mid-turn). A video goes
-/// as a few frames, about one every 3 s and at most `maxFrames`, scaled as any image is, with a
-/// line saying what they are; audio as the line alone.
+// Never hand video or audio paths to a CLI: Claude hung mid-turn trying to read a screen recording.
 package struct AttachedMedia: Sendable {
-    /// "[video: /path/clip.mov, 0:42, 8 frames]"; "[audio: /path/memo.m4a, 1:05]".
     package let note: String
-    /// The frames, as JPEG files in a folder of Kore's own (Codex takes images by path).
     package let frames: [URL]
 
-    package static let maxFrames = 8
-    package static let secondsPerFrame = 3.0
+    static let maxFrames = 8
+    static let secondsPerFrame = 3.0
 
-    /// Whether `url` is a video or audio file (by its type), and which.
     package static func kind(of url: URL) -> (video: Bool, audio: Bool) {
         #if canImport(AVFoundation)
         guard !url.hasDirectoryPath, let type = UTType(filenameExtension: url.pathExtension) else { return (false, false) }
         return (type.conforms(to: .movie), !type.conforms(to: .movie) && type.conforms(to: .audio))
         #else
-        // A box reads no media: video and audio go as files, by their path.
         return (false, false)
         #endif
     }
 
-    /// The media among `files`, read: nothing for the rest.
     package static func read(_ files: [Attachments.File]) async -> [URL: AttachedMedia] {
         var media: [URL: AttachedMedia] = [:]
         for file in files where file.kind == .other {
@@ -75,7 +67,6 @@ package struct AttachedMedia: Sendable {
         return AttachedMedia(note: parts.joined(separator: ", ") + "]", frames: frames)
     }
 
-    /// A frame as JPEG data, through ImageIO (what AppKit's bitmap encoder uses).
     package static func jpeg(_ image: CGImage, quality: Double) -> Data? {
         let out = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
@@ -88,7 +79,6 @@ package struct AttachedMedia: Sendable {
     }
     #endif
 
-    /// "0:42", "1:05:09".
     package static func clock(_ seconds: Double) -> String {
         let total = Int(seconds.rounded())
         let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)

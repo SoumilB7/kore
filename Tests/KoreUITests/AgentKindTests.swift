@@ -5,10 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A sub-agent's kind (fork or fresh) as each CLI says it, kept with the agent and shown as its
-/// hover line. Shapes from a gpt-6-luna probe (Codex 0.170, 2026-12-05): a `fork_turns: "all"`
-/// child's thread has `forkedFromId` (its parent), a `"none"` child's is null; both have
-/// `parentThreadId`. Live spawn items carry the resolved model either way.
 @MainActor
 @Suite("Sub-agent kind")
 struct AgentKindTests {
@@ -43,7 +39,6 @@ struct AgentKindTests {
         spawn("s1", "child-model", extra: #","model":"gpt-6-luna""#)
         spawn("s2", "child-effort", extra: #","reasoningEffort":"low""#)
         spawn("s3", "child-unsaid", extra: "")
-        // What luna sends: the resolved model, which a fork has too.
         ActiveCommandsTests.codex(
             t, "item/started",
             #"{"item":{"type":"subAgentActivity","id":"c1","kind":"started","agentThreadId":"child-activity","agentPath":"/root/reply_all","model":"gpt-6-luna","reasoningEffort":"high"}}"#)
@@ -58,7 +53,6 @@ struct AgentKindTests {
         func thread(_ json: String) throws -> JSONValue { try JSONValue.parse(Data(json.utf8)) }
         #expect(CodexSession.forked(try thread(#"{"id":"c","parentThreadId":"p","forkedFromId":"p"}"#)) == true)
         #expect(CodexSession.forked(try thread(#"{"id":"c","parentThreadId":"p","forkedFromId":null}"#)) == false)
-        // Not a sub-agent's thread (a chat forked by the user has forkedFromId too): no kind.
         #expect(CodexSession.forked(try thread(#"{"id":"c","parentThreadId":null,"forkedFromId":"p"}"#)) == nil)
     }
 

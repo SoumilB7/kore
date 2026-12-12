@@ -5,9 +5,7 @@ import CryptoKit
 import Crypto
 #endif
 
-/// Fields hashed together, each as a 4-byte big-endian length and its bytes, so no two field
-/// lists give the same input (`Tests/Fixtures/link/v2/bind.json` shows the bytes).
-package struct Prefixed: Sendable {
+struct Prefixed: Sendable {
     package private(set) var bytes = Data()
 
     package init() {}
@@ -20,22 +18,15 @@ package struct Prefixed: Sendable {
 
     package mutating func add(_ text: String) { add(Data(text.utf8)) }
 
-    /// A device id as its 16 bytes in RFC 4122 order.
     package mutating func add(_ id: UUID) { add(withUnsafeBytes(of: id.uuid) { Data($0) }) }
 
     package var sha256: Data { Data(SHA256.hash(data: bytes)) }
 }
 
-/// The session binding (phase 18 §1 "Handshake + identity"):
-/// `B = SHA256("kore-bind/2" | route | nonceS | nonceC | deviceC | deviceS | nodeKeyC | nodeKeyS)`.
-/// Both sides compute it from their own view (node keys from their own Status and the peer's
-/// WhoIs, never from the peer's claims) and sign it; any field the two views disagree on fails
-/// the proof.
 package struct Binding: Hashable, Sendable {
     package static let label = "kore-bind/2"
     package static let nonceSize = 32
 
-    /// How the two met: `tailnet` or `ssh` (whose node keys are both `"ssh"`).
     package var route: String
     package var nonceS: Data
     package var nonceC: Data
@@ -59,7 +50,6 @@ package struct Binding: Hashable, Sendable {
         self.nodeKeyS = nodeKeyS
     }
 
-    /// The hashed input.
     package var preimage: Data {
         var p = Prefixed()
         p.add(Self.label)
@@ -73,17 +63,14 @@ package struct Binding: Hashable, Sendable {
         return p.bytes
     }
 
-    /// B.
     package var digest: Data { Data(SHA256.hash(data: preimage)) }
 
     package enum Route: String, Sendable, CaseIterable {
         case tailnet, ssh
-        /// The node key both sides put in B on this route when Tailscale isn't in the path.
         package static let sshNodeKey = "ssh"
     }
 }
 
-/// Fresh random bytes from the system's secure generator.
 package func secureRandom(_ count: Int) -> Data {
     var g = SystemRandomNumberGenerator()
     return Data((0..<count).map { _ in UInt8.random(in: 0...255, using: &g) })

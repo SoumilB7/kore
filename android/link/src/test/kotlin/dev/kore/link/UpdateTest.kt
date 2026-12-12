@@ -53,7 +53,6 @@ class UpdateTest {
             { ReleaseManifest.verified(sums.toByteArray(), sig, other) },
             { ReleaseManifest.verified((sums + "x").toByteArray(), sig, pair.publicKey) },
             { ReleaseManifest.verified(sums.toByteArray(), sig.copyOf(63), pair.publicKey) },
-            // Kore's own key doesn't take a throwaway key's signature; a placeholder takes none.
             { ReleaseManifest.verified(sums.toByteArray(), sig) },
             { ReleaseManifest.verified(sums.toByteArray(), sig, KoreReleaseKey.key("PLACEHOLDER-x")) },
         )) {
@@ -67,14 +66,11 @@ class UpdateTest {
         val pin = ReleaseSigner.sha256(release)
         assertTrue(Regex("([0-9A-F]{2}:){31}[0-9A-F]{2}").matches(ReleaseSigner.RELEASE_SIGNER))
         assertTrue(ReleaseSigner.accepts(listOf(release), listOf(release), pin))
-        // A rotated key's lineage still holds the old certificate.
         assertTrue(ReleaseSigner.accepts(listOf(release), listOf(release, debug), pin))
-        // A debug-signed app takes no release APK (it's an uninstall and reinstall), nor the release app a debug APK.
         assertTrue(!ReleaseSigner.accepts(listOf(debug), listOf(release), pin))
         assertTrue(!ReleaseSigner.accepts(listOf(release), listOf(debug), pin))
         assertTrue(!ReleaseSigner.accepts(listOf(debug), listOf(debug), pin))
         assertTrue(!ReleaseSigner.accepts(emptyList(), listOf(release), pin))
-        // The pin is the one docs/android.md publishes.
         assertTrue(File(System.getProperty("kore.signerDoc")).readText().contains(ReleaseSigner.RELEASE_SIGNER))
     }
 
@@ -84,7 +80,6 @@ class UpdateTest {
         }
     }
 
-    /** Serves [apk] in ranges; [failAt] ranges (by start) fail once each, [dieAfter] pieces then everything fails. */
     private inner class Fetcher(val failAt: MutableSet<Long> = mutableSetOf(), var dieAfter: Int = Int.MAX_VALUE) : RangeFetcher {
         val asked = mutableListOf<Long>()
         override fun fetch(url: String, from: Long, to: Long, sink: (ByteArray, Int) -> Unit) {
@@ -109,7 +104,6 @@ class UpdateTest {
         val second = Fetcher(failAt = mutableSetOf(3L shl 20))
         val file = dl(second).run()
         assertArrayEquals(apk, file.readBytes())
-        // Only the missing pieces, the dropped one twice.
         assertEquals((0 until 5).map { it.toLong() shl 20 }.filter { it.toInt() / (1 shl 20) !in kept } .size + 1, second.asked.size)
         assertTrue(!File(dest.path + ".parts").exists())
     }

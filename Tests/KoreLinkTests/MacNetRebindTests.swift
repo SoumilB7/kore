@@ -7,13 +7,9 @@ import Testing
 
 @testable import KoreLink
 
-/// KoreNet off, then on again (or Kore restarting in one process): the new listener's bind can
-/// come while the old one's descriptors are still closing (their sources close them, on their own
-/// queue, later on a busy Mac). It waits for that close, then binds; it never shares the port.
 @Suite("mac net binds again", .serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct MacNetRebindTests {
-    /// A tailnet on 127.0.0.1 whose binds are real, on one fixed port.
     final class Local: Tailnet {
         let port: UInt16
         init() throws {
@@ -43,14 +39,12 @@ struct MacNetRebindTests {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mnr-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        // The wait's bound is not what's under test here: the close itself is.
         let bound = MacNet.closeWait
         MacNet.closeWait = 60
         defer { MacNet.closeWait = bound }
         let tailnet = try Local()
         let host = StubMacHost(folder: folder, tailnet: tailnet)
         defer { host.finish() }
-        // A phone allowed: the port is wanted.
         let pixel = Phone()
         try host.book.update { devices in
             devices.append(DeviceRecord(
@@ -64,13 +58,11 @@ struct MacNetRebindTests {
         first.refresh()
         await firstChanges.next { $0 == "listening" }
 
-        // Off, with its sources' queue held: the close of its descriptor waits, the port held.
         let queue = first.listenQueue
         queue.suspend()
         first.stop()
         #expect(throws: (any Error).self) { try Sockets.listenTCP("127.0.0.1", port: tailnet.port) }
 
-        // On again: its bind is refused while the old descriptor is open, and it waits for it.
         let secondChanges = Feed<String>()
         let second = listener(host, secondChanges)
         defer { second.stop() }
@@ -78,16 +70,12 @@ struct MacNetRebindTests {
         await secondChanges.next { $0 == "failed bind-EADDRINUSE" }
         #expect(!second.listening)
 
-        // The old close runs: the new listener binds, without a retry step.
         queue.resume()
         await secondChanges.next { $0 == "listening" }
         #expect(second.listening && !second.retrying)
-        // The port is the new listener's alone.
         #expect(throws: (any Error).self) { try Sockets.listenTCP("127.0.0.1", port: tailnet.port) }
     }
 
-    /// A listener replaced (its switch still on, as at a restart in one process) never binds
-    /// again, whatever asks it to look: the port can't be left held by one nobody stops.
     @Test func aRetiredListenerNeverTakesThePortAgain() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mnr-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

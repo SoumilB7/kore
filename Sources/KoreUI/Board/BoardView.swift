@@ -1,26 +1,20 @@
 import AppKit
+import KoreModel
 import src
 import SwiftUI
 
-/// A board tab: its sections and tiles at the frames `Board.solve` gives for the tab's size, in
-/// one ZStack of explicit frames (a resize is one layout pass), with the gutters on top. Gutters
-/// are always live, a tile moves by its header, and drop zones show only while something drags.
 struct BoardView: View {
     static let space = "board"
     let workspace: Workspace
     let tab: ChatTab
     let model: BoardModel
-    /// A gutter being dragged: the lengths it gives its split, and the tiles' frames from before
-    /// (full tiles keep theirs until the release, then lay out once).
     @StateObject private var gutterDrag = Local<GutterDragState?>(nil)
-    /// A grip being pulled apart: the room it opens, and the tiles' frames from before.
     @StateObject private var roomPull = Local<RoomPullState?>(nil)
     @StateObject private var tileDrag = Local<TileDragState?>(nil)
     @StateObject private var hovered = Local<UUID?>(nil)
     @StateObject private var keys = Held<Any?>(nil)
 
     var body: some View {
-        // The tab's size from its proposal, never from the layout it gets (that would only grow).
         GeometryReader { proxy in
             content(in: proxy.size)
                 .onChange(of: proxy.size, initial: true) { _, new in model.size = new }
@@ -56,7 +50,6 @@ struct BoardView: View {
         .clipped()
     }
 
-    /// The layout as it is, or as the gutter being dragged makes it.
     private var shownBoard: Board {
         guard let drag = gutterDrag.value else { return model.board }
         var board = model.board
@@ -64,7 +57,6 @@ struct BoardView: View {
         return board
     }
 
-    /// The tile a drag would land on: dimmed under the preview.
     private var dropTarget: UUID? { tileDrag.value?.preview?.target ?? model.incoming?.preview.target }
 
     private func layer(_ board: Board, _ frames: BoardFrames, live: Set<UUID>) -> some View {
@@ -124,10 +116,6 @@ struct BoardView: View {
             .storyMark(StoryID.Board.zoomed)
     }
 
-    // MARK: Gutters
-
-    /// A divider's drag: from its grip (a tile divider's middle) it pulls room apart, and a slot
-    /// opens once there's a tile's least; from anywhere else on it, it resizes.
     private func gutterGesture(_ gutter: BoardGutter, frames: BoardFrames) -> some Gesture {
         DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
             .onChanged { value in
@@ -161,10 +149,6 @@ struct BoardView: View {
             }
     }
 
-    // MARK: Moving tiles
-
-    /// A tile's header drags it: onto another tile's edge (a split), its middle (a swap), a
-    /// section (into it), the tab's edge (a new section) or the strip (its own tab again).
     private func tileGesture(_ tile: UUID, frames: BoardFrames) -> AnyGesture<DragGesture.Value> {
         AnyGesture(
             DragGesture(minimumDistance: Size.tabDragStart, coordinateSpace: .named(Self.space))
@@ -173,7 +157,6 @@ struct BoardView: View {
                     if point.y < 0 {
                         tileDrag.value = TileDragState(tile: tile, drop: nil, strip: true, preview: nil)
                     } else if let (drop, zone) = frames.drop(at: point, moving: tile) {
-                        // The would-be board is solved once per zone, not per pointer move.
                         guard tileDrag.value?.drop != drop || tileDrag.value?.strip == true else { return }
                         let preview = model.board.preview(drop, zone: zone, moving: tile, isSlot: model.isSlot, in: model.size)
                         tileDrag.value = TileDragState(tile: tile, drop: drop, strip: false, preview: preview)
@@ -196,14 +179,11 @@ struct BoardView: View {
         AnyGesture(
             DragGesture(minimumDistance: Size.tabDragStart, coordinateSpace: .named(Self.space))
                 .onEnded { value in
-                    // A section's header dropped on another section merges it there.
                     let frames = model.board.solve(in: model.size)
                     guard let target = frames.sections.first(where: { $0.key != section.id && $0.value.contains(value.location) })?.key else { return }
                     model.edit { $0.mergeSection(section.id, into: target) }
                 })
     }
-
-    // MARK: Keys
 
     private func installKeys() {
         guard keys.value == nil else { return }
@@ -227,8 +207,6 @@ struct BoardView: View {
 }
 
 extension View {
-    /// At a rectangle of the board's space, by layout (not an offset), so its frame and hit area
-    /// are where it's drawn. Last: what's before it is the rectangle's.
     func place(_ rect: CGRect) -> some View {
         frame(width: rect.width, height: rect.height)
             .position(x: rect.midX, y: rect.midY)
@@ -250,17 +228,11 @@ struct RoomPullState: Equatable {
 struct TileDragState: Equatable {
     let tile: UUID
     var drop: BoardDrop?
-    /// Over the strip: it goes back to its own tab.
     var strip: Bool
     var preview: DropPreview?
 }
 
-// MARK: - Drops
-
 extension BoardFrames {
-    /// Where something dropped at `point` lands, and the zone that lights: the tab's outer edge
-    /// makes a new section there; a tile's outer ring splits it on its nearest side and its
-    /// middle swaps; elsewhere in a section, into it. Nil over the tile being moved.
     package func drop(at point: CGPoint, moving: UUID?) -> (BoardDrop, CGRect)? {
         let edge = Size.Board.tabEdge
         if point.x < edge { return (.newSection(.left), CGRect(x: 0, y: 0, width: edge, height: content.height)) }
@@ -280,9 +252,6 @@ extension BoardFrames {
         return nil
     }
 
-    /// A tile's side a point is nearest, or nil in its middle: the middle half each way (top and
-    /// bottom bands never under `dropBand`), and the ring around it cut by its diagonals, so top
-    /// and bottom are as easy to hit as left and right. A chip splits only sideways.
     package static func side(of point: CGPoint, in rect: CGRect) -> DropEdge? {
         let across = rect.width * Size.Board.dropEdge
         let down = max(rect.height * Size.Board.dropEdge, min(Size.Board.dropBand, rect.height / 2))
@@ -296,9 +265,6 @@ extension BoardFrames {
 }
 
 extension Board {
-    /// What a drop would make, without making it: one solve of the board as it would be. The
-    /// incoming chat's place, and the target tile's place after (nil when it leaves: a strip tab
-    /// on a tile's middle sends that tile's chat to the strip).
     package func preview(_ drop: BoardDrop, zone: CGRect, moving: UUID?, isSlot: (UUID) -> Bool, in size: CGSize) -> DropPreview {
         let now = solve(in: size)
         switch drop {
@@ -319,21 +285,14 @@ extension Board {
     }
 }
 
-/// A drop's ghost of the result, drawn over the board while something drags (option A of
-/// board-tiling-add.html): nothing under it moves.
 package struct DropPreview: Equatable, Sendable {
     package var drop: BoardDrop
-    /// Where the dragged chat would be: filled and named.
     package var incoming: CGRect
-    /// The tile it lands on (dimmed), and that tile's place after: outlined and named.
     package var target: UUID?
-    package var targetPlace: CGRect?
-    /// A tile whose chat would go to the strip: its ghost tab shows there.
+    var targetPlace: CGRect?
     package var displaced: UUID?
 }
 
-/// The ghost of the result: the incoming chat's place filled with its mark and name, the
-/// target's place after outlined with its name, the target's content dimmed.
 private struct DropPreviewView: View {
     let preview: DropPreview
     let incoming: Chat?
@@ -367,18 +326,11 @@ private struct DropPreviewView: View {
     }
 }
 
-// MARK: - Gutters
-
-/// A boundary: the gap between tiles with 4pt into each tile's edge (16pt), or a section line
-/// with 4pt either side. Under the pointer: the resize cursor, its hairline lit, and on a tile
-/// divider a grip at its middle that opens room (its own cursor). Nothing grows or moves.
-/// Double-click makes its two sides equal.
 private struct BoardGutterView<G: Gesture>: View {
     let gutter: BoardGutter
     let hot: Bool
     let gesture: G
     let equalise: () -> Void
-    /// The drag's end never reached it (`SashDragWatch`): back to before it.
     let cut: @MainActor () -> Void
     @StateObject private var over = Local<Part?>(nil)
     @StateObject private var watch = SashDragWatch()
@@ -399,7 +351,6 @@ private struct BoardGutterView<G: Gesture>: View {
                 .fill(hot || over.value != nil ? Theme.Board.gutterHot : .clear)
                 .frame(width: row ? Stroke.hairline : nil, height: row ? nil : Stroke.hairline)
             if gripped {
-                // Drawn only: the gutter's one drag tells the grip from the line by where it starts.
                 RoundedRectangle(cornerRadius: grip.width / 2)
                     .fill(over.value == .grip || hot ? Theme.Board.gripHot : over.value == .line ? Theme.Board.grip : .clear)
                     .frame(width: row ? grip.width : grip.height, height: row ? grip.height : grip.width)
@@ -409,12 +360,10 @@ private struct BoardGutterView<G: Gesture>: View {
             }
         }
         .pointerStyle(cursor)
-        // Inside the hover: however far the pointer outruns the line, it never left the gutter.
         .overlay { if hot { SashDragCursor(style: cursor) } }
         .onContinuousHover { phase in
             switch phase {
             case .active(let point):
-                // A drag keeps the part it started on.
                 guard !hot else { return }
                 let part: Part = gripped && gutter.grip.contains(CGPoint(x: rect.minX + point.x, y: rect.minY + point.y)) ? .grip : .line
                 guard part != over.value else { return }
@@ -443,7 +392,6 @@ private struct BoardGutterView<G: Gesture>: View {
     }
 }
 
-/// The grip's cursor: arrows apart from a line, white with a dark edge as the system's are.
 @MainActor
 enum BoardCursor {
     static let row = make("arrow.left.and.line.vertical.and.arrow.right", fallback: .columnResize)
@@ -472,8 +420,6 @@ enum BoardCursor {
     }
 }
 
-/// The room a pulled grip opens: a dashed outline, accent once letting go makes it a slot, and
-/// the drag label reading Room.
 private struct RoomView: View {
     let pull: RoomPull
 
@@ -492,7 +438,6 @@ private struct RoomView: View {
     }
 }
 
-/// While a gutter drags: the snap point it pulled to, as a small label by it.
 private struct SnapTicks: View {
     let gutter: BoardGutter
     let lengths: [CGFloat]
@@ -507,8 +452,6 @@ private struct SnapTicks: View {
         }
     }
 
-    /// On a tile divider, what the chat it shrinks turns into (Full, Card, Chip), with the share
-    /// it pulled to; between sections, the snap alone.
     private var label: String? {
         let share: String? = if case .share(let name) = snap { name } else { nil }
         guard gutter.id.section != nil else {
@@ -524,7 +467,6 @@ private struct SnapTicks: View {
     }
 }
 
-/// A drag's small accent label on the board's ground.
 private struct DragLabel: View {
     let text: String
     let at: CGPoint
@@ -540,5 +482,4 @@ private struct DragLabel: View {
             .allowsHitTesting(false)
     }
 }
-
 

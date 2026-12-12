@@ -1,9 +1,5 @@
 import AppKit
 
-/// The navigation bench's scrolling (phase 11 research-harness.md §2): finds the transcript's
-/// scroll view and moves it at a set speed, a frame at a time, checking it really moved.
-/// `clip` moves the clip view; `event` sends pixel scroll-wheel events, with phases and
-/// momentum, to the scroll view itself.
 @MainActor
 package enum DevScroller {
     enum Mode: String {
@@ -16,8 +12,6 @@ package enum DevScroller {
         var valid = false
     }
 
-    /// The scroll view under the middle of the chat area: the transcript, not the explorer or
-    /// a code block inside it (a nested scroll view is skipped for its larger ancestor).
     package static func transcript(in window: NSWindow) -> NSScrollView? {
         guard let content = window.contentView else { return nil }
         let middle = NSPoint(x: content.bounds.midX + content.bounds.width * 0.1, y: content.bounds.midY)
@@ -44,7 +38,6 @@ package enum DevScroller {
         return best
     }
 
-    /// The offset measured from the top, whichever way the document is flipped.
     static func offset(_ scroll: NSScrollView) -> CGFloat {
         let clip = scroll.contentView
         guard let document = scroll.documentView else { return 0 }
@@ -59,15 +52,11 @@ package enum DevScroller {
         let clip = scroll.contentView
         guard let document = scroll.documentView else { return }
         let y = document.isFlipped ? value : document.frame.height - clip.bounds.height - value
-        // The bench's move stands in for the reader's (the scroll bar dragged): counted as theirs.
         ScrollShift.readerMoved(scroll)
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
         scroll.reflectScrolledClipView(clip)
     }
 
-    /// Scrolls to the top (`toTop`) or bottom at `speed` px/s. Lazy content growing as it goes
-    /// is followed; it ends at the edge, after `limit` px, after 30 moves in a row that don't
-    /// move it, or at three times the time the distance should take.
     static func run(_ scroll: NSScrollView, toTop: Bool, speed: Double, mode: Mode, limit: Double = .infinity) async -> Result {
         var result = Result()
         let start = offset(scroll)
@@ -86,7 +75,6 @@ package enum DevScroller {
             let edge = toTop ? 0 : maxOffset(scroll)
             if abs(before - edge) < 0.5 {
                 stuckFrames += 1
-                // At the edge for a few frames with nothing more loading: done.
                 if stuckFrames > 6 { break }
                 continue
             }
@@ -105,17 +93,15 @@ package enum DevScroller {
         }
         if mode == .event { send(scroll, deltaY: 0, phase: .ended) }
         result.movedPX = abs(offset(scroll) - start)
-        // An unmoved scroll never passes: it must cover what was asked, or reach the edge.
         let edge = toTop ? 0 : maxOffset(scroll)
         result.valid = result.movedPX > 0 && (result.movedPX >= min(limit, result.requestedPX) * 0.99 || abs(offset(scroll) - edge) < 1)
         return result
     }
 
-    /// A fling: a short push, then momentum decaying the way a trackpad's does.
     static func fling(_ scroll: NSScrollView, distance: Double, up: Bool) async -> Result {
         var result = Result()
         let start = offset(scroll)
-        var velocity = distance * 2.5  // px/s; decays to ~0 over ~1.2 s, covering about `distance`
+        var velocity = distance * 2.5
         var last = CACurrentMediaTime()
         while velocity > 20 {
             try? await Task.sleep(for: .milliseconds(8))

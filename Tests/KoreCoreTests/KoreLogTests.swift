@@ -3,11 +3,7 @@ import Testing
 
 @testable import KoreCore
 
-/// One line shape for every log: the format and its escaping, levels, the throttle on a clock
-/// moved by hand, what a line may say (the key allowlist, paths, emails, tokens), and the folder
-/// kept within its week and cap whenever a log moves aside.
 struct KoreLogTests {
-    /// A clock the test moves.
     final class Clock: @unchecked Sendable {
         private let lock = NSLock()
         private var now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -25,8 +21,6 @@ struct KoreLogTests {
         ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 
-    // MARK: The line
-
     @Test func aLineIsTimeLevelEventAndFieldsWithBackslashEscapes() throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -41,7 +35,6 @@ struct KoreLogTests {
         #expect(KoreLog.value("tab\there") == #""tab here""#)
     }
 
-    /// Read back, a line is its time and body, past the level; a line from before levels too.
     @Test func aLineSplitsIntoTimeAndBodyInEitherShape() {
         let now = KoreLog.split("2027-01-15T08:00:00.000Z info started cli=claude chat=a")
         #expect(now.map { [String($0.stamp), String($0.body)] } == ["2027-01-15T08:00:00.000Z", "started cli=claude chat=a"])
@@ -50,8 +43,6 @@ struct KoreLogTests {
         #expect(KoreLog.split("2027-01-15T08:00:00.000Z started cli=claude") == nil)
         #expect(KoreLog.split("nothing") == nil)
     }
-
-    // MARK: Levels
 
     @Test func levelsBelowTheLogsAreLeftOut() throws {
         let folder = try scratch()
@@ -69,8 +60,6 @@ struct KoreLogTests {
         #expect(KoreLog.Level.debug < .info && KoreLog.Level.warn < .error)
     }
 
-    // MARK: Throttling
-
     @Test func aNoisyEventIsOneLinePerTenSecondsWithItsCount() throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -82,7 +71,6 @@ struct KoreLogTests {
             clock.advance(0.2)
             log.throttled("window-occlusion", ["visible": "yes"])
         }
-        // Another event isn't held by this one's window.
         log.throttled("screens-changed")
         clock.advance(10)
         log.throttled("window-occlusion", ["visible": "no"])
@@ -90,7 +78,6 @@ struct KoreLogTests {
         let bodies = lines(url).map { $0.split(separator: " ").dropFirst(2).joined(separator: " ") }
         #expect(bodies == ["window-occlusion visible=no n=1", "screens-changed n=1", "window-occlusion visible=no n=41"])
 
-        // The count itself: what was held back since the last line, this one too.
         var throttle = LogThrottle()
         let start = Date()
         #expect(throttle.pass("a", at: start, every: 10) == 1)
@@ -110,8 +97,6 @@ struct KoreLogTests {
         log.sync()
         #expect(lines(url).map { $0.split(separator: " ").dropFirst().joined(separator: " ") } == Array(repeating: "debug screens-changed", count: 3))
     }
-
-    // MARK: What a line may say
 
     @Test func onlyAllowedKeysGoInAndTitlesAndDetailsDont() {
         let safe = KoreLog.safe(["cli": "claude", "name": "Scout the secret plan", "detail": "moving the link", "agent": "toolu_1", "prompt": "hi"])
@@ -138,8 +123,6 @@ struct KoreLogTests {
         #expect(safe[1].1 == "token [redacted]")
     }
 
-    // MARK: The folder
-
     @Test func movingAsidePrunesTheFolderButNeverALiveLog() throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -149,7 +132,6 @@ struct KoreLogTests {
             try Data(repeating: 0x61, count: bytes).write(to: url)
             try FileManager.default.setAttributes([.creationDate: modified, .modificationDate: modified], ofItemAtPath: url.path)
         }
-        // Moved aside 8 days ago: goes. A retired log: goes. Another live log begun long ago: stays.
         try make("agents.log.1", bytes: 100, modified: now - 8 * 86400)
         try make("relay.log", bytes: 100, modified: now)
         try make("sessions.log", bytes: 100, modified: now - 9 * 86400)
@@ -161,7 +143,6 @@ struct KoreLogTests {
         log.sync()
         #expect(Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["ui.log", "ui.log.1", "sessions.log"])
 
-        // A log of its own outside Kore's folder (`prunes` false) leaves that folder be.
         let other = try scratch()
         defer { try? FileManager.default.removeItem(at: other) }
         let old = other.appendingPathComponent("other.log.1")

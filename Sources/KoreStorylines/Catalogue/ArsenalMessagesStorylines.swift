@@ -3,14 +3,8 @@ import KoreCore
 import KoreLink
 import KoreUI
 import src
+import KoreModel
 
-// Messages from other chats (arsenal-messages.html, the owner via Kore-main, 2026-12-02): an
-// orchestrator's ask is a message box with its sender's tag; a report is never a message while
-// its parent works: it rides in on the parent's next Kore tool answer as a whisper on the
-// timeline, or wakes an idle parent once, its reports one group. The record keeps both across
-// a restart.
-
-/// a's chat at a socket of this run's, Arsenal at Workspace, in a mode that opens chats of its CLI.
 @MainActor
 private func messagesCast(_ story: StoryContext, directory: URL, codex: Bool) throws {
     let cast = AgentCast.of(story)
@@ -27,18 +21,15 @@ private func messagesCast(_ story: StoryContext, directory: URL, codex: Bool) th
 @MainActor
 private func short(_ chat: Chat) -> String { chat.shortID }
 
-/// The open chat with that short id, in any window.
 @MainActor
 private func chat(_ story: StoryContext, _ id: String) -> Chat? {
     story.app.workspace?.tabs.compactMap(\.chat).first { short($0) == id }
 }
 
-/// A helper's one turn: it works until let go (`release`), then answers `last` and ends.
 private func held(_ last: String) -> CLIScript {
     CLIScript(turns: [[.startTurn, .wait(.release)] + Beat.answer(last) + [.finishTurn(.completed)]])
 }
 
-/// Lets each named helper's scripted turn go on, all at once.
 @MainActor
 private func letGo(_ ids: [String], _ story: StoryContext) throws {
     for id in ids {
@@ -49,7 +40,6 @@ private func letGo(_ ids: [String], _ story: StoryContext) throws {
     }
 }
 
-/// kore_new_chat, silent, with `text`: the new chat's short id kept.
 private func helper(_ made: ArsenalTabGroups.Made, _ text: String) -> ArsenalTabGroups.MCP {
     ArsenalTabGroups.MCP(what: "a helper: \(text)", lines: { [ArsenalReach.call(2, "kore_new_chat", #"{"silent":true,"text":"\#(text)"}"#)] }) { replies, _ in
         guard let id = ArsenalTabGroups.data(replies[2])["short"] as? String else { return false }
@@ -58,7 +48,6 @@ private func helper(_ made: ArsenalTabGroups.Made, _ text: String) -> ArsenalTab
     }
 }
 
-/// A step made when it runs: its element ids name chats and rows made before it.
 private struct Later: Step {
     let label: String
     let make: @MainActor (StoryContext) throws -> any Step
@@ -67,16 +56,11 @@ private struct Later: Step {
     @MainActor func run(_ story: StoryContext) async throws { try await make(story).run(story) }
 }
 
-/// a's own messages, as its rows have them.
 @MainActor
 private func messages(_ chat: Chat) -> Int { chat.transcript.entries.count { $0.kind == .user } }
 
-/// An orchestrator's ask (1d, 1e): the helper's box carries a's tag, the "From a:" lead hidden
-/// there but sent whole; the helper's rail has it as a turn, ↑ recall doesn't. A click on the
-/// tag shows a.
 final class ArsenalSenderTag: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
-    // a's first turn, and the one its helper's report wakes.
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), CLIScript.reply("Noted.")]) }
 
     override func steps() -> [any Step] {
@@ -133,8 +117,6 @@ final class ArsenalSenderTag: ChatStoryline {
     }
 }
 
-/// A busy parent (1a): its helper's report makes no message; a's next Kore tool answer carries it
-/// (a field and a note), once; the whisper sits on a's running turn, where it came in.
 final class ArsenalReportBusy: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript {
@@ -162,7 +144,6 @@ final class ArsenalReportBusy: ChatStoryline {
                 return a.pendingReports.count == 1 && messages(a) == 2 && a.isBusy
             },
 
-            // a's next tool answer carries it; the one after doesn't.
             ArsenalTabGroups.MCP(what: "two kore_list_chats: the first carries the report", lines: {
                 [ArsenalReach.call(2, "kore_list_chats", "{}"), ArsenalReach.call(3, "kore_list_chats", "{}")]
             }) { replies, _ in
@@ -181,7 +162,6 @@ final class ArsenalReportBusy: ChatStoryline {
                     let work = entries.lastIndex(where: { $0.kind == .user && $0.text == "work" })
                 else { return false }
                 return !chip.wake && chip.short == made.ids.first && chip.place > work && chip.turn != nil
-                    // In the running turn (no row of its own yet), not the one “Ready.” ended.
                     && chip.turn != entries.first(where: { $0.kind == .answer })?.turn && a.isBusy
                     && messages(a) == 2 && a.pendingReports.isEmpty
             },
@@ -201,8 +181,6 @@ final class ArsenalReportBusy: ChatStoryline {
     }
 }
 
-/// An idle parent (1b): two reports that come together wake it once, one group of whispers; no
-/// new message box, header, rail tick or ↑ entry.
 final class ArsenalReportWake: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), CLIScript.reply("Both are done.")]) }
@@ -249,7 +227,6 @@ final class ArsenalReportWake: ChatStoryline {
     }
 }
 
-/// The outcomes' colours (1c): a helper waiting on a card is amber, one whose CLI ended red.
 final class ArsenalReportColours: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), CLIScript.reply("Noted.")]) }
@@ -287,8 +264,6 @@ final class ArsenalReportColours: ChatStoryline {
     }
 }
 
-/// After a restart (the tab closed and reopened from its session): a's whisper given on a tool
-/// answer and its wake are whispers still, in place; the helper's message keeps a's tag.
 final class ArsenalTagsRestart: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript {
@@ -336,7 +311,6 @@ final class ArsenalTagsRestart: ChatStoryline {
                 return true
             },
 
-            // a closed and reopened: its whispers back as whispers, in their places.
             Command(.closeTab),
             Command(.reopenClosedTab),
             Expect("a reopened: the same whispers", timeout: .seconds(15), found: { story in (try? shape(story.activeChat()).joined(separator: ", ")) ?? "" }) { story in
@@ -346,7 +320,6 @@ final class ArsenalTagsRestart: ChatStoryline {
             },
             Snapshot("reopened-whispers"),
 
-            // The helper closed and reopened: its tag back.
             Do("the first helper's tab in front") { story in
                 guard let w = story.app.workspace, let helper = chat(story, made.ids[0]), w.arsenalShow(helper) else { throw StoryFailure.other("couldn't show the helper") }
             },
@@ -360,15 +333,10 @@ final class ArsenalTagsRestart: ChatStoryline {
     }
 }
 
-/// A helper that ends its turn with work still running in the background (the owner via
-/// Kore-main, 2026-12-02): no whisper then; its background shell ends, its CLI starts a turn for
-/// it, and that turn's end is the one report.
 final class ArsenalReportBackground: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), CLIScript.reply("Noted.")]) }
 
-    /// The helper's turn: a background shell started, "waiting", the turn ends; let go, the shell
-    /// ends and the CLI's own turn for it says the result.
     private static let helperScript = CLIScript(turns: [
         [.startTurn, .event(.commandStarted(ActiveCommand(id: "stories", kind: .shell, title: "storylines", startedAt: .now, owner: .main)))]
             + Beat.answer("Storylines queued, waiting.") + [.finishTurn(.completed), .wait(.release),
@@ -419,16 +387,12 @@ final class ArsenalReportBackground: ChatStoryline {
     }
 }
 
-/// A helper that stops on a card (the owner via Kore-main, 0.3.12): a hears "waiting on a card"
-/// once; the owner allows it, the helper finishes, and a hears that end too, with its last line.
 final class ArsenalReportAfterCard: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
-    // a's first turn, and one for each report's wake.
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), CLIScript.reply("Noted."), CLIScript.reply("Noted.")]) }
 
     private static let card = Approval(id: "push", title: "Allow git push to origin/next-0.3.12?", detail: nil, body: "git push", canAlwaysAllow: false, questions: [])
 
-    /// The helper's turn: the card; allowed, it pushes and ends.
     private static let helperScript = CLIScript(turns: [
         [.startTurn, .approval(card, allow: Beat.answer("Pushed to origin/next-0.3.12.") + [.finishTurn(.completed)], deny: [.finishTurn(.interrupted)])],
     ])
@@ -472,8 +436,6 @@ final class ArsenalReportAfterCard: ChatStoryline {
     }
 }
 
-/// Kore's queue (the owner, 2026-12-03): ⌘↩ while the chat works holds the message, shown queued;
-/// the tab closed mid-turn and reopened, the chat sends it as an ordinary message once it's idle.
 final class QueueKeyAcrossClose: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), [.startTurn, .wait(.interrupt), .finishTurn(.interrupted)]]) }
@@ -504,12 +466,10 @@ final class QueueKeyAcrossClose: ChatStoryline {
                 return ExpectElement(.id(StoryID.Composer.queued(row.entry.id)))
             },
             Snapshot("queued"),
-            // Another tab keeps the window open; the chat's tab closes mid-turn.
             Command(.newTab),
             Command(.previousTab),
             Expect("the chat's tab in front") { story in try story.activeChat() === kept.first },
             Command(.closeTab),
-            // Its turn runs: the tab asks "Stop turn?" first; Stop closes it.
             Later(label: "the close question's Stop") { story in
                 guard let tab = story.app.workspace?.activeTab else { throw StoryFailure.modelMissing("the tab") }
                 return Press(.id(StoryID.Tabs.tab(tab.id).part(.allow)))
@@ -532,9 +492,6 @@ final class QueueKeyAcrossClose: ChatStoryline {
     }
 }
 
-/// A chat's two ways to send another (the owner, 2026-12-03): `kore_send` queues by default,
-/// Kore holding it until the helper's work ends; `when: now` goes into its running turn at once.
-/// The note goes first, as its CLI takes it; the queued job after the work has ended.
 final class ArsenalSendQueueOrNow: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript {

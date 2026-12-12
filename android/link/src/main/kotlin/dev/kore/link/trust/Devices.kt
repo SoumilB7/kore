@@ -11,7 +11,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
-/** What a device is (phase 18 §1 "Trust"). */
 enum class NodeKind(val wire: String) {
     MAC("mac"), BOX("box"), PHONE("phone");
 
@@ -20,17 +19,11 @@ enum class NodeKind(val wire: String) {
     }
 }
 
-/**
- * Another device as this phone knows it: a Mac it pinned on first Allow, or a box from the
- * directory a Mac sent. The shape is `DeviceRecord`'s JSON (KoreTrust), dates as ISO 8601.
- */
 data class Device(
     val id: UUID,
     val name: String,
     val kind: NodeKind,
-    /** SPKI DER: the key its proofs are checked against. */
     val identityKey: ByteArray,
-    /** Its Tailscale node keys, newest last (at most 3). */
     val nodeKeys: List<String>,
     val fqdn: String,
     val abilities: List<String> = emptyList(),
@@ -39,23 +32,15 @@ data class Device(
     val tags: List<String> = emptyList(),
     val raiseKey: ByteArray? = null,
     val paused: Boolean = false,
-    /** This phone's own note, never on the wire: the Macs whose directories list this box. */
     val via: Set<UUID> = emptySet(),
-    /**
-     * A Mac's key is its Secure Enclave key (KoreTrust's `enclaveKey`): such a key never moves by a
-     * handover (R1-N1); null for a pin from before 0.3.12 (a file key then).
-     */
     val enclaveKey: Boolean? = null,
-    /** This phone's own note, never on the wire: when this Mac's key last changed (ms), for its line. */
     val keyChangedAt: Long? = null,
 ) {
-    /** `box-1.tail1234.ts.net.` → `box-1`. */
     val shortName: String get() = fqdn.substringBefore('.').ifEmpty { name }
 
     fun withNodeKey(key: String): Device =
         if (key in nodeKeys) this else copy(nodeKeys = (nodeKeys + key).takeLast(MAX_NODE_KEYS))
 
-    /** The record's JSON; [local] adds this phone's own [via] (the book on disk). */
     fun toJson(local: Boolean = false): JsonObject = buildJsonObject {
         put("id", id.toString().uppercase())
         put("name", name)
@@ -80,7 +65,6 @@ data class Device(
     companion object {
         const val MAX_NODE_KEYS = 3
 
-        /** A record off the wire; null when a field is missing or wrong. */
         fun fromJson(o: JsonObject): Device? = runCatching {
             Device(
                 id = UUID.fromString(o.s("id")!!),
@@ -106,11 +90,6 @@ data class Device(
     }
 }
 
-/**
- * The devices this phone knows, persisted by [save] (the app keeps it in its private files). A Mac
- * is pinned once, on its first welcome; boxes come from an owner Mac's directory. The Mac that
- * sent a directory is the only one whose later directories replace it.
- */
 class DeviceBook(initial: List<Device> = emptyList(), private val save: (List<Device>) -> Unit = {}) {
     private val devices = LinkedHashMap<UUID, Device>().apply { initial.forEach { put(it.id, it) } }
 
@@ -131,12 +110,6 @@ class DeviceBook(initial: List<Device> = emptyList(), private val save: (List<De
         save(emptyList())
     }
 
-    /**
-     * An owner Mac's directory, whole: every box and Mac it lists, except this phone itself. Records
-     * the phone already pinned keep their node keys (and a Mac's identity key never changes here).
-     * A box it no longer lists (removed, taken offline) goes, unless another Mac's directory still
-     * lists it; a box kept from before this note ([Device.via] empty) counts as this Mac's.
-     */
     @Synchronized fun applyDirectory(from: UUID, self: UUID, records: List<Device>) {
         val mac = devices[from] ?: return
         if (mac.kind != NodeKind.MAC) return

@@ -13,7 +13,6 @@ import src
 
 @testable import KoreUI
 
-/// Things that happen, awaited as they happen: each `next` takes the first one that matches.
 final class Feed<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [T] = []
@@ -47,9 +46,6 @@ final class Feed<T: Sendable>: @unchecked Sendable {
     }
 }
 
-/// The world's heartbeat: anything that happens anywhere (a dial, a journal line, an audit line,
-/// a link up or down, a phone's state) beats it. `quiet` returns true once nothing has beaten
-/// for `window`: the only wall-clock wait in the suite, and it ends early on any beat.
 final class Pulse: Sendable {
     private let state = Mutex<(beats: Int, waiter: CheckedContinuation<Void, Never>?)>((0, nil))
 
@@ -65,8 +61,6 @@ final class Pulse: Sendable {
 
     var beats: Int { state.withLock { $0.beats } }
 
-    /// Work handed off the main actor and not back yet (a listener's bind, a WhoIs): the world
-    /// isn't settled while any is under way.
     private let inflight = Mutex(0)
     var busy: Bool { inflight.withLock { $0 > 0 } }
     func began() { inflight.withLock { $0 += 1 } }
@@ -75,7 +69,6 @@ final class Pulse: Sendable {
         beat()
     }
 
-    /// Whether `window` went by without a beat.
     func quiet(_ window: Duration) async -> Bool {
         let before = beats
         let timer = Task {
@@ -101,8 +94,6 @@ final class Pulse: Sendable {
     }
 }
 
-/// Virtual time: every timer in the world (link backoffs, pings, a phone's retries, its Join
-/// knocking) sleeps on it, and only `advance` moves it.
 final class VirtualClock: Sendable {
     private struct Sleeper {
         var id: Int
@@ -119,13 +110,10 @@ final class VirtualClock: Sendable {
     var nowMS: Int64 { let n = now.components; return n.seconds * 1000 + n.attoseconds / 1_000_000_000_000_000 }
     var waiting: Int { held.withLock { $0.sleepers.count } }
 
-    var sleep: @Sendable (Duration) async -> Void { { [self] d in await self.wait(d) } }
-    /// A sleep its caller announced with `pulse.began()` before the task that sleeps ran: the
-    /// world counts as busy until it's on the clock, so time can't move past it first (a path
-    /// change's debounce, registered after time had jumped to the phone's next try, 846 s).
+    var sleep: nonisolated(nonsending) @Sendable (Duration) async -> Void { { [self] d in await self.wait(d) } }
     var announcedSleep: @Sendable (Duration) async -> Void { { [self] d in await self.wait(d, announced: true) } }
 
-    func wait(_ duration: Duration, announced: Bool = false) async {
+    nonisolated(nonsending) func wait(_ duration: Duration, announced: Bool = false) async {
         let id = held.withLock { h -> Int in
             h.next += 1
             return h.next
@@ -149,8 +137,6 @@ final class VirtualClock: Sendable {
         }
     }
 
-    /// Moves time on to the next timer's end (at most `limit` ahead); what ends then wakes. Nil
-    /// when nothing waits within it.
     @discardableResult
     func advanceToNext(limit: Duration) -> Duration? {
         let (due, step) = held.withLock { h -> ([CheckedContinuation<Void, Never>], Duration?) in
@@ -178,8 +164,6 @@ final class VirtualClock: Sendable {
     }
 }
 
-/// `kore-host attach --proto 2` in this process: the real `NetAttach` relay between the Mac's
-/// socket and the daemon's `net.sock`, as ssh would carry it.
 final class InProcessAttach: Sendable {
     let socket: URL
     let grant: Grant
@@ -208,8 +192,6 @@ final class InProcessAttach: Sendable {
     }
 }
 
-/// `ssh <alias> kore-host attach --as <grant>` (link 1.x, the legacy SSH link): a socket to the
-/// in-process daemon, the hello's proof filled in as `kore-host attach` fills it.
 final class DaemonTransport: HostTransport, @unchecked Sendable {
     let events: AsyncStream<TransportEvent>
     private let continuation: AsyncStream<TransportEvent>.Continuation
@@ -267,7 +249,6 @@ final class DaemonTransport: HostTransport, @unchecked Sendable {
     }
 }
 
-/// What a phone's feed on the Mac reads: no chats (the suite is about the net, not the chats).
 @MainActor
 final class EmptySource: LinkFeedSource {
     func chats() -> [String: Chat] { [:] }
@@ -276,8 +257,6 @@ final class EmptySource: LinkFeedSource {
     func extras(_ chats: [Chat]) -> LinkExtras { LinkExtras(mac: nil, clis: nil) }
 }
 
-/// Kore's windows and their chats in this process, as the app's feed reads them; no CLIs' extras
-/// (those read the machine's own accounts).
 @MainActor
 final class WindowsSource: LinkFeedSource {
     private let real = LinkSnapshotSource()
@@ -287,7 +266,6 @@ final class WindowsSource: LinkFeedSource {
     func extras(_ chats: [Chat]) -> LinkExtras { LinkExtras(mac: nil, clis: nil) }
 }
 
-/// A scratch folder short enough for Unix socket paths.
 func scratch(_ tag: String) -> URL {
     let url = URL(fileURLWithPath: "/tmp/kns-\(tag)-\(UUID().uuidString.prefix(6).lowercased())")
     try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

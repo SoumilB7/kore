@@ -8,29 +8,19 @@ import KoreLink
 import KoreUI
 import src
 
-// The agent channel checked whole (`z-docs/agent-protocol.md`): every read through the built
-// `kore` run the way an agent runs it, from inside a chat's process tree with that chat's pass,
-// and every refusal (switch, grants, identity, tier, rate), the audit lines, the ways it closes,
-// and `kore mcp`. `AgentChannelCost` measures what the channel costs while Kore runs.
-
-/// A tag for the agent channel's own runs (`--tag agent`), apart from the gate.
 extension Tag {
     static let agentChannel: Tag = "agent"
     static let agentCost: Tag = "agentcost"
     static let agentQuit: Tag = "agentquit"
 }
 
-/// The chats a storyline gave roles to (`a`, `b`, …), its followers, and what it put back at the
-/// end, pass or fail: no grant, the switch off, no socket folder.
 @MainActor
 final class AgentCast: StoryFinishing {
-    /// The second folder's path, for a run with a chat in another window.
     var otherFolder: String?
     var chats: [String: Chat] = [:]
     var followers: [String: KoreRun] = [:]
     var notes: [String] = []
     var directory: URL?
-    /// Keeps the host out of App Nap while it measures (a shown Kore window isn't napped).
     var activity: NSObjectProtocol?
 
     func chat(_ role: String) throws -> Chat {
@@ -41,7 +31,6 @@ final class AgentCast: StoryFinishing {
     func id(_ role: String) throws -> String { try chat(role).id.uuidString }
     func short(_ role: String) throws -> String { ShortID.of(try id(role)) }
 
-    /// `{a}` → chat a's short id, `{a.id}` → its id, `{a.title}` → its title, `{sock}` → the socket.
     func fill(_ text: String) throws -> String {
         var out = text.replacingOccurrences(of: "{sock}", with: AgentWatchReads.socketPath)
         if let otherFolder { out = out.replacingOccurrences(of: "{d.folder}", with: otherFolder) }
@@ -80,13 +69,9 @@ final class AgentCast: StoryFinishing {
     static func of(_ story: StoryContext) -> AgentCast { story.stash(AgentCast.self) { AgentCast() } }
 }
 
-/// Who runs `kore`.
 enum KoreCaller {
-    /// Outside every chat (a terminal), with no pass, or with chat `copied`'s pass.
     case outside(copied: String? = nil)
-    /// Under chat `role`'s CLI with its own pass.
     case chat(String)
-    /// Under chat `tree`'s CLI carrying chat `pass`'s pass (nil: none; "?": one Kore never made).
     case tree(String, pass: String?)
 
     var label: String {
@@ -109,7 +94,6 @@ enum KoreCaller {
     }
 }
 
-/// Runs `kore <arguments>` to its end as `caller` and checks its exit status and output.
 struct KoreAs: Step {
     let arguments: [String]
     let caller: KoreCaller
@@ -129,7 +113,6 @@ struct KoreAs: Step {
         self.check = check
     }
 
-    /// Exits 0 and prints every one of `expect` (placeholders filled).
     init(_ arguments: [String], _ caller: KoreCaller, _ what: String, expect: [String]) {
         self.init(arguments, caller, what) { status, out, story in
             let cast = AgentCast.of(story)
@@ -137,12 +120,10 @@ struct KoreAs: Step {
         }
     }
 
-    /// Exits `status` and says `says`.
     init(_ arguments: [String], _ caller: KoreCaller, _ what: String, status wanted: Int32, says: String) {
         self.init(arguments, caller, what) { status, out, _ in status == wanted && out.contains(says) }
     }
 
-    /// Exits 0 with one JSON object that `check` likes.
     static func json(_ arguments: [String], _ caller: KoreCaller, _ what: String, _ check: @escaping @MainActor ([String: Any], AgentCast) throws -> Bool) -> KoreAs {
         KoreAs(arguments + ["--json"], caller, what) { status, out, story in
             guard status == 0, let object = AgentJSON.objects(out).first else { return false }
@@ -167,8 +148,6 @@ struct KoreAs: Step {
     }
 }
 
-/// The agent channel's lines as they come: a hello (with the caller's pass), `lines`, and the
-/// welcome or bye plus `replies` lines back, through a bare socket (zsh's zsocket), as `caller`.
 struct RawLines: Step {
     let lines: [String]
     let replies: Int
@@ -200,7 +179,6 @@ struct RawLines: Step {
         for (( i = 0; i <= $1; i++ )); do IFS= read -r -t 5 -u $fd reply || break; print -r -- "$reply"; done
         """
 
-    /// A command line.
     static func cmd(_ id: String, _ name: String, _ args: String = "{}") -> String {
         "{\"type\":\"cmd\",\"id\":\"\(id)\",\"cmd\":\"\(name)\",\"args\":\(args)}"
     }
@@ -210,8 +188,6 @@ struct RawLines: Step {
         let script = story.outputs.appendingPathComponent("agent-raw.zsh")
         try Self.script.write(to: script, atomically: true, encoding: .utf8)
         let (pass, under) = try caller.resolve(cast)
-        // The socket this run's caller is told of, there before it connects; if not, where the
-        // channel is (a gate run saw it gone with no close said).
         guard AgentWatchReads.socketExists else {
             let channel = AgentChannel.current.map { "open at \($0.socketPath), \($0.connections) connected, its file \(FileManager.default.fileExists(atPath: $0.socketPath) ? "there" : "gone")" } ?? "none open"
             throw StoryFailure.expectation("\(what): no socket at \(AgentWatchReads.socketPath) (channel \(channel), grants wanted \(AgentGrants.wanted))")
@@ -239,7 +215,6 @@ enum AgentJSON {
     }
 }
 
-/// Starts `kore log -f` (or any long `kore`) as `caller`, kept as `name` until stopped or ended.
 struct StartFollower: Step {
     let name: String
     let arguments: [String]
@@ -258,13 +233,11 @@ struct StartFollower: Step {
         let run = KoreRun()
         try run.start(try arguments.map(cast.fill), pass: pass, under: under)
         cast.followers[name] = run
-        // Following once its first result is in.
         try await story.until("its first result") { !run.output.isEmpty || run.status != nil }
         guard run.status == nil else { throw StoryFailure.expectation("it ended at once: \(run.output.prefix(400))") }
     }
 }
 
-/// Checks what follower `name` printed (and whether it ended), waiting for it.
 struct Followed: Step {
     let name: String
     let what: String
@@ -290,7 +263,6 @@ struct Followed: Step {
     }
 }
 
-/// A chat by role: the next tab's (a new one unless it's the first), the variant's provider.
 struct CastChat: Step {
     let role: String
     let newTab: Bool
@@ -314,7 +286,6 @@ struct CastChat: Step {
     }
 }
 
-/// Sends to chat `role` (whichever tab is shown) and waits for it to show.
 struct SendTo: Step {
     let role: String
     let text: String
@@ -334,7 +305,6 @@ struct SendTo: Step {
     }
 }
 
-/// Waits for chat `role`'s nth finished turn.
 struct TurnsDone: Step {
     let role: String
     let n: Int
@@ -355,7 +325,6 @@ struct TurnsDone: Step {
     }
 }
 
-/// Answers chat `role`'s first card (allow).
 struct AllowIn: Step {
     let role: String
     var label: String { "allow \(role)'s card" }
@@ -369,7 +338,6 @@ struct AllowIn: Step {
     }
 }
 
-/// Waits a while (a rate limit's minute), with nothing else going on.
 struct MinuteWait: Step {
     let seconds: Int
     var label: String { "wait \(seconds) s" }
@@ -377,7 +345,6 @@ struct MinuteWait: Step {
     @MainActor func run(_ story: StoryContext) async throws { try await Task.sleep(for: .seconds(seconds)) }
 }
 
-/// The run's `ui.log` (`KORE_LOG_DIR`), every line written so far.
 @MainActor
 enum AgentAudit {
     static var url: URL? {
@@ -391,7 +358,6 @@ enum AgentAudit {
         return ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 
-    /// An agent line's event and fields.
     static func parse(_ line: String) -> (event: String, fields: [String: String])? {
         guard let body = KoreLog.split(Substring(line))?.body else { return nil }
         let words = body.split(separator: " ")
@@ -409,11 +375,6 @@ enum AgentAudit {
     }
 }
 
-// MARK: - Everything, scripted
-
-/// The agent channel end to end, both CLIs, through `kore` as an agent runs it. Chat a reads;
-/// b checks identity and the rate limit; c tries what Watch can't. Then each way the channel
-/// closes. Run with `KORE_LOG_DIR` set (the audit steps read `ui.log`).
 final class AgentChannelAll: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel] }
     static let first = "Say hello"
@@ -467,7 +428,6 @@ final class AgentChannelAll: ChatStoryline {
             CastChat("b"), CastChat("c"),
             SendTo("a", Self.first), TurnsDone("a", 1),
 
-            // 1. The switch off: nothing there, and `kore` says so at once.
             Do("grant a Read with the switch off") { story in AgentGrants.set(.watch, chat: try AgentCast.of(story).id("a")) },
             Expect("1. switch off: no channel, no socket, no folder") { _ in
                 AgentChannel.current == nil && !FileManager.default.fileExists(atPath: directory.path)
@@ -476,14 +436,12 @@ final class AgentChannelAll: ChatStoryline {
                 status == 5 && out.contains("agent control is off, so Arsenal is off for this chat") && (AgentCast.of(story).notes.last.map(Self.fast) ?? false)
             },
 
-            // 2. On, but no grant.
             Do("switch on, no grants") { _ in
                 AgentGrants.stopAll()
                 AgentGrants.setEnabled(true)
             },
             Expect("2. on with no grant: still no socket") { _ in AgentChannel.current == nil && !exists() },
 
-            // 3. Watch: every read, short and --json.
             Do("grant a Read") { story in AgentGrants.set(.watch, chat: try AgentCast.of(story).id("a")) },
             Expect("3. the socket 0600 in a 0700 folder", found: { _ in "socket \(mode(socket).map { String($0, radix: 8) } ?? "none"), folder \(mode(directory.path).map { String($0, radix: 8) } ?? "none")" }) { _ in
                 AgentChannel.current != nil && mode(socket) == 0o600 && mode(directory.path) == 0o700
@@ -529,7 +487,6 @@ final class AgentChannelAll: ChatStoryline {
             KoreAs.json(["history"], a, "history's data") { o, _ in o["folder"] as? String != nil && o["sessions"] is [Any] && o["more"] is Bool },
             KoreAs(["show", "nothing-like-this"], a, "no such chat: exit 1", status: 1, says: "No open chat matches"),
 
-            // A follow sees the next turns: a card, an answer, a streamed reply.
             Do("stream at 60 pieces a second") { _ in
                 ScriptedWorld.shared.rate = 60
                 for backend in ScriptedWorld.shared.backends { backend.rate = 60 }
@@ -559,9 +516,6 @@ final class AgentChannelAll: ChatStoryline {
             },
             Do("stop that turn") { story in try AgentCast.of(story).chat("a").storyStop() },
             TurnsDone("a", 3),
-            // 180 s, not 60: this turn's wait is slow in the test harness (`story.chatEvents` filters every
-            // event so far on each pass). It took 6.7 s run first, on Claude, and 38 s to over 60 s when
-            // Codex ran second in the same host; Codex alone took 6.4 s. Why second is slower isn't traced.
             SendTo("a", Self.fourth), TurnsDone("a", 4, timeout: .seconds(180)),
             Followed("text", "printed the streamed answer whole, once") { out, _, _ in
                 out.components(separatedBy: Self.long).count == 2 && out.hasSuffix("· idle\n")
@@ -577,7 +531,6 @@ final class AgentChannelAll: ChatStoryline {
             },
             Expect("no follower, the taps off") { _ in AgentChannel.current?.connections == 0 && !AgentTaps.on },
 
-            // 4. What Watch can't do, and nothing changes a grant.
             Do("grant c Read") { story in AgentGrants.set(.watch, chat: try AgentCast.of(story).id("c")) },
             RawLines(
                 Self.forbidden.enumerated().map { RawLines.cmd("f\($0.offset)", $0.element, "{\"chat\":\".\",\"tier\":\"full\",\"text\":\"hi\"}") }
@@ -585,7 +538,6 @@ final class AgentChannelAll: ChatStoryline {
                 replies: Self.forbidden.count + 1, c, "4. every higher-tier or control command refused", helloExtra: "\"tier\":\"full\""
             ) { replies, _ in
                 guard replies.first?["type"] as? String == "welcome", replies.first?["tier"] as? String == "watch", replies.count == Self.forbidden.count + 2 else { return false }
-                // Own's commands are there, above Watch; the rest aren't Kore's.
                 let refused = zip(Self.forbidden, replies.dropFirst().dropLast())
                 return refused.allSatisfy { name, reply in
                     reply["ok"] as? Bool == false
@@ -599,7 +551,6 @@ final class AgentChannelAll: ChatStoryline {
                     && AgentGrants.tier(chat: cast.id("c")) == .watch && AgentGrants.external == .off && AgentGrants.tiers.count == 2
             },
 
-            // 5. Who is calling.
             KoreAs(["whoami"], .tree("a", pass: "?"), "5. a made-up pass in a's tree: mismatch", status: 5, says: "doesn't match"),
             KoreAs(["whoami"], .tree("a", pass: nil), "5. no pass in a's tree: mismatch", status: 5, says: "doesn't match"),
             KoreAs(["whoami"], .tree("b", pass: "a"), "5. a's pass in b's tree: mismatch", status: 5, says: "doesn't match"),
@@ -610,8 +561,6 @@ final class AgentChannelAll: ChatStoryline {
             Do("an isolated shell for the terminal") { try $0.app.workspace?.storyPrepareTerminals() },
             Key(.ctrl("`")),
             Expect("a shell") { $0.app.workspace?.storyTerminal.focused == true },
-            // Its prompt drawn: typing that comes before its line editor is up can be dropped as it
-            // sets the terminal up (a busy Mac starts a shell later than the terminal shows).
             Expect("the shell's prompt") { $0.app.workspace?.storyTerminal.text.contains("ready>") == true },
             TypeText("KORE_AGENT_SOCKET='\(socket)' '\(KoreRun.binary.path)' whoami > \(term) 2>&1; echo exit=$? >> \(term)"), Key(.returnKey),
             Expect("5. Kore's terminal is outside: refused while outsiders are off", timeout: .seconds(10)) { story in
@@ -627,7 +576,6 @@ final class AgentChannelAll: ChatStoryline {
             Do("outsiders off again") { _ in AgentGrants.setExternal(.off) },
             Key(.ctrl("`")),
 
-            // 6. 30 a minute, then the next minute.
             Do("grant b Read") { story in AgentGrants.set(.watch, chat: try AgentCast.of(story).id("b")) },
             Do("mark the audit") { _ in auditMark = try AgentAudit.commands().count },
             RawLines((1...31).map { RawLines.cmd("r\($0)", "agent.whoami") }, replies: 31, b, "6. 30 served, the 31st refused") { replies, _ in
@@ -646,7 +594,6 @@ final class AgentChannelAll: ChatStoryline {
             MinuteWait(seconds: 61),
             KoreAs(["whoami"], b, "6. a minute on, b is served again", expect: ["chat {b}"]),
 
-            // 9. `kore mcp`.
             KoreAs(
                 ["mcp"], a, "9. initialize, every tool, each read tool once, Workspace's refused at Read",
                 input: [
@@ -698,7 +645,6 @@ final class AgentChannelAll: ChatStoryline {
                     && AgentJSON.path(replies.last, "result", "isError") as? Bool == true
             },
 
-            // 7. The audit: one line a command, ids only.
             Do("mark the audit") { _ in auditMark = try AgentAudit.commands().count },
             KoreAs(["whoami"], a, "7. one ok", expect: ["· Read"]),
             KoreAs(["show", "no-such-chat"], a, "7. one no_chat", status: 1, says: "No open chat matches"),
@@ -727,7 +673,6 @@ final class AgentChannelAll: ChatStoryline {
                     }
             },
 
-            // 8. Every way it closes.
             StartFollower("f1", ["log", ".", "-f"], a),
             StartFollower("f2", ["log", "{a}", "-f", "--json"], b),
             Do("8. stop all") { _ in AgentGrants.stopAll() },
@@ -776,32 +721,21 @@ final class AgentChannelAll: ChatStoryline {
         ]
     }
 
-    /// A run that took under half a second.
     static func fast(_ note: String) -> Bool {
         guard let ms = note.split(separator: "ms=").last.flatMap({ Double($0) }) else { return false }
-        // Under 500 ms on a quiet Mac (the timed run); the functional pass, sharing the Mac with
-        // its other shards, only rules out waiting (a timeout would be seconds).
         return ms >= 0 && ms < (ProcessInfo.processInfo.environment["KORE_STORY_QUIET"] != nil ? 500 : 2000)
     }
 }
 
-// MARK: - Live
-
-/// Live (`--live <cheap model>`): a chat with Watch asks its model to run
-/// `kore whoami` in its shell. The real tool shell carries the chat's pass and runs under its CLI,
-/// so Kore names that chat.
 final class AgentWhoamiLive: Storyline {
     override class var tags: Set<Tag> { [.live] }
     override class var variants: [Variant] { [.claude, .codex] }
 
     override func steps() -> [any Step] {
-        // The CLIs run with the environment Kore read at launch (a login shell's), so a socket
-        // given in KORE_AGENT_SOCKET before the run is the one their shells see.
         let given = ProcessInfo.processInfo.environment["KORE_AGENT_SOCKET"].map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
         let directory = given ?? URL(fileURLWithPath: "/tmp/kal-\(UUID().uuidString.prefix(8))", isDirectory: true)
         var link: String { directory.appendingPathComponent("kore").path }
-        // Codex's workspace sandbox (its default mode) refuses the socket's connect, so its probe
-        // runs with full access: what's checked is the pass and the tree, not the sandbox.
+        // Codex's default workspace sandbox refuses connecting to the agent socket; the probe needs full access.
         let codex: [any Step] = variant == .codex ? [SetMode("fullAccess")] : []
         return [
             Do("agent control on, at a socket the chat's CLI is told of") { story in
@@ -839,9 +773,6 @@ final class AgentWhoamiLive: Storyline {
     }
 }
 
-/// A live model at Own, through Arsenal as the owner picks it: `kore options` and `kore rename` from
-/// its own shell, the name seen on the tab. Then what that chat is shown, as JSON, into
-/// `agent-notes.txt`: its whoami, caps, options, and `kore mcp`'s tool list.
 final class AgentOwnLive: Storyline {
     override class var tags: Set<Tag> { [.live] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -882,8 +813,6 @@ final class AgentOwnLive: Storyline {
                 Arsenal.shared.choose(.own, chat)
             },
             Expect("Window, and the socket") { story in try story.activeChat().arsenal == .own && AgentChannel.current != nil },
-            // The socket given in the command: a CLI's shell may not have Kore's environment, and
-            // `kore` would otherwise find the owner's own Kore, which it refuses.
             Send("Run this exact shell command and reply with only its output, nothing else: export KORE_AGENT_SOCKET=\(directory.appendingPathComponent(AgentChannel.socketName).path); \(link) options; \(link) rename own-live"),
             AllowUntilDone(),
             Expect("the tab has the name the agent gave it", found: { story in try? story.activeChat().storyTitle }) { story in
@@ -902,8 +831,6 @@ final class AgentOwnLive: Storyline {
     }
 }
 
-/// A live model at Drive opens a chat with `kore new`: its tab comes up in front, on the cheap
-/// model it asked for, its message sent and answered, its Arsenal off.
 final class AgentDriveLive: Storyline {
     override class var tags: Set<Tag> { [.live] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -953,7 +880,6 @@ final class AgentDriveLive: Storyline {
     }
 }
 
-/// Allows every card the turn raises until it ends.
 struct AllowUntilDone: Step {
     var label: String { "allow each card until the turn ends" }
     var timeout: Duration? { .seconds(180) }
@@ -973,10 +899,6 @@ struct AllowUntilDone: Step {
     }
 }
 
-// MARK: - Cost
-
-/// What this process uses now, from the kernel: CPU time, threads, descriptors, footprint and
-/// wakeups.
 enum ProcessCost {
     struct Sample {
         var at = ContinuousClock.now
@@ -1003,7 +925,6 @@ enum ProcessCost {
         }
         var task = proc_taskinfo()
         if proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &task, Int32(MemoryLayout<proc_taskinfo>.size)) > 0 { s.threads = Int(task.pti_threadnum) }
-        // Asked with no buffer, this gives the highest slot used plus some: a count needs a buffer.
         let room = max(Int(proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)), 0)
         var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: room / MemoryLayout<proc_fdinfo>.stride)
         s.fds = Int(proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * MemoryLayout<proc_fdinfo>.stride))) / MemoryLayout<proc_fdinfo>.stride
@@ -1013,7 +934,6 @@ enum ProcessCost {
     static func seconds(_ d: Duration) -> Double { Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18 }
 }
 
-/// The main run loop's passes while recording: how many, and how many held it past 16 and 50 ms.
 @MainActor
 final class Hitches {
     static let shared = Hitches()
@@ -1058,9 +978,6 @@ final class Hitches {
     }
 }
 
-/// A phase of a cost run: its name in `agent-phase` (for a sampler outside), then `hold` seconds
-/// of nothing and the steps given, measured from inside: CPU, threads, descriptors, footprint,
-/// wakeups and the main thread's long passes, one line in `agent-phases.txt`.
 struct Phase: Step {
     let name: String
     let hold: Int
@@ -1098,8 +1015,6 @@ struct Phase: Step {
     }
 }
 
-/// `runs` round trips of `kore <arguments>`, one after another, each in the next chat of `roles`
-/// (each chat has its own 30 a minute): the time each took inside its shell, p50/p95/max.
 struct RoundTrips: Step {
     let arguments: [String]
     let runs: Int
@@ -1126,7 +1041,6 @@ struct RoundTrips: Step {
     }
 }
 
-/// `kore ls` under `/usr/bin/time -l`, `runs` times: the helper's peak RSS and footprint.
 struct HelperMemory: Step {
     let runs: Int
     let roles: [String]
@@ -1154,8 +1068,6 @@ struct HelperMemory: Step {
     }
 }
 
-/// Sends the long answer's message in chat `role` and, until its turn ends, a `kore ls` every two
-/// seconds from the next chat of `roles` (30 a minute).
 struct StreamWithCommands: Step {
     let role: String
     let turn: Int
@@ -1185,7 +1097,6 @@ struct StreamWithCommands: Step {
     }
 }
 
-/// `kore mcp` started (initialize, tools/list) and left idle `hold` seconds: its CPU and memory.
 struct IdleMCP: Step {
     let role: String
     let hold: Int
@@ -1200,7 +1111,6 @@ struct IdleMCP: Step {
             + "\n" + #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"# + "\n"
         try run.start(["mcp"], pass: pass, under: under, input: Data(hello.utf8), keepInput: true)
         try await story.until("its tools", timeout: .seconds(10)) { run.output.contains("\"id\":2") }
-        // The stand-in's child is `kore mcp`.
         guard let shell = run.pid else { throw StoryFailure.other("no pid") }
         let pid = try await story.wait("kore mcp's pid", timeout: .seconds(5)) { Self.child(of: shell) }
         try "\(pid)\n".write(to: story.outputs.appendingPathComponent("agent-mcp-pid"), atomically: true, encoding: .utf8)
@@ -1227,7 +1137,6 @@ struct IdleMCP: Step {
     }
 }
 
-/// `kore whoami` from every chat of `roles` at once: each is served (none finds the socket full).
 struct AtOnce: Step {
     let roles: [String]
     var label: String { "\(roles.count) × kore whoami at once" }
@@ -1248,10 +1157,6 @@ struct AtOnce: Step {
     }
 }
 
-/// What the channel costs (`--tag agentcost`, release build, one provider): idle with the switch
-/// off, then on with a grant; 100 round trips each of `kore ls`, `show`, `pending` and the
-/// helper's memory; a streamed answer with no follower, one, and four plus a command every two
-/// seconds; `kore mcp` idle. Numbers in `agent-notes.txt`; phases in `agent-phase` for a sampler.
 final class AgentChannelCost: ChatStoryline {
     override class var tags: Set<Tag> { [.agentCost] }
     override class var variants: [Variant] { [.claude] }
@@ -1301,8 +1206,6 @@ final class AgentChannelCost: ChatStoryline {
             StartFollower("p1", ["log", "{a}", "-f", "--json"], .chat("b")),
             Phase("stream-1", [StreamWithCommands(role: "a", turn: 3, roles: [])]),
             Do("stop p1") { story in AgentCast.of(story).followers["p1"]?.stop() },
-            // Answers alike vary by more than a follower costs, so each is measured beside one
-            // with nobody following.
             Phase("stream-0b", [StreamWithCommands(role: "a", turn: 4, roles: [])]),
             StartFollower("t1", ["log", "{a}", "-f"], .chat("b")),
             Phase("stream-1b", [StreamWithCommands(role: "a", turn: 5, roles: [])]),
@@ -1321,7 +1224,6 @@ final class AgentChannelCost: ChatStoryline {
     }
 }
 
-/// A closed window can stay in `Workspace.all` until it's freed: the channel doesn't list it.
 final class AgentClosedWindow: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel] }
     override class var variants: [Variant] { [.claude] }
@@ -1348,12 +1250,8 @@ final class AgentClosedWindow: ChatStoryline {
     }
 }
 
-/// What a Watch grant reads: chats in the caller's own folder and chats whose own access is above
-/// Off, and a chat in another folder with access off isn't there, not even by its id. Text that
-/// looks like a key comes back masked.
 final class AgentWatchLimit: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
-    // Made up here so that nothing in the repository looks like a key to a scanner.
     static let apiKey = "sk-" + String(repeating: "a1B2c3D4", count: 4)
     static let codeKey = "gh" + "p_" + String(repeating: "Z9y8X7w6", count: 4)
     static let password = "hunter" + "2-is-long"
@@ -1395,7 +1293,6 @@ final class AgentWatchLimit: ChatStoryline {
             SendTo("d", "list it"),
             WaitingOnCard(role: "d"),
 
-            // Another folder, access off: not there.
             KoreAs(["ls"], a, "lists its folder's chats, off or not, and not the other's") { status, out, story in
                 try status == 0 && Self.shows("a", out, story) && Self.shows("b", out, story) && !Self.shows("d", out, story)
             },
@@ -1409,7 +1306,6 @@ final class AgentWatchLimit: ChatStoryline {
             KoreAs(["pending"], a, "its cards not listed") { status, out, _ in status == 0 && out.contains("Nothing is waiting") },
             KoreAs(["history", "--folder", "{d.folder}"], a, "its folder's past chats refused", status: 1, says: "own folder"),
 
-            // Its access on: there. Its access off again: gone, and a follow of it ends.
             Do("d gets Read") { story in AgentGrants.set(.watch, chat: try AgentCast.of(story).id("d")) },
             KoreAs(["ls"], a, "now listed") { status, out, story in try status == 0 && Self.shows("d", out, story) },
             KoreAs(["pending"], a, "and its card", expect: [Self.card.title]),
@@ -1418,7 +1314,6 @@ final class AgentWatchLimit: ChatStoryline {
             Followed("f", "the follow is told and ends", timeout: .seconds(5)) { out, status, _ in status != nil && out.contains("\"event\":\"gone\"") },
             KoreAs(["show", "{d}"], a, "refused again", status: 1, says: missing),
 
-            // A caller outside Kore's chats has no folder: only what's above Off, and no history.
             Do("outsiders may watch (the seam)") { _ in AgentGrants.setExternal(.watch) },
             KoreAs(["ls"], .outside(), "outside: only a, the chat with access") { status, out, story in
                 try status == 0 && Self.shows("a", out, story) && !Self.shows("b", out, story) && !Self.shows("d", out, story)
@@ -1428,7 +1323,6 @@ final class AgentWatchLimit: ChatStoryline {
             KoreAs(["history"], .outside(), "outside: no past chats", status: 1, says: "only from a chat in Kore"),
             Do("outsiders off") { _ in AgentGrants.setExternal(.off) },
 
-            // What looks like a key.
             KoreAs(["log", "{a}"], a, "keys masked in text") { status, out, _ in status == 0 && Self.masked(out) },
             KoreAs(["log", "{a}", "--json"], a, "and in JSON") { status, out, _ in status == 0 && Self.masked(out) },
             Do("close the other window") { story in
@@ -1438,7 +1332,6 @@ final class AgentWatchLimit: ChatStoryline {
         ]
     }
 
-    /// A chat in a window of another folder, by role.
     private struct OtherFolderChat: Step {
         let role: String
         var label: String { "chat “\(role)” in another folder's window" }
@@ -1446,7 +1339,6 @@ final class AgentWatchLimit: ChatStoryline {
 
         @MainActor func run(_ story: StoryContext) async throws {
             guard let model = AppModel.shared else { throw StoryFailure.other("the app model isn't up") }
-            // Its own for each variant: a closed window of the same folder can stay in `Workspace.all`.
             let folder = story.outputs.appendingPathComponent("other-\(story.folder.lastPathComponent)", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             model.openFolder(folder)
@@ -1473,12 +1365,9 @@ final class AgentWatchLimit: ChatStoryline {
     }
 }
 
-/// What a caller and `kore` won't take: text that would drive a terminal, a socket another process
-/// has taken over, something else at Kore's socket.
 final class AgentSafety: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel] }
     override class var variants: [Variant] { [.claude] }
-    /// Colour, a bell, a C1 CSI, DEL and a carriage return.
     static let hostile = "plain \u{1B}[31mred\u{07} \u{9B}31mcsi\u{7F} \rend"
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply(hostile)]) }
 
@@ -1486,9 +1375,6 @@ final class AgentSafety: ChatStoryline {
         text.unicodeScalars.contains { $0 != "\n" && $0 != "\t" && ($0.value < 0x20 || (0x7F...0x9F).contains($0.value)) }
     }
 
-    /// Connects and says hello, then a child process sends a command, twice. The first child stays
-    /// alive while Kore looks (it does at once; the parent waits, as its own reading would name it
-    /// again); the second has gone by then.
     static let handOff = """
         zmodload zsh/net/socket || exit 9
         for child in stays goes; do
@@ -1508,7 +1394,6 @@ final class AgentSafety: ChatStoryline {
         wait
         """
 
-    /// A server that isn't Kore: prints what it's told, once it's told anything.
     static let impostor = """
         zmodload zsh/net/socket || exit 9
         zsocket -l $1 || exit 8
@@ -1561,7 +1446,6 @@ final class AgentSafety: ChatStoryline {
             let replies = AgentJSON.objects(run.output)
             guard replies.count == 4, replies[0]["type"] as? String == "welcome", replies[1]["type"] as? String == "bye", replies[1]["code"] as? String == "mismatch",
                 replies[2]["type"] as? String == "welcome",
-                // The child gone by the time Kore looks: the connection just ends; still there: refused by name.
                 replies[3]["type"] as? String == "ended" || (replies[3]["type"] as? String == "bye" && replies[3]["code"] as? String == "mismatch")
             else {
                 let kinds = replies.map { reply in [reply["type"], reply["code"]].compactMap { $0 as? String }.joined(separator: ":") }
@@ -1570,7 +1454,6 @@ final class AgentSafety: ChatStoryline {
         }
     }
 
-    /// Four processes hold all 16 places without a hello; the real `kore` is told why, each time.
     private struct TurnedAway: Step {
         var label: String { "kore, with every place taken, says so and exits 5" }
         var timeout: Duration? { .seconds(20) }
@@ -1590,7 +1473,6 @@ final class AgentSafety: ChatStoryline {
             defer { holders.forEach { $0.stop() } }
             try await story.until("all 16 places held", timeout: .seconds(3)) { holders.allSatisfy { $0.output.contains("ready") } }
             try await Task.sleep(for: .milliseconds(100))
-            // Several, as what `kore` finds depends on how soon Kore has closed it.
             for _ in 0..<5 {
                 let kore = KoreRun()
                 try kore.start(["whoami"], pass: "a-pass-to-keep")
@@ -1602,7 +1484,6 @@ final class AgentSafety: ChatStoryline {
         }
     }
 
-    /// A server that isn't Kore says `bye` and closes before `kore` can check it: its words go nowhere.
     private struct ClosingImpostor: Step {
         let socket: String
         var label: String { "kore doesn't repeat what a server that isn't Kore says on its way out" }
@@ -1665,8 +1546,6 @@ final class AgentSafety: ChatStoryline {
     }
 }
 
-/// Kore quitting for real with agent control on: `scripts/tests/agent-quit.sh` watches from
-/// outside, since this host doesn't outlive it. Without that script's folder it only opens a chat.
 final class AgentQuitPath: ChatStoryline {
     override class var tags: Set<Tag> { [.agentQuit] }
     override class var variants: [Variant] { [.claude] }
@@ -1695,7 +1574,6 @@ final class AgentQuitPath: ChatStoryline {
     }
 }
 
-/// Waits for the script's follower; then Kore quits, or waits for the script's signal.
 private struct EndOnceFollowed: Step {
     let directory: URL
     let quits: Bool
@@ -1705,14 +1583,11 @@ private struct EndOnceFollowed: Step {
     @MainActor func run(_ story: StoryContext) async throws {
         try await story.until("a follower", timeout: .seconds(60)) { AgentTaps.on }
         if quits {
-            // ⌘Q once only warns: agent control and its follower carry on.
             QuitGuard.shared.press(byKey: true, hasWindow: true)
             guard QuitGuard.shared.armed, AgentChannel.current != nil, AgentTaps.on else {
                 throw StoryFailure.expectation("agent control still on, and its follower, after one ⌘Q")
             }
-            // What says the follower was on when Kore quit: this host writes no report.
             try "".write(to: directory.appendingPathComponent("quitting"), atomically: true, encoding: .utf8)
-            // The second is the quit.
             QuitGuard.shared.press(byKey: true, hasWindow: true)
         }
         try await Task.sleep(for: .seconds(60))

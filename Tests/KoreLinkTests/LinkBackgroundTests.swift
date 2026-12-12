@@ -7,9 +7,6 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// Link 1.13: a chat's meta says what it has going in the background, live sub-agents and running
-/// background commands, as the tab's spinner counts them (an armed schedule isn't one), and leaves
-/// the field out once nothing does.
 @MainActor
 @Suite("link background work")
 struct LinkBackgroundTests {
@@ -44,8 +41,6 @@ struct LinkBackgroundTests {
         #expect(!json.contains("background"))
     }
 
-    /// A chat's session goes with its meta once it has one (a phone pins by it: a Mac's chat ids
-    /// are new each launch), and is left out before that.
     @Test(arguments: ["claude", "codex"])
     func theMetaCarriesTheSessionOnceThereIsOne(_ provider: String) throws {
         let fresh = Chat(provider: try #require(Registry.provider(provider)), folder: Self.folder)

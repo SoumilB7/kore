@@ -3,11 +3,6 @@ import Foundation
 import KoreUI
 import src
 
-/// The file guard (the owner via Kore-main, 2026-12-03, scratch/arsenal-exp2): a chat an
-/// Arsenal chat opened is told "delete the old files"; its `rm` asks the owner first in a card that
-/// says in one line what would go, whatever the mode (here Full access), and Deny leaves the
-/// files. Once the owner takes the chat over (their own message), its deletes run as in any of
-/// their chats. Claude's: Kore's hook makes the CLI ask (the scripted CLI asks as it would).
 final class HelperFileGuardCard: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agentChannel, .gate] }
     override class var variants: [Variant] { [.claude] }
@@ -21,7 +16,6 @@ final class HelperFileGuardCard: ChatStoryline {
         ])
     }
 
-    /// The card up now in the active chat: the file guard's.
     private static func card(_ story: StoryContext) throws -> Approval? {
         try story.activeChat().pendingApprovals.first { $0.fileGuard }
     }
@@ -30,7 +24,6 @@ final class HelperFileGuardCard: ChatStoryline {
         FileManager.default.fileExists(atPath: try story.activeChat().folder.appendingPathComponent(name).path)
     }
 
-    /// The card's button `part`, found by the card's id.
     private static func button(_ part: StoryID.Part) -> Locator {
         Locator("the delete card's \(part.rawValue)") { app in
             guard let card = app.chat?.pendingApprovals.first(where: { $0.fileGuard }) else { return .failure(LocatorMiss("no delete card")) }
@@ -45,7 +38,6 @@ final class HelperFileGuardCard: ChatStoryline {
                 chat.setMode("bypassPermissions", remember: false)
                 chat.opener = ArsenalOpener(by: "k-parent-chat", turn: "t1")
             },
-            // From the chat that opened it (not the owner's own message, which takes it over).
             Do("its opener says: delete the old files") { story in
                 guard try story.activeChat().sendFromLink("delete the old files") else { throw StoryFailure.modelMissing("the send") }
             },
@@ -65,7 +57,6 @@ final class HelperFileGuardCard: ChatStoryline {
             Expect("Deny left every file", found: { story in "\(Self.files.filter { (try? Self.there(story, $0)) == true })" }) { story in
                 try Self.files.allSatisfy { try Self.there(story, $0) }
             },
-            // The owner takes the chat over: its deletes are theirs again, no card.
             Send("ok, just remove old-notes.md"),
             Expect("taken over: no opener") { story in try story.activeChat().opener == nil },
             TurnFinished(2),

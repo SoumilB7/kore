@@ -3,13 +3,11 @@ import SwiftUI
 import Testing
 @testable import KoreUI
 
-/// SwiftUI's scroll view hit-tests its page as if unmagnified; a magnified page's pointer events
-/// are re-aimed for it (`PinchZoom`), and only while it's magnified.
+// SwiftUI's scroll view hit-tests a magnified page as if unmagnified.
 @MainActor @Suite("Pointer on a magnified page", .serialized)
 struct PinchZoomPointerTests {
     init() { _ = NSApplication.shared }
 
-    /// A SwiftUI scroll view's page that takes a pinch, as a preview's column does.
     private func swiftUIPage() throws -> (NSWindow, NSScrollView, ScrollShift) {
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
         let host = NSHostingView(rootView: ScrollView {
@@ -61,23 +59,18 @@ struct PinchZoomPointerTests {
         let corner = clip.convert(clip.bounds.origin, to: nil)
         let point = CGPoint(x: 300, y: 120)
         let expected = PinchZoom.aimed(point, corner: corner, scale: 2)
-        // A move is re-aimed over the page; off it (outside the window) it's left as it is.
         let far = CGPoint(x: -50, y: -50)
         let move = pinch.aim(event(.mouseMoved, point, in: window))
         #expect(move.locationInWindow == expected && move.drawnLocation == point)
         #expect(pinch.aim(event(.mouseMoved, far, in: window)).locationInWindow == far)
         let down = pinch.aim(event(.leftMouseDown, point, in: window))
         #expect(down.locationInWindow == expected && down.drawnLocation == point)
-        // Its release goes with it, wherever it is.
         let up = pinch.aim(event(.leftMouseUp, far, in: window))
         #expect(up.locationInWindow == PinchZoom.aimed(far, corner: corner, scale: 2) && up.drawnLocation == far)
-        // A ⌃-click is a context click, its release too: Kore's menus find their row through AppKit.
         #expect(pinch.aim(event(.leftMouseDown, point, in: window, modifiers: .control)).locationInWindow == point)
         #expect(pinch.aim(event(.leftMouseUp, point, in: window, modifiers: .control)).locationInWindow == point)
-        // An event that isn't re-aimed reads where it is.
         #expect(event(.leftMouseDown, point, in: window).drawnLocation == point)
 
-        // Back at its natural size: no monitor, events as they come.
         #expect(pinch.receive(0, phase: .began, at: center))
         #expect(pinch.receive(-1, phase: .changed, at: center))
         #expect(pinch.receive(0, phase: .ended, at: center))

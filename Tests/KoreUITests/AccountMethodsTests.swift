@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Every sign-in method (account-popup.html §7.6): each CLI's menu as data, what a policy hides,
-/// the submenus as drawn, a platform's status in Kore's words, and the forms' Save.
 @Suite("Account methods")
 @MainActor
 struct AccountMethodsTests {
@@ -31,7 +29,6 @@ struct AccountMethodsTests {
         let byID = Dictionary(uniqueKeysWithValues: methods.map { ($0.id, $0.mechanism) })
         #expect(byID["sso"] == .claudeSSO && byID["consoleTerminal"] == .terminal(["/login"]) && byID["claudeKey"] == .claudeKey)
         #expect(byID["bedrock"] == .platform(.bedrock) && byID["awsRefresh"] == .awsRefresh)
-        // "…" means a field or form comes next; the rest start at once.
         let dotted = methods.filter(\.opensEditor).allSatisfy { $0.label.hasSuffix("…") }
         #expect(dotted)
     }
@@ -53,14 +50,11 @@ struct AccountMethodsTests {
             "Anthropic Console account/Sign in with your Console account (recommended)", "Anthropic Console account/Create an API key (legacy)",
             "—", "Anthropic Console account/Use an API key…",
         ])
-        // Gateway: one item, the Terminal hand-off.
         #expect(Self.paths(claude, LoginPolicy(forcedLoginMethod: "gateway")) == ["Cloud gateway"])
-        // A submenu left with one item comes up a level.
         #expect(Self.paths(claude, LoginPolicy(allowedProviders: ["vertex"])) == ["Google Vertex AI…"])
         #expect(Self.paths(claude, LoginPolicy(allowedProviders: ["bedrock", "foundry"])) == [
             "3rd-party platform/Amazon Bedrock…", "3rd-party platform/Microsoft Foundry…",
         ])
-        // Claude Platform on AWS only with a refresh command.
         #expect(Self.paths(claude, LoginPolicy(awsAuthRefresh: "aws sso login")).contains("3rd-party platform/Claude Platform on AWS"))
         let aws = Self.paths(claude, LoginPolicy(allowedProviders: ["firstParty"], awsAuthRefresh: "x")).contains { $0.contains("AWS") }
         #expect(!aws)
@@ -75,8 +69,6 @@ struct AccountMethodsTests {
         #expect(LoginPolicy(["forcedLoginMethod": ""]) == LoginPolicy())
     }
 
-    // MARK: Signed in through Kore's settings
-
     static func claude(_ status: JSONValue, _ settings: SettingsDocument) -> AccountIdentity? {
         if case .signedIn(let identity) = AccountText.claude(ClaudeAuth.Status(status), settings: settings) { identity } else { nil }
     }
@@ -88,15 +80,12 @@ struct AccountMethodsTests {
         #expect(bedrock.map(AccountText.header) == "Amazon Bedrock")
         #expect(bedrock.map(AccountText.caption) == "us-east-1 · profile dev")
         #expect(bedrock?.changeable == true && bedrock?.methodID == "bedrock" && bedrock?.isKoreSetting == true)
-        // Set somewhere Kore didn't write: named, and can't change.
         let elsewhere = Self.claude(["loggedIn": true, "authMethod": "third_party", "apiProvider": "vertex"], saved)
         #expect(elsewhere.map(AccountText.header) == "Google Vertex AI" && elsewhere?.changeable == false)
-        // Kore's key: "API key", "Claude Console · API key".
         let key = Self.claude(
             ["loggedIn": true, "authMethod": "api_key_helper", "apiKeySource": "apiKeyHelper"], ClaudeSettings.savingKey(in: SettingsDocument()))
         #expect(key.map(AccountText.header) == "API key" && key.map(AccountText.caption) == "Claude Console · API key")
         #expect(key?.changeable == true && key?.methodID == "claudeKey")
-        // Kore's helper from when the key was in the Keychain: one line asks for it again.
         var old = SettingsDocument()
         old.set("apiKeyHelper", string: ClaudeSettings.oldKeyHelper)
         let asked = Self.claude(["loggedIn": true, "authMethod": "api_key_helper", "apiKeySource": "apiKeyHelper"], old)
@@ -104,8 +93,6 @@ struct AccountMethodsTests {
         #expect(asked?.changeable == true && asked?.methodID == "claudeKey")
         #expect(AccountText.signOutCaption(working: 1, setting: true) == "Removes it from Claude's settings everywhere. Stops 1 working chat.")
     }
-
-    // MARK: The forms
 
     @Test func bedrocksFormFillsInAndSaves() {
         var form = PlatformForm()
@@ -124,7 +111,6 @@ struct AccountMethodsTests {
         #expect(form.setup(.bedrock, secrets: typed, saved: SettingsDocument())
             == .bedrock(credentials: .apiKey, region: "us-west-2", profile: nil, apiKey: "key", accessKey: nil))
         #expect(form.caption(.bedrock, keyTyped: false) == "Saved to Claude's settings, in plain text.")
-        // No profiles: the API key is the default.
         var empty = PlatformForm()
         empty.seed(.bedrock, settings: SettingsDocument(), environment: [:], profiles: AWSProfiles())
         #expect(empty.bedrock == .apiKey && empty.region == "us-east-1")

@@ -3,20 +3,14 @@ import HostClient
 import LinkProtocol
 import Testing
 
-/// The jobs a test's link was asked, in turn.
 @MainActor private final class Asked { var jobs: [JobWire.Job] = [] }
 
-/// The box card as re-adding a box shows it: the first add goes straight through, an install
-/// ends with a fresh look (or its one-line failure, a hang included), a newer CLI there isn't
-/// something to fix, and the count is what Fix does.
 @MainActor
 @Suite(.serialized)
 struct BoxCardTests {
     private func defaults() throws -> UserDefaults { try #require(UserDefaults(suiteName: "boxcard-\(UUID().uuidString)")) }
     private func machine(_ kind: FakeSSH.Kind) throws -> BoxMachine { try #require(BoxMachine.parse(kind.detection)) }
 
-    /// This Mac as the owner's was: codex 0.170, gh 2.92, git 2.54, node 25.8, its own skills,
-    /// MCP servers and default models.
     private func mac() throws -> BoxMachine {
         var mac = try machine(.macOS)
         mac.versions = [
@@ -35,7 +29,6 @@ struct BoxCardTests {
         return mac
     }
 
-    /// mybox as it was: codex 0.167 (older), gh 2.103 (newer), git 2.47, node 20.19.
     private func box(codex: String = "0.167.0") throws -> BoxMachine {
         var box = try machine(.linuxSystemd)
         box.versions = [
@@ -47,17 +40,11 @@ struct BoxCardTests {
         return box
     }
 
-    /// A detection script's answer for `box`, as the fake ssh prints it.
     private func detection(_ box: BoxMachine) -> String {
         FakeSSH.Kind.linuxSystemd.detection + "\n" + box.tools.map { "has.\($0.key)=\($0.value)" }.joined(separator: "\n") + "\n"
             + box.versions.map { "v.\($0.key)=\($0.value)" }.joined(separator: "\n") + "\nfacts={}\n"
     }
 
-    // MARK: 1 · The first add
-
-    /// The first link comes up and is turned away before its welcome (as a first add's tailnet
-    /// try is, the box still holding this Mac's old key), and the link dials SSH again at once.
-    /// The probe waits for that dial: the box is Ready, never "Can't reach mybox · Try again".
     @Test func theFirstAddGoesThroughWithNoRetry() async throws {
         let root = Fixture.scratch()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -76,14 +63,12 @@ struct BoxCardTests {
                 let first = dials.count == 1
                 Task { @MainActor in
                     if first {
-                        // Turned away before the welcome, as the switch's own newer link: dialled again at once.
                         host.send(.challenge(nonce: "bm9uY2U="))
                         _ = await host.next("hello")
                         dials.connection?.ownRouteCameUp()
                         host.send(.bye(.replaced))
                         return
                     }
-                    // The SSH dial after it: up a moment later, past the probe's next look.
                     try? await Task.sleep(for: .milliseconds(300))
                     _ = await host.handshake(windows: [], chats: [])
                     let ask = await host.next("cmd")
@@ -107,8 +92,6 @@ struct BoxCardTests {
         #expect(list.box("mybox")?.folders.map(\.path) == ["/home/me/app"])
     }
 
-    // MARK: 2 · After an install
-
     @Test func theCardLooksAgainAfterAnInstall() async throws {
         let fake = try FakeSSH()
         defer { fake.finish() }
@@ -121,11 +104,9 @@ struct BoxCardTests {
         let detectionFile = fake.root.appendingPathComponent("detection")
         try Data(detection(try box()).utf8).write(to: detectionFile)
         await list.detect("mybox")
-        // The logins as the card read them: claude on another account there.
         await list.compare("mybox", macLogins: ["claude": BoxLogin(signedIn: true, who: "a@b.c")], boxLogins: ["claude": BoxLogin(signedIn: true, who: "x@y.z")])
         #expect(list.box("mybox")?.parity?.differences.map(\.id) == ["version.codex", "login.claude"])
 
-        // Its link is up now: the install and every look after it are asked over it, never SSH.
         let asked = Asked()
         list.netJobs = { _ in
             BoxList.NetJobs(caps: [JobWire.cap]) { ask in
@@ -134,7 +115,6 @@ struct BoxCardTests {
                 return JobWire.Result(id: ask.id, status: 0, output: said)
             }
         }
-        // The update lands (codex 0.171 there now): the look after it shows it, and the logins stay.
         try Data(detection(try box(codex: "0.171.0")).utf8).write(to: detectionFile)
         #expect(await list.install(.codex, on: "mybox") == nil)
         #expect(list.box("mybox")?.machine?.versions["codex"] == "codex-cli 0.171.0")
@@ -142,13 +122,10 @@ struct BoxCardTests {
         #expect(list.box("mybox")?.parity?.notes.contains { $0.line == "codex 0.171 on mybox, 0.170 here" && $0.fix == nil } == true)
         #expect(fake.calls == ["ssh mybox sh -s: # kore: detect"] && asked.jobs == [.agent, .detect])
 
-        // An install that ran but changed nothing says so, never "Installing…" or the old line alone.
         try Data(detection(try box()).utf8).write(to: detectionFile)
         await list.detect("mybox")
         #expect(await list.install(.codex, on: "mybox") == BoxSetup.Failure(message: "codex is still 0.167 on mybox", fix: nil))
     }
-
-    // MARK: 3 · A newer box
 
     @Test func aNewerOrEqualBoxVersionIsNotADifference() throws {
         let mac = try mac()
@@ -156,7 +133,6 @@ struct BoxCardTests {
         box.versions["codex"] = "codex-cli 0.170.2"
         let parity = BoxParity.compare(mac: mac, box: box, name: "mybox")
         #expect(!parity.differences.contains { $0.id == "version.gh" || $0.id == "version.codex" })
-        // gh newer there: said, with nothing to press; codex the same: not said at all.
         #expect(parity.notes.first { $0.id == "version.gh" } == .init(id: "version.gh", line: "gh 2.103 on mybox, 2.92 here", fix: nil))
         #expect(!parity.notes.contains { $0.id == "version.codex" })
         #expect(BoxMachine.older("gh version 2.92.0", than: "gh version 2.103.0"))
@@ -165,15 +141,11 @@ struct BoxCardTests {
         #expect(!BoxMachine.older("unknown", than: "codex-cli 0.170.0"))
     }
 
-    // MARK: 4 · A download that hangs
-
-    /// The script's own bound: curl's timeout comes back as one line the card shows.
     @Test func anInstallDownloadTimesOutWithOneLine() async throws {
         let root = Fixture.scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let bin = root.appendingPathComponent("bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-        // A curl that times out (its exit 28), and the arguments it was given.
         let curl = bin.appendingPathComponent("curl")
         try "#!/bin/sh\necho \"$@\" >> '\(root.path)/curl.args'\nexit 28\n".write(to: curl, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: curl.path)
@@ -188,7 +160,6 @@ struct BoxCardTests {
         }
         let args = try String(contentsOf: root.appendingPathComponent("curl.args"), encoding: .utf8)
         #expect(args.split(separator: "\n").allSatisfy { $0.contains("--connect-timeout 20 --max-time \(BoxAgent.small)") })
-        // Every download in every script is bounded.
         for agent in BoxAgent.allCases {
             for kind in [FakeSSH.Kind.linuxSystemd, .macOS] {
                 var machine = try machine(kind)
@@ -201,8 +172,6 @@ struct BoxCardTests {
         }
     }
 
-    /// No link up: an install, a tool and the git identity wait for it a moment and say so, and
-    /// never run a script over SSH (the owner's rule: this Mac asks the box's kore-host).
     @Test func withNoLinkNothingIsInstalledOverSSH() async throws {
         let fake = try FakeSSH()
         defer { fake.finish() }
@@ -223,19 +192,13 @@ struct BoxCardTests {
         #expect(down.contains(await list.installTool("rsync", on: "mybox")?.message ?? "") || list.box("mybox")?.machine?.toolScript("rsync") == nil)
         #expect(down.contains(await list.setGitIdentity(name: "a", email: "b@c", on: "mybox")?.message ?? ""))
         #expect(fake.calls == looked)
-        // Linked, a kore-host that takes no jobs is updated first: one line, still no SSH.
         list.netJobs = { _ in BoxList.NetJobs(caps: []) { _ in nil } }
         #expect(await list.install(.codex, on: "mybox") == BoxList.needsUpdate("mybox"))
         #expect(await list.setGitIdentity(name: "a", email: "b@c", on: "mybox") == BoxList.needsUpdate("mybox"))
         #expect(fake.calls == looked)
     }
 
-    /// SSH that connects and never answers, its output held open by a child (a ProxyCommand) that
-    /// ignores the end: each action the person starts ends at its bound, with one plain line. Both
-    /// never end by themselves, so an action that waited for either would hang (the time limit);
-    /// no wall-clock bound, which a busy Mac broke (0.3.11 gate: 7 s at load ~100).
     @Test(.timeLimit(.minutes(1))) func deadSSHEndsEveryActionFastAndSaysSo() async throws {
-        // Its own name: another test's live link to "mybox" would word it as connected.
         let alias = "dead-ssh-box"
         let fake = try FakeSSH()
         defer { fake.finish() }
@@ -245,8 +208,6 @@ struct BoxCardTests {
             try ("#!/bin/sh\n" + body).write(to: path, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path.path)
         }
-        // The healthy look under the usual limits (a busy Mac may take more than half a second to
-        // answer it), the dead ones under half a second.
         final class Limits: @unchecked Sendable { var shell: BoxShell; init(_ shell: BoxShell) { self.shell = shell } }
         let limits = Limits(fake.shell)
         let list = BoxList(defaults: try defaults(), hosts: { [] }, cacheRoot: fake.root, setup: { alias, grant in
@@ -259,7 +220,6 @@ struct BoxCardTests {
         _ = try await list.look(alias).get()
         limits.shell.quick = .milliseconds(500)
         limits.shell.reach = .milliseconds(500)
-        // Each run's holder of the output: its pid, ended by the test alone (it outlives the time limit).
         let holders = fake.root.appendingPathComponent("holders")
         func held() -> [pid_t] {
             ((try? String(contentsOf: holders, encoding: .utf8)) ?? "").split(whereSeparator: \.isNewline).compactMap { pid_t($0) }
@@ -270,7 +230,6 @@ struct BoxCardTests {
         func bounded(_ what: String, _ action: () async -> Bool) async {
             let before = held().count
             #expect(await action(), "\(what)")
-            // It ended while its output was still held open: by its bound, not the holder's end.
             let now = held()
             #expect(now.dropFirst(before).allSatisfy { kill($0, 0) == 0 }, "\(what) waited for its output to close")
         }
@@ -279,7 +238,6 @@ struct BoxCardTests {
             return why == dead
         }
         await bounded("Check again") { said("Check again", { if case .failure(let why) = $0 { why } else { nil } }(await list.look(alias))) }
-        // An install and the git identity never go over SSH: no link, they say so at its wait.
         list.linkWait = .milliseconds(50)
         let runs = held().count
         for why in [await list.install(.codex, on: alias), await list.setGitIdentity(name: "a", email: "b@c", on: alias)] {
@@ -289,9 +247,6 @@ struct BoxCardTests {
         await bounded("host key scan") { await BoxHostKey.scan(alias, shell: limits.shell) == nil }
     }
 
-    // MARK: 6 · The count
-
-    /// The owner's card: 9 lines counted; only the older codex is Fix's to change.
     @Test func theDifferenceCountIsWhatFixDoes() throws {
         let parity = BoxParity.compare(mac: try mac(), box: try box(), name: "mybox")
         #expect(parity.differences.map(\.line) == ["codex 0.167 on mybox, 0.170 here"])
@@ -309,11 +264,9 @@ struct BoxCardTests {
         row.machine = try box()
         row.parity = parity
         #expect(row.note == .init(line: "1 difference from this Mac", action: .differences(1)))
-        // Nothing for Fix to do: no Fix at all, the notes stay in the card.
         row.parity = BoxParity.compare(mac: try mac(), box: try box(codex: "0.171.0"), name: "mybox")
         #expect(row.parity?.differences.isEmpty == true)
         #expect(row.note == nil)
-        // A tool that needs sudo is a Copy for the user: said, not counted.
         #expect(!BoxParity.counts(.copy("sudo apt-get install rsync")))
         #expect(BoxParity.counts(.tool("rsync")) && BoxParity.counts(.signIn(.codex)) && BoxParity.counts(.install(.gh)))
     }

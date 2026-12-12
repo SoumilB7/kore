@@ -2,8 +2,6 @@ import AppKit
 import KoreCore
 import SwiftUI
 
-/// Only called by kore-power-bench. A held synthetic fixture, two CPU reads and window
-/// notifications; no display-link observer, periodic meter, CLI or user-session startup.
 @MainActor package enum DevPowerBench {
     package static func start() { Runner().start() }
 
@@ -48,7 +46,6 @@ import SwiftUI
             Counts.bodies += 1
             return content
                 .environment(\.hiddenTab, options.hiddenTab)
-                // SwiftUI exposes the preference's writable key for test/preview injection.
                 .environment(\._accessibilityReduceMotion, options.reducedMotion)
                 .environment(\.colorScheme, .dark)
         }
@@ -150,8 +147,6 @@ import SwiftUI
             let nativeFixture = ["track", "pulse", "dot", "arc", "transcript"].contains(options.fixture)
             let hostsFit = !nativeFixture || options.hiddenTab || options.reducedMotion
                 || hosts.filter { ($0["positive_bounds"] as? Bool) == true }.count >= expectedHosts
-            // The older track uses a Canvas, so its geometry is checked without requiring a
-            // CA dash key. Both native implementations must supply their actual animation.
             let nativeTrack = options.fixture == "track" && hosts.contains { ($0["class"] as? String)?.contains("RunningTrackHost") == true }
             let requiresAnimation = moving && (["pulse", "dot", "arc", "transcript"].contains(options.fixture) || nativeTrack)
             let animationFits = !requiresAnimation || layers.filter {

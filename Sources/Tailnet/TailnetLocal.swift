@@ -1,7 +1,6 @@
 import Foundation
 import Synchronization
 
-/// Installed Tailscale, through its LocalAPI.
 package final class TailnetLocal: Tailnet {
     package let api: LocalAPIClient
 
@@ -15,7 +14,6 @@ package final class TailnetLocal: Tailnet {
         try decode(TailnetWhoIs.self, try api.get("/localapi/v0/whois?addr=" + Self.whoisAddress(address)))
     }
 
-    /// The query value: an address with a port (`ip:port`, `[v6]:port`), escaped.
     static func whoisAddress(_ address: String) -> String {
         var withPort = address
         if let ip = IPAddress(address) { withPort = ip.isV4 ? "\(ip):1" : "[\(ip)]:1" }
@@ -86,13 +84,11 @@ package final class TailnetLocal: Tailnet {
     }
 }
 
-/// The bus connection a stream holds: ending the stream shuts it, which wakes the blocked read.
 final class BusHold: Sendable {
     private let state = Mutex<(fd: Int32, ended: Bool)>((-1, false))
 
     var ended: Bool { state.withLock { $0.ended } }
 
-    /// Keeps `fd`; false (and closes it) when the stream already ended.
     func take(_ fd: Int32) -> Bool {
         let keep = state.withLock { s -> Bool in
             guard !s.ended else { return false }

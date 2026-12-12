@@ -1,18 +1,11 @@
 import Foundation
 
-/// What a run of source text is, for colouring.
 public enum TokenKind: UInt8, Sendable, CaseIterable {
     case keyword, string, number, comment, type, function, property, attribute, constant
     case heading, link, emphasis, code, tag, punctuation
-    /// A data key (JSON, YAML, TOML, INI, CSS), a `.env` value (drawn dim, shown as bullets in
-    /// the editor), and a diff's added and removed lines.
     case key, secret, inserted, removed
 }
 
-/// A language as the editor colours it: a small scanner per family (code, markdown, markup,
-/// data), configured by keywords and comment and quote styles. Line by line, so the editor
-/// can colour only what's on screen: each line starts from the state the previous one ended
-/// in (inside a block comment, a multi-line string, a code fence, a tag).
 public struct Language: Sendable, Equatable {
     public enum Family: Sendable { case code, markdown, markup, plain, dotenv, diff }
 
@@ -24,28 +17,21 @@ public struct Language: Sendable, Equatable {
     let keywords: Set<String>
     let constants: Set<String>
     let quotes: Set<UInt16>
-    /// Quotes that may span lines (template literals, triple quotes).
     let multilineQuotes: Set<UInt16>
     let tripleQuotes: Bool
     let caseInsensitive: Bool
-    /// `#if`, `#include`: a `#` word at the start of a line is a keyword.
     let hashDirectives: Bool
-    /// `@decorator`, `@MainActor`, `@media`.
     let atWords: Bool
-    /// `$name`, `${name}`, `$(name)`.
     let dollarWords: Bool
-    /// A name (or quoted name) followed by `:` or `=` is a key (JSON, YAML, CSS, TOML).
     let keys: Bool
 
     public static func == (a: Language, b: Language) -> Bool { a.id == b.id }
 
-    /// The line comment to toggle with ⌘/, if the language has one.
     public var commentPrefix: String? {
         if let first = lineComments.first { return String(utf16CodeUnits: first, count: first.count) }
         return nil
     }
 
-    /// Block comment delimiters, for languages without a line comment (HTML, CSS).
     public var blockComment: (String, String)? {
         block.map { (String(utf16CodeUnits: $0.open, count: $0.open.count), String(utf16CodeUnits: $0.close, count: $0.close.count)) }
     }
@@ -75,10 +61,7 @@ public struct Language: Sendable, Equatable {
     }
 }
 
-// MARK: - Scanning
-
 extension Language {
-    /// Where a line starts: inside nothing, or inside something the line before left open.
     public enum State: Equatable, Sendable {
         case normal
         case blockComment
@@ -88,12 +71,10 @@ extension Language {
     }
 
     public struct Token: Equatable, Sendable {
-        /// UTF-16 offsets within the line.
         public let range: Range<Int>
         public let kind: TokenKind
     }
 
-    /// The tokens of one line (UTF-16, without its newline) and the state it ends in.
     public func scan(_ line: [UInt16], from start: State, into tokens: inout [Token]) -> State {
         switch family {
         case .plain: start
@@ -110,7 +91,6 @@ extension Language {
         }
     }
 
-    /// Only the state a line ends in: the cheap pass for lines above the visible ones.
     public func endState(_ line: [UInt16], from start: State) -> State {
         var ignored: [Token] = []
         ignored.reserveCapacity(16)
@@ -148,7 +128,6 @@ extension Language {
             }
             let first = lineStart
             lineStart = false
-            // Comments. A `#` comment starts a word, so `$#` and `a#b` aren't comments.
             if let comment = lineComments.first(where: { starts($0, s, at: i) }),
                 comment != [.hash] || i == 0 || s[i - 1] == .space || s[i - 1] == .tab
             {
@@ -207,7 +186,6 @@ extension Language {
                 continue
             }
             if keys, c == .hash, i + 1 < n, isHex(s[i + 1]) {
-                // CSS colours.
                 let end = identEnd(s, from: i + 1)
                 emit(i, end, .number)
                 i = end
@@ -225,7 +203,6 @@ extension Language {
         return .normal
     }
 
-    /// Brackets, commas, dots, colons and semicolons.
     private static let punctuation: Set<UInt16> = [
         .parenOpen, .parenClose, .bracketOpen, .bracketClose, .braceOpen, .braceClose, .comma, .dot, .colon, .semicolon,
     ]
@@ -235,7 +212,6 @@ extension Language {
         if caseInsensitive { word = word.lowercased() }
         if keys && isKey(s, after: b) { return .key }
         if keywords.contains(word) {
-            // `.default`, `x.type`: a member, not the keyword.
             return a > 0 && s[a - 1] == .dot && !(a > 1 && s[a - 2] == .dot) ? .property : .keyword
         }
         if constants.contains(word) { return .constant }
@@ -245,11 +221,6 @@ extension Language {
         return nil
     }
 
-    // MARK: Data (YAML, TOML and INI, .env) and diffs
-
-    /// YAML: `key:` a key, `- ` and `:` punctuation, `&anchor` / `*ref` / `!tag` attributes, and
-    /// an unquoted value a string unless it's a constant or a number. Flow values (`[…]`, `{…}`)
-    /// go through the code scanner.
     private func scanYAML(_ s: [UInt16], into tokens: inout [Token]) -> State {
         let n = s.count
         func emit(_ a: Int, _ b: Int, _ kind: TokenKind) { if b > a { tokens.append(Token(range: a..<b, kind: kind)) } }
@@ -258,18 +229,15 @@ extension Language {
             emit(i, n, .comment)
             return .normal
         }
-        // `---` and `...` start and end documents.
         if i == 0, starts([.dash, .dash, .dash], s, at: 0) || starts([.dot, .dot, .dot], s, at: 0) {
             emit(0, 3, .punctuation)
             i = skipSpaces(s, from: 3)
         }
-        // Sequence markers.
         while i < n, s[i] == .dash, i + 1 == n || s[i + 1] == .space || s[i + 1] == .tab {
             emit(i, i + 1, .punctuation)
             i = skipSpaces(s, from: i + 1)
         }
         guard i < n else { return .normal }
-        // A key: a quoted name, or plain text, followed by `:` and a space or the line's end.
         if s[i] == .quote || s[i] == .apostrophe {
             let (end, closed) = closeString(s, from: i + 1, quote: s[i], triple: false)
             if closed, let colon = nextIndex(s, from: end), s[colon] == .colon, colon + 1 == n || s[colon + 1] == .space {
@@ -288,7 +256,6 @@ extension Language {
         return .normal
     }
 
-    /// Where plain text from `i` ends in a key's `:` (one followed by a space or the line's end).
     private func yamlKeyEnd(_ s: [UInt16], from i: Int) -> Int? {
         var j = i
         while j < s.count {
@@ -304,7 +271,6 @@ extension Language {
         let n = s.count
         func emit(_ a: Int, _ b: Int, _ kind: TokenKind) { if b > a { tokens.append(Token(range: a..<b, kind: kind)) } }
         var i = skipSpaces(s, from: start)
-        // Anchors, aliases and tags before the value.
         while i < n, s[i] == .amp || s[i] == .star || s[i] == .bang {
             var end = i + 1
             while end < n, s[end] != .space, s[end] != .tab { end += 1 }
@@ -316,7 +282,6 @@ extension Language {
         if c == .hash {
             emit(i, n, .comment)
         } else if c == .pipe || c == .greater {
-            // A block scalar's indicator; its lines follow.
             var end = i + 1
             while end < n, s[end] == .dash || s[end] == .plus || isDigit(s[end]) { end += 1 }
             emit(i, end, .punctuation)
@@ -324,7 +289,6 @@ extension Language {
         } else if c == .quote || c == .apostrophe || c == .braceOpen || c == .bracketOpen {
             _ = scanCode(s, from: .normal, at: i, into: &tokens)
         } else {
-            // Plain text to the end, or to a ` #` comment.
             var end = i
             while end < n, !(s[end] == .hash && (s[end - 1] == .space || s[end - 1] == .tab)) { end += 1 }
             let comment = end
@@ -338,7 +302,6 @@ extension Language {
         }
     }
 
-    /// TOML and INI: `[table]`, `[[array]]` and `[section]` lines are headings; `name =` a key.
     private func scanTable(_ s: [UInt16], from start: State, into tokens: inout [Token]) -> State {
         let i = skipSpaces(s, from: 0)
         if start == .normal, i < s.count, s[i] == .bracketOpen, let close = find([.bracketClose], in: s, from: i + 1) {
@@ -349,13 +312,10 @@ extension Language {
         return scanCode(s, from: start, into: &tokens)
     }
 
-    /// `.env`: comments, `export`, `KEY` a key, `=` punctuation, and the value a secret (a
-    /// quoted one may run over several lines; a ` #` after an unquoted one is a comment).
     private func scanDotenv(_ s: [UInt16], from start: State, into tokens: inout [Token]) -> State {
         let n = s.count
         func emit(_ a: Int, _ b: Int, _ kind: TokenKind) { if b > a { tokens.append(Token(range: a..<b, kind: kind)) } }
         if case .string(let quote, _) = start {
-            // Inside a quoted value from a line above.
             let (end, closed) = closeString(s, from: 0, quote: quote, triple: false)
             emit(0, closed ? end - 1 : end, .secret)
             guard closed else { return start }
@@ -402,8 +362,6 @@ extension Language {
         return .normal
     }
 
-    /// A unified diff: `+` lines added, `-` lines removed, `@@` hunks headings, and the file
-    /// lines (`diff`, `index`, `---`, `+++`) keywords.
     private func scanDiff(_ s: [UInt16], into tokens: inout [Token]) -> State {
         guard let first = s.first else { return .normal }
         let kind: TokenKind?
@@ -429,8 +387,6 @@ extension Language {
         while j < s.count, s[j] == .space || s[j] == .tab { j += 1 }
         return j
     }
-
-    // MARK: Markdown
 
     private func scanMarkdown(_ s: [UInt16], from start: State, into tokens: inout [Token]) -> State {
         let n = s.count
@@ -458,7 +414,6 @@ extension Language {
             emit(i, i + 1, .punctuation)
             return .normal
         }
-        // List markers.
         if i + 1 < n, s[i] == .dash || s[i] == .star || s[i] == .plus, s[i + 1] == .space {
             emit(i, i + 1, .punctuation)
             i += 2
@@ -504,8 +459,6 @@ extension Language {
         }
         return nil
     }
-
-    // MARK: Markup
 
     private func scanMarkup(_ s: [UInt16], from start: State, into tokens: inout [Token]) -> State {
         let n = s.count
@@ -575,8 +528,6 @@ extension Language {
         return inTag ? .tag : .normal
     }
 
-    // MARK: Helpers
-
     private func closeString(_ s: [UInt16], from start: Int, quote: UInt16, triple: Bool) -> (end: Int, closed: Bool) {
         var i = start
         while i < s.count {
@@ -593,14 +544,12 @@ extension Language {
         return (s.count, false)
     }
 
-    /// A key: followed by `:` (not `::`) or, for TOML, INI and `.env`, `=`.
     private func isKey(_ s: [UInt16], after end: Int) -> Bool {
         guard let index = nextIndex(s, from: end) else { return false }
         if s[index] == .colon { return !(index + 1 < s.count && s[index + 1] == .colon) }
         return equalsKeys && s[index] == .equals && !(index + 1 < s.count && s[index + 1] == .equals)
     }
 
-    /// `name = value` languages.
     private var equalsKeys: Bool { id == "toml" || id == "ini" || family == .dotenv }
 
     private func next(_ s: [UInt16], from i: Int) -> UInt16? { nextIndex(s, from: i).map { s[$0] } }
@@ -672,7 +621,7 @@ extension UInt16 {
     public static let semicolon: UInt16 = 0x3B
     public static let less: UInt16 = 0x3C
     public static let equals: UInt16 = 0x3D
-    public static let greater: UInt16 = 0x3E
+    static let greater: UInt16 = 0x3E
     public static let question: UInt16 = 0x3F
     public static let at: UInt16 = 0x40
     public static let bracketOpen: UInt16 = 0x5B
@@ -685,8 +634,6 @@ extension UInt16 {
     public static let tilde: UInt16 = 0x7E
     public static let pipe: UInt16 = 0x7C
 }
-
-// MARK: - The languages
 
 extension Language {
     public static let plain = Language("plaintext", "Plain Text", family: .plain)
@@ -787,7 +734,6 @@ extension Language {
     public static let dotenv = Language("dotenv", "Environment", family: .dotenv, line: ["#"], keys: true)
     static let diff = Language("diff", "Diff", family: .diff)
 
-    /// Every language, by name, for the status row's menu.
     public static let all: [Language] = [
         plain, c, cpp, css, diff, dockerfile, dotenv, go, html, java, javascript, json, kotlin, lua, makefile, markdown, objc,
         php, ini, python, ruby, rust, shell, sql, swift, toml, typescript, xml, yaml,
@@ -819,7 +765,6 @@ extension Language {
         ".editorconfig": ini, ".npmrc": ini, ".env": dotenv, "Package.resolved": json,
     ]
 
-    /// The language for a file, from its name; plain text when unknown.
     public static func of(_ url: URL) -> Language {
         let name = url.lastPathComponent
         if let language = byName[name] { return language }
@@ -828,7 +773,6 @@ extension Language {
         return byExtension[url.pathExtension.lowercased()] ?? plain
     }
 
-    /// The language a code fence names (```ts, ```bash, ```yml); plain when unknown.
     public static func named(_ fence: String) -> Language {
         let word = fence.split(whereSeparator: { $0 == " " || $0 == "{" || $0 == "," }).first.map { $0.lowercased() } ?? ""
         guard !word.isEmpty else { return plain }

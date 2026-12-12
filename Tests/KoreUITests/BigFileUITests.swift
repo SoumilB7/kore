@@ -6,7 +6,6 @@ import src
 
 @testable import KoreUI
 
-/// A sparse file of `size` bytes (no disk used) with `head` at its start, in a folder of its own.
 private func sparseFile(_ name: String, size: Int64 = 3 << 30, head: Data = Data("a line of text\n".utf8)) throws -> URL {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-big-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -27,7 +26,6 @@ private func footprintPeak() -> UInt64 {
     return result == KERN_SUCCESS ? UInt64(info.ledger_phys_footprint_peak) : 0
 }
 
-/// The rise of this process's peak footprint across `work`.
 @MainActor private func peakRise<T>(_ work: () async throws -> T) async rethrows -> (T, UInt64) {
     let before = footprintPeak()
     let value = try await work()
@@ -44,9 +42,6 @@ func footprintNow() -> UInt64 {
     return result == KERN_SUCCESS ? UInt64(info.phys_footprint) : 0
 }
 
-/// The highest current footprint, above where it was, while `work` runs: sampled every
-/// millisecond from a thread of its own. Unlike the all-time peak, it falls back once memory is
-/// let go, so each try sees its own (a read of the whole file shows in every one).
 @MainActor func footprintRise<T>(_ work: () async throws -> T) async rethrows -> (T, UInt64) {
     let before = footprintNow()
     let highest = Held()
@@ -66,7 +61,6 @@ func footprintNow() -> UInt64 {
     return (value, top > before ? top - before : 0)
 }
 
-/// This thread's own CPU time (user and system), in seconds.
 func threadCPU() -> Double {
     let thread = mach_thread_self()
     defer { mach_port_deallocate(mach_task_self_, thread) }
@@ -79,7 +73,6 @@ func threadCPU() -> Double {
     return Double(info.user_time.seconds + info.system_time.seconds) + Double(info.user_time.microseconds + info.system_time.microseconds) / 1_000_000
 }
 
-/// Well under the file's 3 GB, whatever else the process holds meanwhile.
 private let flat: UInt64 = 100 << 20
 
 private func until(_ check: @MainActor () -> Bool) async throws {
@@ -90,21 +83,13 @@ private func until(_ check: @MainActor () -> Bool) async throws {
     }
 }
 
-/// A number two threads share.
 final class Held: @unchecked Sendable {
     let lock = NSLock()
     var value = 0.0
 }
 
-/// The app's paths to a file it didn't write keep a 3 GB file out of memory: the editor, Open
-/// Anyway, pictures, attachments, an edit's approval card.
 @MainActor @Suite("a multi-GB file in the app", .serialized)
 struct BigFileUITests {
-    /// Measured as this work's own, not the process's: memory as the current footprint's rise
-    /// while it runs (sampled; a 3 GB read raises it in every try, where the all-time peak keeps
-    /// another suite's), and the main thread as its CPU time across Open Anyway's main step (no
-    /// other suite's main-actor work, nor another process's load, counts). A try that another
-    /// suite's spike spoiled is tried again on a fresh document, at most three times.
     @Test func theEditorShowsTooLargeAndOpenAnywayItsStartOnly() async throws {
         let url = try sparseFile("weights.txt", head: Data(String(repeating: "0.5 1.0\n", count: (17 << 20) / 8).utf8))
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
@@ -117,7 +102,6 @@ struct BigFileUITests {
                 try await until { document.loaded }
             }
             #expect(document.file.content == .tooLarge(3 << 30))
-            // Its first 16 MB as read-only text: its String and the editor's storage, not 3 GB.
             var main = Double.infinity
             document.mainStep = { step in
                 let before = threadCPU()
@@ -135,20 +119,15 @@ struct BigFileUITests {
         }
         #expect(best.load < flat)
         #expect(best.open < 300 << 20)
-        // Its 16 MB of lines are worked out off the main thread with the text: setting them in
-        // the editor's storage is all the main thread does.
         print("BIGFILE Open Anyway 16 MB: main thread's CPU \(Int(best.main * 1000)) ms, load +\(best.load >> 20) MB, open +\(best.open >> 20) MB")
         #expect(best.main < 0.25)
     }
 
-    /// Open Anyway shows no further than the text view lays out at once: a model's weights after
-    /// a text header, or one line minified to megabytes, held the main thread 12 s.
     @Test func openAnywayStopsAtBinaryAndAtALongLine() {
         let text = Data("a: 1\nb: 2\n".utf8)
         #expect(FileDocument.showable(text + Data(count: 1 << 20)) == text)
         let long = Data("short\n".utf8) + Data(repeating: UInt8(ascii: "x"), count: 1 << 20)
         #expect(FileDocument.showable(long).count == 6 + FileDocument.showableLine)
-        // Not inside a character: "é" is two bytes, the cut falls between them.
         let accents = Data(repeating: UInt8(ascii: "x"), count: FileDocument.showableLine - 1) + Data("é".utf8)
         #expect(FileDocument.showable(accents).count == FileDocument.showableLine - 1)
         let lines = Data(String(repeating: "0.5 1.0\n", count: 1000).utf8)
@@ -190,7 +169,6 @@ struct BigFileUITests {
                 Attachments.fileNote(files[0]), Attachments.imagePayload(picture)
             )
         }
-        // None of them inline: each named by its path for the model to open.
         let blocks = content.array ?? []
         #expect(!blocks.contains { $0["type"]?.string == "document" || $0["type"]?.string == "image" })
         #expect(note.hasSuffix("(attached: open it with your tools)"))
@@ -207,8 +185,6 @@ struct BigFileUITests {
         #expect(rise < flat)
     }
 
-    /// The card's line is found in the file off the main actor (`ClaudeBackend.locatingEdit`);
-    /// building the card reads nothing.
     @Test func anEditsLineIsFoundOffMain() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("kore-edit-\(UUID().uuidString).swift")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -225,8 +201,6 @@ struct BigFileUITests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let fifos = (0..<24).map { folder.appendingPathComponent("notes\($0).md") }
         for fifo in fifos { #expect(mkfifo(fifo.path, 0o600) == 0) }
-        // As a tab resolves its file (`FileInfo.read`) and the editor reads it, on threads of
-        // their own: each must come back, with nothing read.
         let done = DispatchSemaphore(value: 0)
         for fifo in fifos {
             Thread.detachNewThread {
@@ -260,7 +234,6 @@ struct BigFileUITests {
         let url = folder.appendingPathComponent("log.txt")
         try Data(String(repeating: "a line of a log, as an agent appends it\r\n", count: 120_000).utf8).write(to: url)
         let document = FileDocument(url: url, autoSave: FileAutoSave(defaults: nil, pause: { _ in }))
-        // The read and decode happen off the main actor: the call itself returns at once.
         let start = ContinuousClock.now
         document.load()
         let held = ContinuousClock.now - start
@@ -270,8 +243,6 @@ struct BigFileUITests {
         document.closeAutoSave()
     }
 
-    /// The Olmicro stall (0.3.12): a pasted screenshot is read from the pasteboard on the main
-    /// thread and nothing more; it's saved, and its chip's picture made, off it.
     @Test func aPastedScreenshotIsNeverDecodedOnTheMainThread() async throws {
         let rep = try #require(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: 4000, pixelsHigh: 3000, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
@@ -288,7 +259,6 @@ struct BigFileUITests {
         #expect(data == png)
         let url = try #require(await pasted.urls()?.first)
         defer { try? FileManager.default.removeItem(at: url) }
-        // A PNG is kept as it came: no decode, no encode.
         #expect(try Data(contentsOf: url) == png)
         let attachment = Attachment(url: url)
         start = ContinuousClock.now

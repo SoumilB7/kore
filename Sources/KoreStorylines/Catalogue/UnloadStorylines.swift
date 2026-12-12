@@ -1,11 +1,10 @@
 import AppKit
 import Foundation
 import KoreCore
+import KoreModel
 import KoreUI
 import src
 
-/// A chat keeps its newest 15 turns in memory, and what's older can always be read back: these
-/// tell where that happens and where it must not.
 class UnloadStoryline: ChatStoryline {
     override class var isFamily: Bool { self == UnloadStoryline.self }
     override class var script: CLIScript { CLIScript(turns: (1...40).map(turn)) }
@@ -13,12 +12,8 @@ class UnloadStoryline: ChatStoryline {
     override func steps() -> [any Step] { [NoNap.step] + super.steps() }
 
     static func text(_ n: Int) -> String { MessageRailMarks.text(n) }
-    /// A turn played live says this: a long answer arriving under its send's glide can leave the
-    /// view short of the end, not following. Those read from history are long, for rows the lazy
-    /// stack only estimates.
     static func short(_ n: Int) -> String { "The answer to part \(n)." }
 
-    /// A message, a command and a long answer; some with an edit, one with an agent.
     static func turn(_ n: Int) -> [Beat] {
         var beats: [Beat] = [.startTurn]
         if n == 3 { beats.append(.agent(id: "helper", name: "Helper", says: "I looked into part 3.")) }
@@ -28,16 +23,12 @@ class UnloadStoryline: ChatStoryline {
         return beats
     }
 
-    /// Turns one after another; quicker than a send's glide, so the view may not be at its end
-    /// after them. The last goes when the others' glides are over, which brings it there.
     static func sends(_ range: ClosedRange<Int>) -> [any Step] {
         range.flatMap { n -> [any Step] in
             (n == range.upperBound ? [GlideEnds()] : []) + [Send(text(n)), TurnFinished(n)]
         } + [GlideEnds()]
     }
 
-    /// A chat of these turns, all built, read from its history: nothing's been sent in it, so
-    /// the reader's at its end.
     static func opened(_ turns: ClosedRange<Int>, _ story: Storyline) -> [any Step] {
         let provider = story.variant.provider ?? "claude"
         let name = "\(Swift.type(of: story).storyName)-\(provider)"
@@ -50,8 +41,6 @@ class UnloadStoryline: ChatStoryline {
             holds(max(turns.lowerBound, turns.upperBound - 14)...turns.upperBound),
             WaitIdle(),
             Do("Build every turn it holds") { try $0.activeChat().storyTranscript.showAll() },
-            // Built all at once (the message rail's way, before it jumps up), the rows above lay
-            // out anew and can take the view up with them: a reader at the end goes back there.
             WaitIdle(), Settle(), ToEnd(),
             drawn(answer: turns.upperBound),
         ]
@@ -69,7 +58,6 @@ class UnloadStoryline: ChatStoryline {
         ]
     }
 
-    /// A turn held on a command until the test lets it go.
     static func heldTurn(_ n: Int) -> [Beat] {
         [
             .startTurn, .tool(name: "Bash", detail: "sleep", output: "woke", wait: .release),
@@ -87,7 +75,6 @@ class UnloadStoryline: ChatStoryline {
         }
     }
 
-    /// Dim marks: the messages read as not loaded, every message marked.
     static func marks(earlier: Int, of all: Int) -> Expect {
         Expect("\(earlier) of \(all) marks dim", found: { $0.app.chat?.storyTranscript.railMarks.description }) { story in
             let marks = try story.activeChat().storyTranscript.railMarks
@@ -95,15 +82,12 @@ class UnloadStoryline: ChatStoryline {
         }
     }
 
-    /// A send's glide is over (`TranscriptTimeline.glide`).
     struct GlideEnds: Step {
         var label: String { "Let the send's glide end" }
         func run(_ story: StoryContext) async throws { try await Task.sleep(for: .milliseconds(2300)) }
     }
 
-    /// The end of the transcript, as the scroll bar takes it there.
     struct ToEnd: Step {
-        /// The chat, when it isn't the active one (a board's tile).
         var chat: (@MainActor (StoryContext) -> Chat?)?
         var label: String { "Back to the end" }
         func run(_ story: StoryContext) async throws {
@@ -111,7 +95,6 @@ class UnloadStoryline: ChatStoryline {
             for _ in 0..<6 {
                 guard let view = chat.storyTranscript.scrollView, let document = view.documentView else { throw StoryFailure.modelMissing("the scroll view") }
                 let y = document.bounds.height - view.contentView.bounds.height + view.contentInsets.bottom
-                // The reader's move (the scroll bar, End): theirs, so it takes up the end.
                 chat.storyTranscript.readerScrolled()
                 view.contentView.scroll(to: NSPoint(x: 0, y: y))
                 view.reflectScrolledClipView(view.contentView)
@@ -120,15 +103,12 @@ class UnloadStoryline: ChatStoryline {
         }
     }
 
-    /// A chat left behind another tab, to read it from there.
     @MainActor final class Left {
         var chat: Chat?
         var backend: ScriptedBackend?
         func users() -> [String] { chat?.rows.filter { $0.kind == "user" }.map(\.text) ?? [] }
     }
 
-    /// Notes the chat, then leaves it for a new chat's tab; `atEnd`, from its end, which a send's
-    /// glide may have left it short of (the rows behind that are another matter).
     static func leave(_ left: Left, atEnd: Bool = true) -> [any Step] {
         (atEnd ? [ToEnd(), readerAtEnd] : []) + [
             Do("Note the chat") { story in
@@ -143,16 +123,12 @@ class UnloadStoryline: ChatStoryline {
         Expect("messages \(range) in memory, behind the tab", found: { _ in left.users().description }) { _ in left.users() == range.map(text) }
     }
 
-    /// To a tab, and how it draws: every few milliseconds for a second from the press, the
-    /// transcript's never blank, and its last answer's where it stays.
     struct BackDrawn: Step {
         let tab: Int
-        /// The answer it's on, when the story knows it.
         var answer: Int?
         var label: String { "Back to tab \(tab), drawn at once" }
         var timeout: Duration? { .seconds(8) }
 
-        /// A band across the transcript is one colour.
         @MainActor static func blank(_ story: StoryContext) -> Bool {
             guard let frame = story.window?.contentView?.superview else { return true }
             let band = CGRect(x: 0, y: frame.bounds.height * 0.4, width: frame.bounds.width - 100, height: frame.bounds.height * 0.3)
@@ -165,7 +141,6 @@ class UnloadStoryline: ChatStoryline {
             return true
         }
 
-        /// Some row of the chat lies in the band, on the window's scale.
         @MainActor static func rowInBand(_ story: StoryContext) -> Bool {
             guard let window = story.window, let frame = window.contentView?.superview?.bounds, let chat = story.app.chat else { return false }
             let band = CGRect(x: 0, y: frame.height * 0.4, width: frame.width, height: frame.height * 0.3)
@@ -184,7 +159,6 @@ class UnloadStoryline: ChatStoryline {
             let end = Date().addingTimeInterval(1)
             while Date() < end {
                 let transcript = story.app.chat?.storyTranscript
-                // Up to the moment the tab's shown, nothing of it is on the screen to be blank.
                 if transcript?.showing == true {
                     looks += 1
                     if !Self.rowInBand(story) { away += 1 }
@@ -198,7 +172,6 @@ class UnloadStoryline: ChatStoryline {
                 }
                 let beforeSleep = Date()
                 try await Task.sleep(for: .milliseconds(4))
-                // How long the main thread was taken from this loop, other than by its own look.
                 slowest = max(slowest, Date().timeIntervalSince(beforeSleep))
             }
             let ms = { (t: TimeInterval) in Int(t * 1000) }
@@ -235,7 +208,6 @@ class UnloadStoryline: ChatStoryline {
         }) { try $0.activeChat().storyTranscript.readerAtEnd }
     }
 
-    /// The scroll view is at its end.
     static let atEnd = Expect("the view at the end", found: { story in
         guard let view = story.app.chat?.storyTranscript.scrollView, let document = view.documentView else { return "no scroll view" }
         return "bottom \(view.contentView.bounds.maxY) of \(document.frame.height)"
@@ -244,7 +216,6 @@ class UnloadStoryline: ChatStoryline {
         return view.contentView.bounds.maxY >= document.frame.height - 60
     }
 
-    /// Writes the rows, for a before and after to look at.
     static func dump(_ name: String) -> Do {
         Do("Dump the rows as \(name)") { story in
             let lines = try story.activeChat().dumpLines().map { String($0.prefix(120)) }
@@ -252,13 +223,11 @@ class UnloadStoryline: ChatStoryline {
         }
     }
 
-    /// What was just read in stays for a moment (`TranscriptStore.staysUntil`).
     struct StaysOver: Step {
         var label: String { "Let what was read in be" }
         func run(_ story: StoryContext) async throws { try await Task.sleep(for: .milliseconds(2200)) }
     }
 
-    /// A pause long enough for anything that was going to happen.
     struct Settle: Step {
         var label: String { "Give it a moment" }
         func run(_ story: StoryContext) async throws { try await Task.sleep(for: .milliseconds(800)) }
@@ -272,9 +241,6 @@ extension URL {
     }
 }
 
-/// A chat on screen keeps every turn, however long: at the end of a turn, and when asked. Left at
-/// its end, its oldest go, its marks go dim, the rest are as they were; coming back it's at its end,
-/// drawn at once, and stays so across switches, past the tabs kept built (`KeptChats.limit`).
 final class UnloadLeavingTab: UnloadStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [turn(16)]) }
@@ -285,7 +251,6 @@ final class UnloadLeavingTab: UnloadStoryline {
         steps += [
             Expect("nothing earlier yet") { try !$0.activeChat().storyTranscript.earlierAvailable },
             Send(Self.text(16)), TurnFinished(1), WaitIdle(), GlideEnds(),
-            // At its end, with nothing under way: only being on screen keeps its turns.
             ToEnd(), Self.readerAtEnd,
             Do("Ask for an unload") { try $0.activeChat().storyUnload() },
             Settle(),
@@ -309,7 +274,6 @@ final class UnloadLeavingTab: UnloadStoryline {
                 return after.count < before.count && Array(before.suffix(after.count)) == after
             },
             Snapshot("unload-back"),
-            // Again, then past the chats kept built (tabs 1 to 6: at most 3 of them).
             StartChat(), StartChat(), StartChat(),
         ]
         for other in [3, 4, 5, 6, 1, 3] {
@@ -319,16 +283,12 @@ final class UnloadLeavingTab: UnloadStoryline {
     }
 }
 
-/// Left scrolled up in its turns, a chat keeps them, and the reader's place; back at its end and
-/// left again, its oldest go.
 final class UnloadSparesReader: UnloadStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [turn(16)]) }
 
     final class Place { var top: CGFloat? }
 
-    /// Up to an answer, as many goes as it takes: one aims at what the rows between are estimated
-    /// at, and can land well short of a row that far off.
     struct ScrollUp: Step {
         let answer: Int
         var label: String { "Scroll up to answer \(answer)" }
@@ -380,13 +340,9 @@ final class UnloadSparesReader: UnloadStoryline {
     }
 }
 
-/// What left memory comes back as it was, twice over: the rows the store holds, and the rows
-/// built from them, the mode of the folds and the agents' cards included. A rollback and a fork
-/// work on a turn read back.
 final class UnloadLoadsBack: UnloadStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
-    /// The rows and lines of the turns of the first 15 that leave, as they were.
     final class Was {
         var dump: [String] = []
         var lines: [String] = []
@@ -417,7 +373,6 @@ final class UnloadLoadsBack: UnloadStoryline {
         }
         return super.steps() + Self.sends(1...15) + [
             WaitIdle(),
-            // Opened by hand, the second turn's fold is as it was left when it's back.
             Do("Open turn 2's fold") { try $0.activeChat().storyTranscript.toggleTurn(of: Self.text(2)) },
             Do("Keep the first turns' rows") { story in
                 let transcript = try story.activeChat()
@@ -429,7 +384,6 @@ final class UnloadLoadsBack: UnloadStoryline {
             Self.held(6...20, left),
             Press(.tab(1)), WaitIdle(),
             Self.marks(earlier: 5, of: 20),
-            // On the map, and its own work read back, with its turn out of memory.
             Expect("the helper still on the map") { try $0.activeChat().storyTranscript.mapAgents == ["helper"] },
             Expect("its work not in memory") { try $0.activeChat().storyTranscript.agentRows("helper") == 0 },
             Do("Open it") { try $0.activeChat().storyOpenAgent("helper") },
@@ -471,7 +425,6 @@ final class UnloadLoadsBack: UnloadStoryline {
                 chat.rollBack(entry)
             },
             Expect.rows("the rollback's rows") { rows in
-                // The cut turns edited files: the notice offers them back ("Restore files too").
                 rows.filter { $0.kind == "user" }.map(\.text) == [Self.text(1), Self.text(2)]
                     && rows.last?.text == Chat.rolledBackLine + " · " + Chat.restoreLabel(3)
             },
@@ -480,9 +433,6 @@ final class UnloadLoadsBack: UnloadStoryline {
     }
 }
 
-/// A rail click on a turn that left memory, read back from a history that gave its turns no
-/// duration: the turn takes up what it was, which was none (this crashed: the store was read
-/// while it was being written).
 final class UnloadJumpNoDuration: UnloadStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -505,8 +455,6 @@ final class UnloadJumpNoDuration: UnloadStoryline {
     }
 }
 
-/// A running turn and a message waiting behind it, left behind another tab: nothing goes
-/// meanwhile, what waits is delivered, and then the turns go.
 final class UnloadSparesRunning: UnloadStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [heldTurn(18), CLIScript.reply("The waiting one's answer.")]) }
@@ -541,7 +489,6 @@ final class UnloadSparesRunning: UnloadStoryline {
     }
 }
 
-/// A history that can't give turns back: the chat keeps them all, out of sight too.
 final class UnloadKeepsUnreadable: UnloadStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript {
@@ -562,7 +509,6 @@ final class UnloadKeepsUnreadable: UnloadStoryline {
     }
 }
 
-/// Rows only this run has (a notice, a turn's failure) keep their turn and all after it.
 final class UnloadKeepsLocalRows: UnloadStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript {
@@ -584,8 +530,6 @@ final class UnloadKeepsLocalRows: UnloadStoryline {
     }
 }
 
-/// A turn ends in a tab behind another, its reader having left it at the end: its oldest goes.
-/// Back, it's at its end, drawn at once.
 final class UnloadBehindTab: UnloadStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [heldTurn(16)]) }
@@ -609,7 +553,6 @@ final class UnloadBehindTab: UnloadStoryline {
     }
 }
 
-/// A chat in a board's tile on screen keeps its turns; the board left, they go.
 final class UnloadBoardTile: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .gate] }
     override class var chats: Int { 1 }
@@ -627,7 +570,6 @@ final class UnloadBoardTile: BoardStoryline {
         }
         return steps + [
             UnloadStoryline.GlideEnds(),
-            // At its end, with nothing under way: only being on screen keeps its turns.
             UnloadStoryline.ToEnd(chat: { tile($0) }),
             Expect("the tile's reader at the end", found: { story in
                 guard let view = tile(story)?.storyTranscript.scrollView, let document = view.documentView else { return "no scroll view" }
@@ -645,16 +587,12 @@ final class UnloadBoardTile: BoardStoryline {
     }
 }
 
-/// The real Claude backend over a file of its format, with a CLI that never comes up: all that
-/// reading it needs. A long chat with a compaction opens on its newest 15 turns, the rest come
-/// back whole, across the compaction, and leave again.
 final class UnloadClaudeFile: Storyline {
     override class var tags: Set<Tag> { [.resume, .gate] }
     override class var variants: [Variant] { [.claude] }
 
     static let session = "6f1c1d1e-0000-4000-8000-00000000f11e"
     static let turns = 40
-    /// The compaction: this many turns from the end.
     static let tail = 20
 
     static func file(turns: Int = turns, tail: Int = tail, answer: (Int) -> String = { "Part \($0) is fine." }) -> Data {
@@ -688,17 +626,14 @@ final class UnloadClaudeFile: Storyline {
         return out
     }
 
-    /// The rows of turns `from...`, and the compaction's where it falls, as a whole read shows them.
     static func expected(from first: Int) -> [String] {
         (first..<turns).flatMap { t -> [String] in
-            // A page that starts at the turn after a compaction has it in the page before.
             let lead = t == turns - tail && t > first ? ["divider", "summary Summary of the work so far."] : []
             return lead + ["user \(MessageRailMarks.text(t))", "tool Bash ls part-\(t) part \(t) listed", "assistant Part \(t) is fine."]
         }
     }
 
     static func rows(_ story: StoryContext) throws -> [String] {
-        // A notice says the CLI didn't come up: not the history's.
         try story.activeChat().rows.filter { $0.kind != "notice" }.map { row in
             row.kind == "divider" ? "divider" : [row.kind, row.tool, row.text, row.result].compactMap { $0 }.joined(separator: " ")
         }
@@ -740,10 +675,7 @@ final class UnloadClaudeFile: Storyline {
     }
 }
 
-/// The real backend and a CLI that exits at once, for as long as `steps` take: they run here so
-/// a failure can't leave the next storyline with them.
 struct WithClaudeFile: Step {
-    /// The chat's file, when it isn't `UnloadClaudeFile.file()`.
     var file: Data?
     let steps: [any Step]
     var label: String { "Open the long chat with the real backend, and read it" }
@@ -760,7 +692,6 @@ struct WithClaudeFile: Step {
         let (seams, standIns, retries) = (StorylineSeams.backend, CLIExecutable.standIns.value, Chat.startRetries.value)
         StorylineSeams.backend = nil
         CLIExecutable.standIns.value = ["claude": .init(executable: URL(fileURLWithPath: "/usr/bin/false"))]
-        // It's tried once: it mustn't come up as the real one once this is over.
         Chat.startRetries.value = []
         defer {
             StorylineSeams.backend = seams
@@ -774,8 +705,6 @@ struct WithClaudeFile: Step {
     }
 }
 
-/// A run nobody's using has its timers coalesced 100 ms apart after half a minute (App Nap), which
-/// takes its layout and drawing along. Someone pressing a tab is using the app: these run as that.
 @MainActor enum NoNap {
     private static var activity: NSObjectProtocol?
 
@@ -786,7 +715,6 @@ struct WithClaudeFile: Step {
     }
 }
 
-/// A line in a file of the run's.
 struct NoteLine: Step {
     let file: String
     let line: @MainActor (StoryContext) async -> String
@@ -796,7 +724,6 @@ struct NoteLine: Step {
     }
 }
 
-/// The longest the main thread stayed away from a tick of a few milliseconds, while it's watched.
 @MainActor final class MainStalls {
     private var ticker: Task<Void, Never>?
     private(set) var longest: TimeInterval = 0
@@ -822,15 +749,12 @@ struct NoteLine: Step {
     }
 }
 
-/// What a big chat costs, in numbers (`big-chat.notes`), with the real backend reading a file of
-/// its format: a page read back, all of it read back, its turns leaving, and the tab's return.
 final class UnloadBigClaudeFile: Storyline {
     override class var tags: Set<Tag> { ["bench"] }
     override class var variants: [Variant] { [.claude] }
 
     static let turns = 300
 
-    /// Reads back as the step says, and notes how long that took and the longest stall in it.
     struct Measured: Step {
         let what: String
         let index: Int
@@ -881,12 +805,9 @@ final class UnloadBigClaudeFile: Storyline {
     }
 }
 
-/// The footprint of five long chats read through and left at their ends, behind a new tab
-/// (`footprint.notes`).
 class UnloadFootprint: UnloadStoryline {
     override class var isFamily: Bool { false }
     override class var tags: Set<Tag> { ["bench"] }
-    /// Each chat's old turns read back first, rather than only opened.
     class var readThrough: Bool { true }
     static let turns = 120
 
@@ -942,7 +863,6 @@ class UnloadFootprint: UnloadStoryline {
     }
 }
 
-/// The same, each only opened.
 final class UnloadFootprintOpened: UnloadFootprint {
     override class var readThrough: Bool { false }
 }

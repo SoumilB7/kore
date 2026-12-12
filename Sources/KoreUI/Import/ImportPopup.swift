@@ -2,11 +2,6 @@ import KoreCore
 import src
 import SwiftUI
 
-/// The import picker (chat-handoff.html §2 A), in the composer popups' slot and frame: a quiet
-/// search past eight chats, the chats (logo, title, size, age; seven before it scrolls), then
-/// one footer line with Choose file… and Import. Picking a row fills the line; only the footer
-/// changes, and nothing moves. ↑ ↓ move a highlight over the chats and Return picks it. Esc, a
-/// click outside or typing in the composer closes it, and Return never imports.
 struct ImportPopup: View {
     let chat: Chat
     let state: ImportState
@@ -26,7 +21,6 @@ struct ImportPopup: View {
         }
     }
 
-    /// ↑ ↓ and Return for the list, the search field focused or not.
     private func listKey(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         switch event.keyCode {
@@ -38,8 +32,6 @@ struct ImportPopup: View {
         default: return false
         }
     }
-
-    // MARK: Search
 
     private var search: some View {
         HStack(spacing: Space.sm) {
@@ -55,8 +47,6 @@ struct ImportPopup: View {
         .onAppear { searchFocused = true }
         .onChange(of: searchFocused, initial: true) { _, focused in state.searching = focused }
     }
-
-    // MARK: List
 
     @ViewBuilder private var list: some View {
         let rows = state.shown
@@ -83,8 +73,6 @@ struct ImportPopup: View {
             .frame(height: Size.importRow * CGFloat(min(rows.count, Size.importRowsShown)))
         }
     }
-
-    // MARK: Footer
 
     private var footer: some View {
         HStack(spacing: Space.md) {
@@ -136,8 +124,6 @@ struct ImportPopup: View {
         }
     }
 
-    /// "23 turns · ~84k tokens · sent to OpenAI": the count's help says what goes at each level,
-    /// the company's what leaves.
     private func ready(_ preview: HandoffPreview) -> some View {
         HStack(spacing: 0) {
             caption(ImportState.count(preview), Theme.secondary).tip(ImportState.breakdown(preview))
@@ -155,9 +141,6 @@ struct ImportPopup: View {
     }
 }
 
-/// One chat in the picker: its source's logo, its title, then size and age in tertiary (a
-/// spinner in place of the age while it runs in another tab). Picked, the row's selection;
-/// under the pointer or the keys, its hover.
 private struct ImportRow: View {
     let row: ImportState.Row
     let folder: URL

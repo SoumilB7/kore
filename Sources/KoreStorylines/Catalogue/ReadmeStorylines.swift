@@ -4,12 +4,6 @@ import KoreCore
 import KoreUI
 import src
 
-// The README's pictures: each one tells a feature with the scripted CLI in a demo folder, so no
-// real account, email or chat shows. `scripts/readme-shots.sh` takes and frames them all; the
-// folder each opens is its name.
-
-/// Several logins for Claude in Account, privacy on: main active with its limits, a work login
-/// and a second one a click away.
 final class ReadmeAccounts: Storyline {
     override class var storyName: String { "acme-web" }
     override class var tags: Set<Tag> { ["readme"] }
@@ -42,7 +36,6 @@ final class ReadmeAccounts: Storyline {
                     ]))
                 }
             },
-            // An empty chat behind the popup, so nothing reads as cut off.
             OpenFolder(), StartChat("claude"),
             WaitForFocus(.id(StoryID.Composer.field)),
             Press(.id(StoryID.Composer.slash)), Press(.id(StoryID.Composer.command("account"))), WaitForElement(popup),
@@ -51,8 +44,6 @@ final class ReadmeAccounts: Storyline {
     }
 }
 
-/// One chat at work in the ways that keep it going: a compaction it made on its own, then Plan
-/// with commands allowed, Stay awake on, and a pasted screenshot in the next message.
 final class ReadmeFlow: Storyline {
     override class var storyName: String { "acme-api" }
     override class var tags: Set<Tag> { ["readme"] }
@@ -96,7 +87,6 @@ final class ReadmeFlow: Storyline {
     }
 }
 
-/// A Claude chat carried on in Codex: its turn, the divider, then Codex's own turn.
 final class ReadmePort: Storyline {
     override class var storyName: String { "acme-mobile" }
     override class var tags: Set<Tag> { ["readme"] }
@@ -113,8 +103,6 @@ final class ReadmePort: Storyline {
             ImportHistory("api-version-check.jsonl", lines: Readme.claudeChat),
             Send("Now add the same check to the iOS client"),
             Expect.rows("Codex's answer under the divider") { $0.last { $0.kind == "assistant" }?.text.hasPrefix("Done: the app") == true },
-            // The model has it before the window draws it: wait for the answer's own row to be
-            // drawn inside the window. Only looks: a locator would unfold or scroll to it.
             Expect("Codex's answer drawn in view", timeout: .seconds(10)) { story in
                 guard let window = story.window, let transcript = story.app.chat?.storyTranscript,
                       let answer = transcript.entries.last(where: { $0.kind == .answer }),
@@ -126,8 +114,6 @@ final class ReadmePort: Storyline {
     }
 }
 
-/// A board as a control panel: four chats of one release, Claude and Codex side by side,
-/// in one tab.
 final class ReadmeBoard: Storyline {
     override class var storyName: String { "acme-platform" }
     override class var tags: Set<Tag> { ["readme"] }
@@ -153,17 +139,14 @@ final class ReadmeBoard: Storyline {
     }
 }
 
-/// What the README's storylines share.
 @MainActor
 enum Readme {
-    /// Controls with one model, as a CLI would list it.
     static func controls(_ model: String, name: String = "Default") -> Beat {
         .event(.controlsLoaded(ChatControls(
             models: [ModelOption(id: model, name: name, resolved: model, efforts: ["low", "medium", "high"])],
             model: model, effort: "high", commands: [])))
     }
 
-    /// Privacy on for the picture, and back as it was after.
     static func privateEmails(_ story: StoryContext) {
         _ = story.stash(PrivacyWas.self) { PrivacyWas(Chat.storyAccountPrivacy) }
         Chat.storyAccountPrivacy = true
@@ -179,7 +162,6 @@ enum Readme {
         func finish() { StoryAwake.reset() }
     }
 
-    /// Lets fades and the caret settle, so the picture shows where they end.
     struct Settle: Step {
         var wait: Duration = .milliseconds(600)
         var label: String { "Let the window settle" }
@@ -203,7 +185,6 @@ enum Readme {
         let minimumVersion = response.value(forHTTPHeaderField: "X-Min-Version") ?? "2.3"
         """
 
-    /// A Claude chat of the API, as its transcript file holds it.
     static var claudeChat: [String] {
         let session = "7c1e-api"
         var lines: [[String: Any]] = []

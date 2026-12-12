@@ -2,27 +2,18 @@ import Foundation
 import KoreCore
 import LinkProtocol
 
-/// A box's side of a login move, over its link (1.14, `LinkLogins`): what `LoginMove` calls on
-/// the other device. Only on KoreNet (the session the login is sealed in), and only with a box
-/// that takes it; a box's refusal comes back as the engine's own failure.
 package struct BoxLogins: LoginMove.Remote {
     package let connection: HostConnection
     package let cli: String
-    /// The login's name on the box: what it's placed under (in), or which goes (out).
     package let login: String
-    /// This Mac's name, for the box's "from MacBook" line.
     package let host: String
-    /// What the CLI shows of the account (Claude's minimal `.claude.json`), sent with the login.
     package let profile: String?
-    /// A Keep: the login replaces the box's copy of the same sign-in (`login`) rather than
-    /// being refused as one it holds already.
     package let force: Bool
 
     package init(connection: HostConnection, cli: String, login: String, host: String, profile: String? = nil, force: Bool = false) {
         (self.connection, self.cli, self.login, self.host, self.profile, self.force) = (connection, cli, login, host, profile, force)
     }
 
-    /// Why the box can't take a login now: unreachable, not on KoreNet, or too old; nil: it can.
     @MainActor
     package static func unready(_ connection: HostConnection) -> LoginMove.Failure? {
         guard connection.isOnline else { return .unreachable }
@@ -59,7 +50,6 @@ package struct BoxLogins: LoginMove.Remote {
         _ = try await send(.accountExport, ControlArgs(provider: cli, phase: MovePhase.abort.rawValue, moveId: moveId))
     }
 
-    /// Each of the box's logins' fingerprints under `key`; nil when the box can't say.
     @MainActor
     package static func fingerprints(_ connection: HostConnection, cli: String, key: Data) async -> [LoginPrint]? {
         guard unready(connection) == nil else { return nil }
@@ -75,7 +65,6 @@ package struct BoxLogins: LoginMove.Remote {
         return result
     }
 
-    /// The box's refusal as the engine's failure: its words where they name one.
     package static func failure(_ result: LoginMoveResult) -> LoginMove.Failure {
         let words = result.message ?? ""
         switch words {
@@ -90,30 +79,24 @@ package struct BoxLogins: LoginMove.Remote {
         }
         if words.hasPrefix("inUse:"), let n = Int(words.dropFirst(6)) { return .inUse(n) }
         if result.code == .deniedControl { return .refused(words) }
-        // No answer (the link dropped before it): the box may have done it or not.
         if result.code == nil || result.code == .unknown { return .unreachable }
         return .refused(words)
     }
 }
 
 extension HostConnection {
-    /// One 1.14 command: the box's raw `LoginMoveResult`, or the link's own failure.
-    package func loginCommand(_ kind: ControlKind, _ args: ControlArgs) async -> LoginMoveResult {
+    func loginCommand(_ kind: ControlKind, _ args: ControlArgs) async -> LoginMoveResult {
         let (result, raw) = await commandRaw { id in HostWire.command(id: id, .control(kind, args)) }
         if let raw, let decoded = try? JSONDecoder().decode(LoginMoveResult.self, from: raw) { return decoded }
         return LoginMoveResult(id: result.id, ok: result.ok, code: result.code, message: result.message)
     }
 
-    /// The boxes held now (each alias's one link).
     package static var linked: [HostConnection] { Array(open.values) }
 }
 
-/// Another device's side of a login move over any link that carries 1.14 (another of the
-/// owner's Macs): the same calls as `BoxLogins`, through `send`.
 package struct PeerLogins: LoginMove.Remote {
     package typealias Send = @Sendable (_ kind: ControlKind, _ args: ControlArgs) async -> LoginMoveResult
     package let send: Send
-    /// Why it can't take a move now; nil: it can.
     package let unready: @Sendable () async -> LoginMove.Failure?
     package let cli: String
     package let login: String

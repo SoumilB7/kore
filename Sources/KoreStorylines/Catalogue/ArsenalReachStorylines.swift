@@ -5,12 +5,6 @@ import KoreLink
 import KoreUI
 import src
 
-/// What every chat's CLI is given so its agent can reach Kore (`KoreReach`): the `kore` MCP server
-/// in its launch arguments, the instruction saying it's there, and `kore` on its PATH. Under the
-/// chat, `kore mcp` (run as `kore` from that PATH) lists every tool; with Arsenal off a call says how
-/// the user turns it on. At Drive the next turn carries Kore's note and a model is found by a loose
-/// name. (Claude) Codex's Read only reads any file without asking, so a Manual chat opens no Codex
-/// chat; an Auto one opens one in Read only when it asks for it.
 final class ArsenalReach: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript {
@@ -23,7 +17,6 @@ final class ArsenalReach: ChatStoryline {
             turns: [CLIScript.reply("Ready."), CLIScript.reply("Ready."), CLIScript.reply("Ready."), CLIScript.reply("Ready.")])
     }
 
-    /// Codex chats opened in a run: their own models, and their own reply.
     static let codexScript = CLIScript(
         start: [.event(.controlsLoaded(ChatControls(
             models: [
@@ -40,7 +33,6 @@ final class ArsenalReach: ChatStoryline {
         #"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call","params":{"name":"\#(tool)","arguments":\#(arguments)}}"#
     }
 
-    /// `kore mcp` under chat a, run as the `kore` its CLI's PATH finds.
     private func mcp(_ lines: [String], _ what: String, _ check: @escaping @MainActor ([Int: [String: Any]]) throws -> Bool) -> KoreAs {
         var step = KoreAs(["mcp"], .chat("a"), what, input: lines.joined(separator: "\n") + "\n") { status, out, _ in
             let replies = Dictionary(AgentJSON.objects(out).compactMap { o in (o["id"] as? Int).map { ($0, o) } }) { a, _ in a }
@@ -50,7 +42,6 @@ final class ArsenalReach: ChatStoryline {
         return step
     }
 
-    /// A tool call's text, and whether it was an error.
     static func text(_ reply: [String: Any]?) -> (text: String, error: Bool) {
         let content = AgentJSON.path(reply, "result", "content") as? [[String: Any]]
         return (content?.first?["text"] as? String ?? "", AgentJSON.path(reply, "result", "isError") as? Bool ?? true)
@@ -102,8 +93,6 @@ final class ArsenalReach: ChatStoryline {
             },
             SendTo("a", "hello"), TurnsDone("a", 1),
 
-            // Off: every tool listed all the same; a call says how the user turns it on. The
-            // instructions say the one that works off: kore_remind on this chat.
             mcp(
                 [Self.initialize, #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, Self.call(3, "kore_new_chat", #"{"provider":"codex"}"#)],
                 "off: every tool, and a call says how to turn Arsenal on"
@@ -124,7 +113,6 @@ final class ArsenalReach: ChatStoryline {
                 Arsenal.shared.choose(.drive, a)
             },
             role("a", "Workspace") { $0.arsenal == .drive },
-            // a in front, at Drive: the icon in the titlebar.
             ExpectElement(.id(StoryID.Titlebar.arsenal)),
             Snapshot("titlebar-arsenal-drive"),
             SendTo("a", "next"), TurnsDone("a", 2),
@@ -135,7 +123,6 @@ final class ArsenalReach: ChatStoryline {
                 return notes.count == 1 && notes[0].hasPrefix("Kore note: Arsenal is now Workspace for this chat (\(a.shortID))")
             },
 
-            // A model by a loose name, as the CLI lists it.
             mcp([Self.initialize, Self.call(2, "kore_new_chat", #"{"model":"gpt 6 sol","text":"write a paragraph"}"#)], "a new chat on “gpt 6 sol”") { replies in
                 let call = Self.text(replies[2])
                 return !call.error && call.text.contains("Opened a \(name) chat. Sent.")
@@ -146,16 +133,13 @@ final class ArsenalReach: ChatStoryline {
                 let launched = ScriptedWorld.shared.backend(session: shown.sessionId)?.options.model
                 return shown !== a && shown.arsenal == nil && launched == "gpt-6-sol"
             },
-            // The new chat in front has Arsenal off: no icon.
             ExpectElement(.id(StoryID.Titlebar.arsenal), .absent),
             Do("b is that chat") { story in AgentCast.of(story).chats["b"] = try story.activeChat() },
         ] + (codex ? [] : [
-            // Codex from Manual: none, as Read only reads any file without asking.
             mcp([Self.initialize, Self.call(2, "kore_new_chat", #"{"provider":"codex"}"#)], "no Codex chat from Manual") { replies in
                 let call = Self.text(replies[2])
                 return call.error && call.text.contains("Only you can open a Codex chat")
             },
-            // From Auto: in Read only when asked.
             Do("a in Auto") { story in try AgentCast.of(story).chat("a").storySetMode("auto") },
             mcp([Self.initialize, Self.call(2, "kore_new_chat", #"{"provider":"codex","mode":"read only","text":"write a paragraph"}"#)], "a Codex chat in Read only from Auto") { replies in
                 let call = Self.text(replies[2])
@@ -176,7 +160,6 @@ final class ArsenalReach: ChatStoryline {
                 let call = Self.text(replies[2])
                 return call.error && call.text.contains("Only you can")
             },
-            // Another chat's model: not one freer than a (x's Read only is above Edit automatically).
             mcp([Self.initialize, Self.call(2, "kore_set_model", #"{"chat":"{x}","to":"gpt-6-luna"}"#)], "x is freer: its model isn't a's to set") { replies in
                 let call = Self.text(replies[2])
                 return call.error && call.text.contains("only you drive it")
@@ -187,7 +170,6 @@ final class ArsenalReach: ChatStoryline {
         ]
     }
 
-    /// A reached Codex chat's model, from its own list, by a typo; its turn waited on.
     private func reached(_ role: String) -> [any Step] {
         [
             mcp([Self.initialize, Self.call(2, "kore_set_model", #"{"chat":"{\#(role)}","to":"gpt 6.1 tera"}"#)], "\(role)'s model by a typo, from its Codex list") { replies in
@@ -220,8 +202,6 @@ final class ArsenalReach: ChatStoryline {
         ]
     }
 
-    /// a forked at its end, with a message, and before one of its messages, which goes back to the
-    /// fork's composer: each in front, carrying the conversation, in a's mode, Arsenal off.
     private func forks() -> [any Step] {
         [
             mcp([Self.initialize, Self.call(2, "kore_fork", #"{"chat":".","text":"go on from here"}"#)], "a forked, with a message") { replies in
@@ -243,8 +223,6 @@ final class ArsenalReach: ChatStoryline {
         ]
     }
 
-    /// Ten new chats an hour (forks count): each opened and closed until the eleventh, refused
-    /// with when the next frees up. `spent`: those already made.
     private func limits(spent: Int) -> [any Step] {
         (spent + 1...10).flatMap { n -> [any Step] in
             [
@@ -257,11 +235,6 @@ final class ArsenalReach: ChatStoryline {
     }
 }
 
-/// Live (`--live <cheap model>`): a chat at Drive is asked in the owner's words (with the cheap
-/// gpt-6-luna for the model the owner named) for a Codex tab on a model named loosely, with nothing
-/// telling it how beyond what Kore gives every chat. A new Codex tab comes up in front on gpt-6-luna
-/// with the agent's message; it's stopped once the message is in, to keep the run small. What each
-/// chat said goes to `agent-notes.txt`.
 final class ArsenalAskLive: Storyline {
     override class var tags: Set<Tag> { [.live] }
     override class var variants: [Variant] { [.claude, .codex] }

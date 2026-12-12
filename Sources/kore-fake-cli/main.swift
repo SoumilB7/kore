@@ -1,26 +1,7 @@
 import Foundation
 import KoreCore
 
-// A test's trampoline (`Disclaim`), as Kore's binary is the app's.
 Disclaim.execIfAsked()
-
-// Plays a recorded CLI session (a cassette, `Cassette`) in place of `claude` or `codex`, so Kore's
-// sessions, translators and process handling run end to end with no model (phase 12's process
-// mode). Kore launches it through `CLIExecutable.standIns` with the real CLI's arguments, in the
-// chat's folder, and this environment:
-//
-//   KORE_FAKE_AS=claude|codex      which CLI it is
-//   KORE_FAKE_CASSETTE=<path>      the cassette
-//   KORE_FAKE_CLAIMS=<path>        a file shared by every process of one run: which recorded
-//                                  processes are taken (a run can launch several CLIs)
-//   KORE_FAKE_PACE=<x>             0 (the default): output as fast as Kore reads it; 1: at the
-//                                  recorded times
-//
-// A recorded process plays in order. Its output goes out at once; at each run of recorded input
-// lines it waits for Kore's, matched loosely (`FakeMatch`) and in any order within the run. Ids
-// Kore makes up are learned from each match and put in place of the recorded ones in what
-// follows (`IdMap`). A line Kore sends that the cassette doesn't expect ends the process with
-// exit status 2 and says why on stderr.
 
 let environment = ProcessInfo.processInfo.environment
 
@@ -40,7 +21,6 @@ let paths = CassettePaths(
 let pace = Double(environment["KORE_FAKE_PACE"] ?? "") ?? 0
 let arguments = Array(CommandLine.arguments.dropFirst())
 
-// Recorded processes of this CLI started with these arguments, in recorded order.
 let sameCLI = cassette.processes.filter { ($0.cli ?? cli) == cli }
 let candidates = sameCLI.filter { FakeMatch.sameArguments($0.args.map(paths.restore), arguments) }
 let claims = Claims(path: environment["KORE_FAKE_CLAIMS"])
@@ -48,7 +28,6 @@ guard let first = claims.take(from: candidates.map(\.index)), var process = cand
     fail("no \(cli) process left in \(cassettePath) started with \(arguments) (recorded: \(sameCLI.map(\.args)))")
 }
 
-// Kore's stdin, a line at a time.
 let input = LineQueue()
 Thread.detachNewThread {
     var splitter = LineSplitter()
@@ -61,9 +40,6 @@ Thread.detachNewThread {
     input.close()
 }
 
-/// Another free recorded process that went exactly like this one up to `position` and expects
-/// `live` there: two `codex app-server`s (a chat's and the history list's) start the same, and
-/// which one Kore launched first isn't fixed.
 func alternative(at position: Int, for live: String) -> Cassette.Process? {
     let played = process.lines[..<position]
     return candidates.first { other in
@@ -97,7 +73,6 @@ while position < process.lines.count {
         var expected = Array(process.lines[position...].prefix { $0.dir == .in })
         let run = expected.count
         while !expected.isEmpty {
-            // Kore closed stdin: the CLI would have ended.
             guard let live = input.pop() else { exit(0) }
             if let hit = expected.firstIndex(where: { FakeMatch.matches(recorded: paths.restore($0.text), live: live) }) {
                 ids.learn(recorded: paths.restore(expected[hit].text), live: live)
@@ -109,10 +84,8 @@ while position < process.lines.count {
                 ids.learn(recorded: paths.restore(expected[hit].text), live: live)
                 expected.remove(at: hit)
             } else if let answer = FakeMatch.unrecordedAnswer(live) {
-                // A read the recording predates: answered, the recording's lines still awaited.
                 FileHandle.standardOutput.write(Data((answer + "\n").utf8))
             } else {
-                // What the lines ask for first (their key order varies), then the line itself.
                 fail(
                     "\(cassettePath), process \(process.index), line \(position + 1): Kore sent "
                         + "[\(FakeMatch.signature(of: live))]; the cassette expects "
@@ -122,6 +95,5 @@ while position < process.lines.count {
         position += run
     }
 }
-// The recording has no exit line: end when Kore closes stdin.
 while input.pop() != nil {}
 exit(0)

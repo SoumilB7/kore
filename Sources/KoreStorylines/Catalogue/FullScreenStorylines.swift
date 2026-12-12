@@ -1,10 +1,6 @@
 import AppKit
 import KoreUI
 
-/// Full screen: the tab row stays in view while the menu bar and the title bar slide down over
-/// the top of the window (the pointer at the top of the screen), moving down with them and
-/// clear of them, and back to the top when they go. Out of full screen the window's chrome is
-/// as it was: the transparent title bar's traffic lights in the tab row.
 final class FullScreenTabs: Storyline {
     override class var tags: Set<Tag> { ["window"] }
 
@@ -23,20 +19,15 @@ final class FullScreenTabs: Storyline {
             }) { story in
                 guard let window = story.window, window.styleMask.contains(.fullScreen), LeaveFullScreen.settled(story) == true
                 else { return false }
-                // The title bar has moved to its own window, over the top of the screen.
                 return TitleBarReach.container(window)?.window !== window && TitleBarReach.of(window) == 0
             },
             Self.tabsClear("with the title bar hidden", shown: false),
             Press(.id(StoryID.Titlebar.newtab)),
             Expect("two tabs, the second active") { $0.app.workspace.map { $0.tabs.count == 2 && $0.activeTab === $0.tabs[1] } ?? false },
 
-            // The pointer at the top of the screen: the title bar slides down over the window,
-            // its container moved frame by frame in the window macOS keeps it in. (A storyline's
-            // app isn't the active one, so the menu bar won't bring it: it's moved as macOS does.)
             SlideTitleBar(shown: true),
             Self.tabsClear("with the title bar shown", shown: true),
             Snapshot("full-screen-revealed"),
-            // The moved row takes the click.
             Click(.tab(1)),
             Expect("the first tab active") { $0.app.workspace.map { $0.activeTab === $0.tabs[0] } ?? false },
 
@@ -54,8 +45,6 @@ final class FullScreenTabs: Storyline {
         ]
     }
 
-    /// The tab row in full view, just under wherever the title bar ends (`shown`: over the top
-    /// of the window): nothing of it covered.
     static func tabsClear(_ when: String, shown: Bool) -> Expect {
         Expect("the tabs in full view \(when)", timeout: .seconds(3), found: { story in
             guard let window = story.window, let strip = stripTop(window) else { return "no tab strip" }
@@ -67,7 +56,6 @@ final class FullScreenTabs: Storyline {
         }
     }
 
-    /// Out of full screen: the compact title bar's row holds the tabs, the traffic lights in it.
     static func windowed(_ when: String) -> Expect {
         Expect("the transparent title bar with the tabs in its row \(when)", timeout: .seconds(3), found: { story in
             guard let window = story.window else { return nil }
@@ -81,7 +69,6 @@ final class FullScreenTabs: Storyline {
         }
     }
 
-    /// How far below the window's top the tab strip starts.
     static func stripTop(_ window: NSWindow) -> CGFloat? {
         guard let frame = StoryElement(StoryID.Tabs.strip, in: window)?.frame, frame.height > 0 else { return nil }
         return window.frame.height - frame.maxY
@@ -92,16 +79,12 @@ final class FullScreenTabs: Storyline {
         return window.frame.height - frame.midY
     }
 
-    /// The close button's middle, below the window's top.
     static func closeMid(_ window: NSWindow) -> CGFloat? {
         guard let button = window.standardWindowButton(.closeButton), button.window === window else { return nil }
         return window.frame.height - button.convert(button.bounds, to: nil).midY
     }
 }
 
-/// Moves the full-screen title bar in or out of sight over 10 frames, as macOS slides it when
-/// the pointer reaches the top of the screen: its container from below its window's bottom
-/// edge to that edge.
 struct SlideTitleBar: Step {
     let shown: Bool
     var label: String { shown ? "Slide the title bar down" : "Slide the title bar back up" }
@@ -119,11 +102,9 @@ struct SlideTitleBar: Step {
     }
 }
 
-/// Leaves full screen however the storyline ended.
 @MainActor
 private final class LeaveFullScreen: StoryFinishing {
     weak var window: NSWindow?
-    /// True once in full screen, false once out again; nil while it moves.
     var settled: Bool?
     private var observers: [NSObjectProtocol] = []
 
@@ -137,7 +118,6 @@ private final class LeaveFullScreen: StoryFinishing {
         }
     }
 
-    /// Whether the storyline's window has finished moving into full screen (true) or out (false).
     static func settled(_ story: StoryContext) -> Bool? { story.stash(LeaveFullScreen.self) { LeaveFullScreen(story.window) }.settled }
 
     func finish() {
@@ -145,4 +125,3 @@ private final class LeaveFullScreen: StoryFinishing {
         if let window, window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
     }
 }
-

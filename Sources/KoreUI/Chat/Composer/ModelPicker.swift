@@ -3,24 +3,17 @@ import Observation
 import src
 import SwiftUI
 
-/// The model and mode pickers' state in one chat: which is open (one at a time, in the popups'
-/// place), where the keys and the pointer are, and the rows whose folded chips were shown.
 @MainActor @Observable
 final class PickerState {
     enum Kind: Equatable {
         case model, mode
 
-        /// Its kind among what's open over the composer.
         var popup: OpenPopup { self == .model ? .model : .mode }
     }
 
     private(set) var open: Kind?
-    /// What the hover fill is on: the chip or row under the pointer, or where the arrows put it.
     var lit: PickerSpot?
-    /// Families whose "…" chip was pressed: their row wraps to show every version.
     private(set) var unfolded: Set<String> = []
-    /// The chip and pill (global frames): a click on one isn't outside its popup, so the chip's
-    /// own action can close it. Kept for the click monitor, never shown.
     @ObservationIgnored var chips: [Kind: CGRect] = [:]
 
     func toggle(_ kind: Kind) {
@@ -35,23 +28,14 @@ final class PickerState {
 
     func unfold(_ family: String) { unfolded.insert(family) }
 
-    /// The pointer left `spot`: its fill goes, unless the keys have moved it on.
     func leave(_ spot: PickerSpot) {
         if lit == spot { lit = nil }
     }
 }
 
-/// The model chip's popup (model-picker.html, A): one row per family, its versions newest first
-/// as chips, the current model the one accent chip; a rule, then effort as a slider, and fast
-/// mode's switch where the account and the model can have it; in a Claude chat, a rule and
-/// "Switch models when flagged" last. A pick applies at once and the
-/// popup stays, so effort can follow; Return picks and closes, Space picks and stays, Esc, a
-/// click outside or typing closes it. Chips that don't fit fold into a "…" chip, which wraps the
-/// row when pressed.
 struct ModelPicker: View {
     let chat: Chat
     let state: PickerState
-    /// The chips' column, measured: how many chips a row has room for.
     @StateObject private var room = Local<CGFloat>(.infinity)
 
     private var controls: ControlsStore { chat.controls }
@@ -85,7 +69,6 @@ struct ModelPicker: View {
                             .font(TextStyle.bodyMedium)
                             .foregroundStyle(offered.isEmpty && !scale.isEmpty ? Theme.tertiary : Theme.text)
                             .frame(minHeight: Size.hitTarget)
-                        // Fast mode beside the effort, a gap apart: one bolt, filled while it's on.
                         HStack(alignment: .top, spacing: Space.xl) {
                             if !scale.isEmpty {
                                 EffortSlider(
@@ -120,10 +103,6 @@ struct ModelPicker: View {
 
     private func flipFast() { chat.setFastMode(!controls.fastMode) }
 
-    // MARK: Rows
-
-    /// The family's name, which picks its newest version; hovering it lights that chip. A
-    /// family of one with no number is its own chip.
     @ViewBuilder private func name(_ family: ModelFamily, row: Int) -> some View {
         let spot = PickerSpot.chip(row: row, column: 0)
         if family.versionless {
@@ -133,7 +112,6 @@ struct ModelPicker: View {
             )
             .storyID(StoryID.Composer.modelChip(family.newest.id))
             .tabStop(StoryID.Composer.modelChip(family.newest.id)) { pick(family.newest) }
-            // Its name in line with the other families', its fill reaching past it.
             .padding(.leading, -Space.md)
         } else {
             Button {
@@ -153,8 +131,6 @@ struct ModelPicker: View {
         }
     }
 
-    /// The versions, newest first: as many as fit, then a "…" chip; all of them, wrapped, once
-    /// it's pressed (or the keys or the current model are past the fold).
     @ViewBuilder private func chips(_ family: ModelFamily, row: Int) -> some View {
         if family.versionless {
             Color.clear.frame(height: Size.Picker.chip)
@@ -195,20 +171,15 @@ struct ModelPicker: View {
         .tip(member.model.name)
     }
 
-    // MARK: Picking
-
     private func pick(_ model: ModelOption) {
         if model.id != controls.modelId { chat.setModel(model) }
     }
 
-    /// The pointer moves the one highlight, as in a menu; a chip the keys' highlight sits under
-    /// a resting pointer keeps it until the pointer moves.
     private func hover(_ spot: PickerSpot, _ inside: Bool) {
         guard PointerGate.moved else { return }
         if inside { state.lit = spot } else { state.leave(spot) }
     }
 
-    /// Where the current model's chip is, for the first arrow.
     private func currentSpot(_ families: [ModelFamily]) -> PickerSpot {
         for (row, family) in families.enumerated() {
             if let column = family.members.firstIndex(where: { $0.model.id == controls.modelId }) {
@@ -225,9 +196,6 @@ struct ModelPicker: View {
         return families[row].members[column].model
     }
 
-    /// ←→ versions (or, on the slider, the level, live), ↑↓ families and down to the slider and
-    /// the switch; Return picks (or flips) and closes, Space picks and stays. Any other key isn't
-    /// the picker's.
     private func key(_ event: NSEvent, _ families: [ModelFamily]) -> Bool {
         guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return false }
         let grid = ModelPickerGrid(
@@ -256,7 +224,6 @@ struct ModelPicker: View {
             state.lit = grid.move(from, move)
             return true
         }
-        // Nothing lit: Return and Space are the Tab ring's, or close it.
         guard state.lit != nil else { return false }
         switch event.keyCode {
         case 36, 76:
@@ -274,15 +241,10 @@ struct ModelPicker: View {
     }
 }
 
-// MARK: - Pieces
-
-/// A version chip: secondary at rest, the hover fill under the pointer or the keys, the current
-/// model in the accent on the command fill.
 private struct VersionChip: View {
     let label: String
     let current: Bool
     let lit: Bool
-    /// A family's name standing as its one chip: the name's type.
     var name = false
     let pick: () -> Void
     let hover: (Bool) -> Void
@@ -311,8 +273,6 @@ private struct VersionChip: View {
     }
 }
 
-/// Fast mode: a bolt, hollow while off and filled in the accent while on; the hover says what
-/// it costs, or that a rate limit has it at standard speed for now.
 private struct FastBolt: View {
     let on: Bool
     let paused: Bool
@@ -325,7 +285,6 @@ private struct FastBolt: View {
 
     var body: some View {
         Button(action: flip) {
-            // The bolt and what it costs beside it, "2×": seen before it's turned on.
             HStack(spacing: Space.xxs) {
                 Image(systemName: on ? "bolt.fill" : "bolt")
                     .font(TextStyle.title)
@@ -350,7 +309,6 @@ private struct FastBolt: View {
     }
 }
 
-/// The "…" chip of a row whose versions don't all fit: pressed, the row wraps to show them.
 private struct MoreChip: View {
     let unfold: () -> Void
     @StateObject private var hovered = Local(false)
@@ -371,10 +329,6 @@ private struct MoreChip: View {
     }
 }
 
-/// Effort as a slider over every level the CLI's models offer, so it keeps its length: levels
-/// this model lacks are hollow stops with tertiary labels, and the thumb skips them. A model
-/// with none dims the track and has no thumb. Narrower than `labelsMin`, only the current
-/// level is named.
 private struct EffortSlider: View {
     let scale: [String]
     let offered: [String]
@@ -402,8 +356,6 @@ private struct EffortSlider: View {
         }
         .padding(.bottom, Space.xs)
         .hoverFill(lit, Theme.Row.selected(.surface))
-        // A click on a level's column (its stop or its label) picks it, or the offered level
-        // nearest it; a drag slides through the offered ones.
         .overlay {
             HStack(spacing: 0) {
                 ForEach(Array(scale.enumerated()), id: \.element) { index, level in
@@ -433,7 +385,6 @@ private struct EffortSlider: View {
         }
     }
 
-    /// Each level's column centre: the stops sit under their labels.
     private func x(_ index: Int, _ width: CGFloat) -> CGFloat {
         width / CGFloat(max(scale.count, 1)) * (CGFloat(index) + 0.5)
     }
@@ -477,7 +428,6 @@ private struct EffortSlider: View {
     private func label(_ level: String, index: Int, narrow: Bool) -> some View {
         let isCurrent = index == thumb
         let has = offered.contains(level)
-        // Over its column, not sizing it: the columns stay equal, under their stops.
         return Text(" ")
             .font(TextStyle.caption)
             .hidden()
@@ -493,27 +443,23 @@ private struct EffortSlider: View {
             }
     }
 
-    /// A storyline's press on an offered level sets it; one the model lacks is clicked instead.
     private func press(_ level: String) -> (@MainActor @Sendable () -> Void)? {
         guard offered.contains(level) else { return nil }
         let set = set
         return { set(level) }
     }
 
-    /// A drag at `x`: the offered level nearest the column it's over.
     private func slide(to x: CGFloat) {
         guard width.value > 0, !scale.isEmpty else { return }
         pick(Int(x / (width.value / CGFloat(scale.count))))
     }
 
-    /// The offered level nearest the `stop`th.
     private func pick(_ stop: Int) {
         let stop = min(max(stop, 0), scale.count - 1)
         if let level = EffortScale.nearest(stop, offered: offered, scale: scale), level != current { set(level) }
     }
 }
 
-/// Chips in rows as wide as the room, wrapping: an unfolded family's versions.
 private struct ChipFlow: SwiftUI.Layout {
     let spacing: CGFloat
 
@@ -547,8 +493,6 @@ private struct ChipFlow: SwiftUI.Layout {
 }
 
 extension ModelFamily {
-    /// A chip's width for its label: the label in the chip's type (medium, the wider of its
-    /// two weights, so a chip turning current doesn't fold its row) and its padding.
     @MainActor static func chipWidth(_ label: String) -> CGFloat {
         let font = NSFont.monospacedDigitSystemFont(ofSize: 12 * Zoom.shared.scale, weight: .medium)
         return ((label as NSString).size(withAttributes: [.font: font]).width).rounded(.up) + 2 * Space.md

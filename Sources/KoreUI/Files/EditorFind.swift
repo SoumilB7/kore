@@ -2,9 +2,6 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// The editor's find and replace (look §5): every match found at once, shown as a fill, the
-/// current one stronger and selected. Case, whole word and regex toggles; replace one or all,
-/// each one undoable step.
 @MainActor @Observable
 final class FindModel {
     var isOpen = false
@@ -24,18 +21,14 @@ final class FindModel {
     }
     private(set) var matches: [NSRange] = []
     private(set) var current: Int?
-    /// The regex doesn't compile.
     private(set) var invalid = false
-    /// Bumped to put the caret back in the field.
     private(set) var focusRequest = 0
 
     @ObservationIgnored weak var controller: CodeEditorController?
     @ObservationIgnored private var expression: NSRegularExpression?
     @ObservationIgnored private var highlighted: [NSRange] = []
     @ObservationIgnored private var researchQueued = false
-    /// More than this many matches stop counting ("10000+").
     static let cap = 10_000
-    /// Fills drawn for at most this many matches.
     static let highlightCap = 2_000
 
     var countLabel: String {
@@ -64,13 +57,10 @@ final class FindModel {
         controller?.focus()
     }
 
-    /// ⌘E: the selection becomes the query, without opening the bar.
     func useSelection() {
         guard let text = controller?.textView, text.selectedRange().length > 0 else { return }
         query = (text.string as NSString).substring(with: text.selectedRange())
     }
-
-    // MARK: Searching
 
     func search() {
         guard isOpen, let controller else { return }
@@ -100,7 +90,6 @@ final class FindModel {
         highlight()
     }
 
-    /// After an edit: once, when the edits of this turn of the run loop are done.
     func textChanged() {
         guard isOpen, !researchQueued else { return }
         researchQueued = true
@@ -131,8 +120,6 @@ final class FindModel {
         text.scrollRangeToVisible(matches[current])
     }
 
-    // MARK: Replacing
-
     func replaceOne() {
         guard let current, let expression, let text = controller?.textView else { return }
         let range = matches[current]
@@ -156,7 +143,6 @@ final class FindModel {
         let text = controller.textView
         let template = regex ? replacement : NSRegularExpression.escapedTemplate(for: replacement)
         controller.undo.beginUndoGrouping()
-        // From the end, so earlier ranges stay put.
         for range in matches.reversed() {
             let found = (text.string as NSString).substring(with: range)
             let with = expression.stringByReplacingMatches(
@@ -168,8 +154,6 @@ final class FindModel {
         controller.undo.endUndoGrouping()
         search()
     }
-
-    // MARK: Fills
 
     private func highlight() {
         clearHighlights()
@@ -196,10 +180,6 @@ final class FindModel {
     }
 }
 
-// MARK: - The bar
-
-/// What the find bar shows and does: the editor's find, and a chat's (`TranscriptFind`). One bar,
-/// so the look is one (VS Code's find widget).
 @MainActor protocol FindBarModel: AnyObject, Observable {
     var query: String { get set }
     var caseSensitive: Bool { get set }
@@ -207,15 +187,12 @@ final class FindModel {
     var regex: Bool { get set }
     var countLabel: String { get }
     var hasMatches: Bool { get }
-    /// Why the query isn't a regular expression, said under the field.
     var invalidMessage: String? { get }
     var focusRequest: Int { get }
-    /// Replace is the editor's; a transcript can't be replaced in.
     var canReplace: Bool { get }
     var showReplace: Bool { get set }
     var replacement: String { get set }
     var canReplaceOne: Bool { get }
-    /// The field has the keys (`TranscriptFind.fieldFocused`).
     func fieldFocus(_ on: Bool)
     func barMoved(_ frame: CGRect)
     func next()
@@ -254,17 +231,13 @@ extension TranscriptFind: FindBarModel {
 }
 
 extension StoryID.Editor.Find {
-    /// The field's Aa, ab and .* toggles.
     package static let matchCase = StoryID(.editor, "find.case")
     package static let wholeWord = StoryID(.editor, "find.word")
     package static let regex = StoryID(.editor, "find.regex")
-    /// "3 of 12", "No results".
     package static let count = StoryID(.editor, "find.count")
-    /// What's wrong with the expression, under the field.
     package static let invalid = StoryID(.editor, "find.invalid")
 }
 
-/// The find bar at the editor's top-right (look §5).
 struct FindBar<Model: FindBarModel>: View {
     let find: Model
     @FocusState private var field: Field?
@@ -301,9 +274,7 @@ struct FindBar<Model: FindBarModel>: View {
                         Toggle(label: ".*", isOn: find.regex, help: "Use Regular Expression (⌥⌘R)") { find.regex.toggle() }
                             .storyID(StoryID.Editor.Find.regex)
                     }
-                    // VS Code: an expression that doesn't compile outlines the field in red.
                     .modifier(FindField(failed: find.invalidMessage != nil, focused: field == .query))
-                    // …and "No results" says so in red.
                     Text(find.countLabel)
                         .font(Chrome.labelDigits)
                         .foregroundStyle(!find.query.isEmpty && !find.hasMatches ? Theme.danger : Theme.secondary)
@@ -320,7 +291,6 @@ struct FindBar<Model: FindBarModel>: View {
                         .storyID(StoryID.Editor.Find.close)
                 }
                 if let message = find.invalidMessage {
-                    // Under the field, as VS Code's input says what's wrong.
                     Text(message)
                         .font(Chrome.caption)
                         .foregroundStyle(Theme.text)
@@ -366,7 +336,6 @@ struct FindBar<Model: FindBarModel>: View {
         .onExitCommand { find.close() }
         .onAppear { field = .query }
         .onChange(of: find.focusRequest) {
-            // ⌘F again: the field's text selected, as VS Code does.
             field = .query
             DispatchQueue.main.async { (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectAll(nil) }
         }
@@ -390,7 +359,6 @@ private struct FindField: ViewModifier {
     }
 }
 
-/// Case, word and regex toggles inside the field.
 private struct Toggle: View {
     let label: String
     let isOn: Bool
@@ -407,7 +375,6 @@ private struct Toggle: View {
                 .foregroundStyle(isOn || hovered.value ? Theme.text : Theme.secondary)
                 .frame(width: Size.Editor.findToggle, height: Size.Editor.findToggle)
                 .background(isOn ? Theme.surfaceHover : .clear, in: RoundedRectangle(cornerRadius: Radius.glyph))
-                // On, outlined in the accent, as VS Code's options are.
                 .overlay(RoundedRectangle(cornerRadius: Radius.glyph).strokeBorder(isOn ? Theme.accent : .clear, lineWidth: Stroke.hairline))
                 .hitTarget(Size.Editor.findToggleReach)
         }
@@ -418,10 +385,6 @@ private struct Toggle: View {
     }
 }
 
-// MARK: - The scroller's ticks
-
-/// A 2pt accent tick on the vertical scroller per match, at its line's place in the file (look
-/// §5), so where the matches are shows at a glance. One tick per pixel row however many share it.
 struct FindTicks: View {
     let find: FindModel
     let lines: LineIndex

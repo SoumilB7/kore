@@ -3,25 +3,15 @@ import KoreCore
 import LinkProtocol
 import src
 
-/// A chat that runs on a box: a normal `Chat` whose backend is the box's own (link 1.5, box
-/// parity). Each call crosses as one `chat.call` to the chat's real backend there; its events come
-/// back unchanged (`chat.events`), so this Mac's chat, transcript and stores take them as they
-/// take a local CLI's: model chip, context wheel, compaction, agents, approvals, everything.
-///
-/// It shows the local copy first, and stays readable offline. A chat new from this Mac is made on
-/// the box at its first start (`chat.new` in the window's folder, or a fork's start).
 @MainActor
 package final class LinkChatBackend: ChatBackend, HostFollower {
-    /// What a chat new from this Mac is made with on the box.
     package struct Making: Sendable {
         package var model: String?
-        /// A fork's start: the session and the message it forks at.
         package var forkFrom: String?
         package var forkAt: String?
         package var title: String?
         package var mode: String?
         package var effort: String?
-        /// The rest of a fork's original's settings (fast, plan, its login, auto-compact point).
         package var settings: ChatSettings?
 
         package init(
@@ -45,88 +35,58 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     package private(set) var chatId: String?
     package let connection: HostConnection
     private let provider: ProviderDescriptor
-    /// The box's folder, as it names it.
     private let folder: String
     private let making: Making
 
-    /// The box's log this copy follows, and the last seq it holds.
     private var log: String?
     private var seq: Int?
     private var assembler = StreamAssembler()
-    /// Something was shown: a history from the box from now on rebuilds it.
     private var shown = false
-    /// The turn what was shown left open (nil when none).
     private var openTurn: TurnID?
-    /// A follow's catch-up comes in until the frame the box marks live (`HostConnection.marksLive`):
-    /// meanwhile its events wait here, and go to the chat at once, as its history.
     private var catchingUp = true
     private var backlog: [ChatEvent] = []
     private var starting: Task<Void, Error>?
     private var closed = false
-    /// Sync level 2: a mirror on this Mac of a chat that lives on the box. It shows this Mac's
-    /// copy and never follows the chat; the copy is brought up to date in batches
-    /// (`ChatMirrorBatches`) and read again (`reread`).
     package var mirror = false
     private var titleSaid: String?
-    /// Messages and answers this chat sent in this run: the box's copies of them are shown already.
     private var sentHere: Set<String> = []
-    /// The cards the box asked, as shown: one whose answer the box refuses is asked again.
     private var asked: [String: Approval] = [:]
 
-    /// The box's title for the chat changed (a rename there, or its first title).
     package var onTitle: ((String) -> Void)?
-    /// A changed file's path as this Mac's window names it (a box path's stand-in): the changes
-    /// views and a file tab's turn mark read it.
     package var localPath: ((String) -> String)?
-    /// A chat made from this Mac has its id on the box.
     package var onCreated: ((String) -> Void)?
-    /// The chat's Arsenal tier here (`watch`, `own`, `drive`, `device`; nil for off), told to the
-    /// box with each message so its CLI has the `kore_app` server while it's on (1.6).
     package var arsenal: () -> String? = { nil }
-    /// With Device: when it ends (ms since 1970), said with the tier so the box ends it then.
     package var arsenalUntil: () -> Int64? = { nil }
-    /// The tier as the box takes it: `device` is `drive` to a box that doesn't know it.
     private func boxTier(_ tier: String?) -> String? { BoxTools.said(tier, caps: connection.caps) }
-    /// A `KoreReach.note` for the next message (the tier changed since the agent was told).
     private var note: String?
-    /// 1.9: what the box keeps with the chat changed from another client (its controls'
-    /// auto-compact point and draft, its meta's Arsenal tier): this chat takes it. Each is the
-    /// box's value; changes this Mac made itself, or that crossed with one, aren't said back.
     package var onAutoCompact: ((Int?) -> Void)?
     package var onDraft: ((String) -> Void)?
+    package var onDraftFiles: (([DraftFile]) -> Void)?
     package var onArsenal: ((String?) -> Void)?
-    /// The chat an Arsenal chat opened it from, here (nil: the owner's own, or taken over): the
-    /// box keeps it (`setOpener`) and guards its deletes. `onOpener`: the box's changed from
-    /// another client, or a box chat's own Arsenal opened it.
     package var opener: () -> ArsenalOpener? = { nil }
+    package var keptOpener: () -> ArsenalOpener? = { nil }
+    package var keptArsenal: () -> Void = {}
+    package var onBoxRuns: ((Bool) -> Void)?
+    package var onReportsHeld: ((Bool) -> Void)?
+    package var onReminder: ((LinkReminder?) -> Void)?
     package var onOpener: ((ArsenalOpener?) -> Void)?
-    /// The box's values as last seen (nil: none seen on this link yet), and this Mac's calls
-    /// setting them still under way.
     private var seen: (autoCompact: Int??, draft: String?, arsenal: String??, opener: ArsenalOpener??) = (nil, nil, nil, nil)
-    /// The box's count of draft changes as last seen, and one of them this Mac's own.
     private var draftRev: Int??
     private var ownDraftRevs = 0
     private var setting: (autoCompact: Int, draft: Int, arsenal: Int, opener: Int) = (0, 0, 0, 0)
     private var draftSoon: Task<Void, Never>?
-    /// The chat's controls as the box's meta last said them (set there, on another client, or
-    /// while its CLI slept: Claude says no event for a model or an effort), and this Mac's calls
-    /// changing one still under way (the box's word on it waits for theirs).
+    private var seenFiles: [DraftFile]?
+    private var filesSoon: Task<Void, Never>?
+    private var settingFiles = 0
     private var boxSaid = BoxControls()
     private var inFlight: [BoxControls.Field: Int] = [:]
-    /// Where the box chat's model requests go: this Mac's usage, so Kore's share of the plan's
-    /// limits counts them (tests set their own).
     package var usage: @Sendable (ForwardedRequest) -> Void = { request in Task { await KoreUsage.shared.forwarded(request) } }
-    /// Who the box's CLI is signed in as (box, CLI, email): its requests count only for that
-    /// login's plan.
     package var login: @Sendable (String, String, String?) -> Void = { box, cli, email in
         Task { await KoreUsage.shared.boxLogin(box: box, cli: cli, email: email) }
     }
-    /// Kore's share of a reading, worked out on this Mac (the box keeps no usage of its own).
     package var shares: @Sendable (PlanReading, String) async -> KoreShares? = { reading, cli in
         await Task.detached(priority: .utility) { await KoreUsage.shared.shares(for: reading, cli: cli) }.value
     }
-    /// Who the box's CLI is signed in as, its email (`account.refresh` runs the CLI there for a
-    /// moment); tests answer for it.
     package var whoIs: @MainActor (HostConnection, String) async -> String? = { connection, cli in
         let result = await connection.command { HostWire.refresh(id: $0, provider: cli) }
         return result.ok ? result.account?.email : nil
@@ -146,11 +106,7 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     }
 
     package var sessionId: String? { chatId }
-    /// The box's log is the chat: a history it replaces (its log started again after a
-    /// rollback, a correction it kept) is whole, as the box reads it (`StreamLog.rotate`).
     package var historiesWhole: Bool { true }
-
-    // MARK: Start
 
     package func start() async throws {
         if let starting { return try await starting.value }
@@ -167,7 +123,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     private func begin() async throws {
         if chatId == nil {
             var m = making
-            // A helper's: the box guards its deletes from its first command.
             let opener = offers("setOpener") ? opener() : nil
             if let opener {
                 m.settings = m.settings ?? ChatSettings()
@@ -183,11 +138,9 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
             chatId = id
             if opener != nil { seen.opener = .some(opener) }
             onCreated?(id)
-            // Its tier here, said to the box, which keeps it from now on (S1).
             if boxTier(arsenal()) != nil, m.settings?.arsenal == nil { sayArsenal(arsenal()) }
         }
         guard let chatId, !closed else { return }
-        // The copy first, as the chat's history: shown at once, never played as live turns.
         let cache = connection.cache
         let copy = await Task.detached { cache.events(chat: chatId) }.value
         if let id = copy.log {
@@ -201,16 +154,12 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         if !connection.isOnline { linked(false) }
     }
 
-    // MARK: From the box
-
     package var following: ChatFollow? {
         chatId.map { ChatFollow(chatId: $0, after: seq, log: log, arsenal: boxTier(arsenal()), arsenalUntil: until(boxTier(arsenal()))) }
     }
 
-    /// Device's end, for a tier said as `tier`.
     private func until(_ tier: String?) -> Int64? { tier == "device" ? arsenalUntil() : nil }
 
-    /// A mirror's copy took a batch: what it holds past what's shown, shown.
     package func reread() async {
         guard mirror, let chatId, !closed else { return }
         let cache = connection.cache
@@ -226,15 +175,10 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
 
     package func streamed(_ frame: ChatEvents) { take(frame, keep: true) }
 
-    /// A frame shown; `keep`: written to this Mac's copy too (a mirror's came from it).
     private func take(_ frame: ChatEvents, keep: Bool) {
         guard let chatId, !closed else { return }
-        // The follow's catch-up is in: from here on it's live.
         defer { if frame.live == true { caughtUp() } }
         if frame.reset == true {
-            // The box's log started again, or this copy was behind or ahead of it: what it holds
-            // replaces what's kept. Of the same log, only what this copy didn't have is shown (the
-            // rest is on screen already); a new log's history comes as a rebuild of what's shown.
             let had = frame.log == log ? seq : nil
             assembler.reset()
             var taken: [(item: StreamItem, event: ChatEvent)] = []
@@ -242,7 +186,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
                 guard let event = assembler.take(item), had.map({ item.s > $0 }) ?? true else { continue }
                 taken.append((item, event))
             }
-            // A rebuild shows the log whole; otherwise this chat's own rows are on screen already.
             let rebuild = shown && taken.contains { ChatEngine.isReplay($0.event) }
             var list = taken.filter { rebuild || !ownRow($0.item, $0.event) }.map(\.event)
             if rebuild, let at = list.firstIndex(where: ChatEngine.isReplay), case .replayed(let history) = list[at] {
@@ -256,8 +199,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
             return
         }
         guard frame.log == log else { return }
-        // Each item once: a catch-up overlapping what came live, a frame again after a resume or
-        // a route move, or a second follow's answer brings nothing new.
         let items = seq.map { last in frame.items.filter { $0.s > last } } ?? frame.items
         guard let last = items.last?.s else { return }
         seq = last
@@ -271,8 +212,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         arrive(list)
     }
 
-    /// Who sent a message, as the box's record says by its id (`StreamItem.from`): the chat's
-    /// record here takes it before its row is made, so the tag is the record's, never its text's.
     package var onSender: (@MainActor (_ id: String, _ text: String, _ sender: MessageSender) -> Void)?
 
     private func heard(_ items: [StreamItem]) {
@@ -282,9 +221,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         }
     }
 
-    /// This chat's own row (its message, its answer), shown here already. The box marks it with
-    /// whoever sent it: a grant's name over SSH, the device's id over KoreNet. The id is one this
-    /// chat made in this run, so it's known whatever the route and the mark.
     private func ownRow(_ item: StreamItem, _ event: ChatEvent) -> Bool {
         guard item.by != nil else { return false }
         switch event {
@@ -299,7 +235,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     }
 
     private func show(_ list: [ChatEvent]) {
-        // Request usage is the box's work for Kore's share, not something the chat shows.
         let shownList = list.filter { event in
             guard case .requestUsage(let request) = event else { return true }
             count(request)
@@ -321,12 +256,10 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         }
     }
 
-    /// Frames' events: live, or the catch-up's while it comes in.
     private func arrive(_ list: [ChatEvent]) {
         if catchingUp, !mirror, connection.marksLive { backlog += list } else { show(list) }
     }
 
-    /// The catch-up is in (or the link went mid-way): what it brought is the chat's past.
     private func caughtUp() {
         catchingUp = false
         let list = backlog
@@ -334,17 +267,11 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         past(list)
     }
 
-    /// The chat's past (its copy here, a follow's catch-up): one history the chat takes at once
-    /// (one render, no turn played as live, no Stop, nothing counted twice); a CLI's own history
-    /// in it, and a correction, as themselves. Only a turn the box says runs now goes on live,
-    /// from its start; one it no longer runs ends here, as the box's log ends one its CLI took
-    /// along.
     private func past(_ list: [ChatEvent]) {
         let running = chatId.flatMap { connection.chats[$0] }?.running == true
         var history = list[...]
         var live: ArraySlice<ChatEvent> = []
         if running, unfinished(from: openTurn, in: list) != nil {
-            // From the running turn's start; all of these when it started before them.
             let from = list.lastIndex { if case .turnStarted = $0 { true } else { false } } ?? 0
             (history, live) = (list[..<from], list[from...])
         }
@@ -364,7 +291,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         for event in history {
             switch event {
             case .replayed(let earlier):
-                // A CLI's own history (a fork's start) stays one: what follows it shows after it.
                 flush()
                 segment = earlier
                 flush()
@@ -377,14 +303,12 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         if !running, let turn = unfinished(from: openTurn, in: segment) {
             segment.append(.turnFinished(turn, .interrupted, duration: nil))
         }
-        // The controls a past CLI said at its start give way to what the box says now.
         let said = list.contains { BoxControls.says($0) }
         flush()
         if said { emit(boxSaid.events(BoxControls.Field.allCases.filter { inFlight[$0, default: 0] == 0 })) }
         show(Array(live))
     }
 
-    /// The turn left open after `list`, from `open` before it.
     private func unfinished(from open: TurnID?, in list: some Sequence<ChatEvent>) -> TurnID? {
         var open = open
         for event in list {
@@ -397,8 +321,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         return open
     }
 
-    /// One request, weighed as the Mac's index weighs its own, under the box's chat. Copies (a
-    /// catch-up again, a copy of a streamed message) are kept once.
     private func count(_ request: RequestUsage) {
         guard let chatId else { return }
         askLogin()
@@ -413,7 +335,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
                 account: request.account))
     }
 
-    /// The box CLI's login, asked once a connection when its chats first make requests.
     private func askLogin() {
         let (connection, cli, login, whoIs) = (connection, provider.id, login, whoIs)
         guard connection.loginsAsked.insert(cli).inserted else { return }
@@ -422,15 +343,11 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         }
     }
 
-    /// What the box doesn't take from here (its provider's capabilities don't list it) is said as
-    /// a CLI says what it can't do, so the control shows it unavailable instead of failing.
     private func boxed(_ event: ChatEvent) -> ChatEvent {
         switch event {
         case .remoteControlUnavailable where !offers("setRemoteControl"):
             return .remoteControlUnavailable(Self.remoteOnBox)
         case .approvalRequested(let approval):
-            // Always allow as on a Mac chat where the box takes it from here (a full grant on a
-            // kore-host that says `alwaysAllow`); else the card doesn't offer it, and says why.
             let shown = alwaysRefused.map { approval.withoutAlwaysAllow(note: $0) } ?? approval
             asked[approval.id] = shown
             return .approvalRequested(shown)
@@ -445,28 +362,26 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
 
     static let remoteOnBox = "Not in a chat on a box"
 
-    /// Why this box doesn't take Always allow from here; nil when it does.
     package var alwaysRefused: String? {
         if connection.control != .full { return LinkPolicy.boxAlwaysAllowFull }
         return connection.caps.contains(LinkPolicy.alwaysAllowCap) ? nil : LinkPolicy.boxAlwaysAllowOld
     }
 
-    /// A call the box takes for this chat's CLI (its provider's `calls` capabilities).
     package func offers(_ call: String) -> Bool {
         connection.providers.first { $0.id == provider.id }?.calls?.contains(call) ?? false
     }
 
     package func meta(_ meta: ChatMeta?) {
         guard let meta, !closed else { return }
+        onBoxRuns?(connection.caps.contains(LinkMessage.Client.boxRuns))
+        onReportsHeld?((meta.reportsHeld ?? 0) > 0)
+        if connection.layout?.active == true { onReminder?(meta.reminder) }
         kept(meta)
         guard !meta.title.isEmpty, meta.title != titleSaid else { return }
         titleSaid = meta.title
         onTitle?(meta.title)
     }
 
-    /// 1.9: the box's own copy of the chat's auto-compact point, draft and Arsenal tier. The first
-    /// seen on a link is the box's record of the point and the draft; the tier stays this Mac's
-    /// (a box started again forgets it) until another client changes it.
     private func kept(_ meta: ChatMeta) {
         controlsSaid(meta)
         guard let controls = meta.controls else { return }
@@ -475,7 +390,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
             seen.autoCompact = .some(point)
             onAutoCompact?(point)
         }
-        // The draft itself is read only when its count moves, and not for this Mac's own change.
         let rev = controls.draftRev
         if setting.draft == 0, draftSoon == nil, draftRev != .some(rev) {
             let first = draftRev == nil
@@ -489,46 +403,46 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
                 onDraft?("")
             }
         }
+        let files = controls.draftFiles ?? []
+        if settingFiles == 0, filesSoon == nil, seenFiles != files {
+            seenFiles = files
+            onDraftFiles?(files)
+        }
         let tier = meta.arsenal.flatMap { $0 == "off" ? nil : $0 }
-        // 0.3.13: the box is the one writer of the tier and the opener (S1): this Mac shows its
-        // word, and says only what changed here (`sayArsenal`), on the version it saw.
         let writer = meta.arsenalRev != nil
         if let rev = meta.arsenalRev { arsenalRev = rev }
         if setting.arsenal == 0, seen.arsenal != .some(tier) {
             let first = seen.arsenal == nil
             seen.arsenal = .some(tier)
             if !writer {
-                // An older box: this Mac's tier is said to it again, as before.
                 if !first {
                     onArsenal?(tier)
-                } else if tier != boxTier(arsenal()) {
-                    sayArsenal(arsenal())
+                } else {
+                    keptArsenal()
+                    let mine = boxTier(arsenal())
+                    if tier != mine, seen.arsenal != .some(mine) { sayArsenal(arsenal()) }
                 }
             } else if first, let owed = unsaid {
-                // Changed here while the box was away: said now, on the version this Mac last saw,
-                // so a change on the box meanwhile stands.
                 unsaid = nil
-                if owed != tier { sayArsenal(owed) }
+                sayArsenal(owed.tier, on: owed.rev)
             } else if tier != boxTier(arsenal()) {
                 onArsenal?(tier)
             }
         }
-        // The box keeps the opener: an older box is told this Mac's when it has none (a chat made
-        // before it kept them); else this chat takes the box's.
+        openerGen = meta.openerGen
+        agentRules = meta.agentRules ?? []
         if setting.opener == 0, seen.opener != .some(meta.opener) {
             let first = seen.opener == nil
             seen.opener = .some(meta.opener)
-            if first, !writer, meta.opener == nil, let mine = opener() {
+            if first, !writer, meta.opener == nil, let mine = opener() ?? keptOpener() {
                 sayOpener(mine)
+                if opener() != mine { onOpener?(mine) }
             } else if meta.opener != opener() {
                 onOpener?(meta.opener)
             }
         }
     }
 
-    /// The box's model, effort, mode, plan, fast mode and "Allow commands in Plan" go to this chat
-    /// where they changed (the first meta seeds a chat opened here), but not one this Mac is
-    /// changing now.
     private func controlsSaid(_ meta: ChatMeta) {
         var now = BoxControls(meta)
         if !keepsPlanAllow { now.planAllow = nil }
@@ -537,8 +451,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         emit(boxSaid.events(fields))
     }
 
-    /// One of this Mac's own changes, said to the box: until it's answered the box's word on that
-    /// control waits; refused, the box's own value comes back here.
     private func changing(_ field: BoxControls.Field, _ call: () async throws -> Void) async throws {
         inFlight[field, default: 0] += 1
         defer { inFlight[field, default: 1] -= 1 }
@@ -558,16 +470,11 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         }
     }
 
-    /// The link came or went. The window says so, once, over all its chats (`BoxOfflineDialog`);
-    /// the chat itself shows nothing, and a send meanwhile waits for the box. Back: the box may have
-    /// started again, so the tier is said to it again rather than taken from it.
     package func linked(_ up: Bool) {
         if up {
             seen.arsenal = nil
-            // Its follow is asked again: a catch-up comes first.
             catchingUp = true
         } else if catchingUp, !backlog.isEmpty {
-            // Gone mid-way: what came is shown, as history, and the rest comes with the next.
             let list = backlog
             backlog = []
             past(list)
@@ -578,19 +485,14 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         for event in list { continuation.yield(event) }
     }
 
-    // MARK: To the box
-
-    /// `chat.new` asked and not answered yet: the box may list the chat before its id is known here.
     package var creating: Bool { chatId == nil && starting != nil }
 
-    /// The chat's id once it's on the box (a new chat's, after `chat.new`).
     private func ready() async throws -> String {
         try await start()
         guard let chatId else { throw HostRefusal(message: "This chat isn't on \(NodeNames.name(connection.alias)) yet") }
         return chatId
     }
 
-    /// One call on the box's backend: its value, or the box's reason.
     @discardableResult
     private func call(_ command: ChatCommand, arsenal: String? = nil, note: String? = nil) async throws -> CallValue {
         let chatId = try await ready()
@@ -605,7 +507,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         if !connection.isOnline { linked(false) }
         var sent: [CallFile] = []
         for file in files { sent.append(try await upload(file)) }
-        // A message longer than one frame carries goes as a file, the way a pasted log would.
         var words = text
         if text.utf8.count > Self.longText {
             sent.append(try await uploadText(text))
@@ -616,16 +517,11 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         return try await call(.send(text: words, files: sent, queued: queued, id: id), arsenal: boxTier(arsenal()), note: note).bool ?? true
     }
 
-    /// Goes to the box with the next message, which its CLI gets before the user's words.
     package func noteNextTurn(_ note: String) { self.note = note }
 
-    /// A file to the box by the link's upload: the blob its message names it by there, which the
-    /// box saves and attaches by its path.
     private func upload(_ file: Attachments.File) async throws -> CallFile {
-        // A file on the box already goes as its path.
         if let path = BoxFileRef.path(file.url) { return CallFile(blob: "", name: file.name, kind: file.kind, path: path) }
         let url = file.url
-        // Never read past the upload limit: a bigger file is refused by its size.
         let read = await Task.detached(operation: { FileBytes.whole(url, cap: LinkUploads.maxSize) }).value
         let data: Data
         switch read {
@@ -633,14 +529,15 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         case .failure(.tooLarge): throw HostRefusal(message: "\(file.name) is over 12 MB, too large to send to \(NodeNames.name(connection.alias))")
         case .failure: throw HostRefusal(message: "\(file.name) couldn't be read")
         }
+        if let held = seenFiles, case let sha = HostWire.sha256(data), held.contains(where: { $0.sha256 == sha }) {
+            return CallFile(blob: DraftFile.ref(sha), name: file.name, kind: file.kind)
+        }
         switch await connection.upload(data, name: file.name, mime: Self.mime(data)) {
         case .success(let blob): return CallFile(blob: blob, name: file.name, kind: file.kind)
         case .failure(let refusal): throw refusal
         }
     }
 
-    /// Longer than this, a message goes to the box as a text file (one frame to the box is at
-    /// most 256 KiB, and the box takes 64 KiB of text in a message).
     static let longText = 60 * 1024
 
     private func uploadText(_ text: String) async throws -> CallFile {
@@ -650,7 +547,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         }
     }
 
-    /// The type an upload declares: what its bytes are, as the box checks them.
     static func mime(_ data: Data) -> String {
         switch LinkUploads.sniff(data) {
         case .image:
@@ -667,7 +563,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
 
     package func interrupt() async { _ = try? await call(.interrupt) }
 
-    /// The box's chat answers a card itself (`HostStream`), and sends its follow-up.
     package var followsUpThere: Bool { true }
 
     package func respond(to approvalID: String, _ decision: Decision) async {
@@ -676,7 +571,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
             try await call(.respond(approval: approvalID, decision: decision))
             asked[approvalID] = nil
         } catch {
-            // Refused: the card comes back, so the box's CLI still has its answer to wait for.
             sentHere.remove(approvalID)
             var out: [ChatEvent] = [.notice("Couldn't answer: \(error)", isError: true)]
             if let card = asked[approvalID] { out.append(.approvalRequested(card)) }
@@ -698,7 +592,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
 
     package func setFastMode(_ on: Bool) async throws { try await changing(.fast) { try await call(.setFastMode(on)) } }
 
-    /// A box that keeps "Allow commands in Plan" with the chat (0.3.5) answers there.
     package var keepsPlanAllow: Bool { offers("setPlanAllow") }
     package var tellsAnnouncedName: Bool { false }
 
@@ -735,7 +628,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         return (value.events ?? [], value.more ?? false)
     }
 
-    /// The box plans and restores its own files (`HostStream`'s `restoreFiles`).
     package func restorePlan() async -> FileRestorePlan? { (try? await call(.restoreFiles(apply: false)))?.restore }
     package func restoreFiles() async -> FileRestorePlan? { (try? await call(.restoreFiles(apply: true)))?.restore }
 
@@ -749,7 +641,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
 
     package func earlierMessages() async -> [EarlierMessage] { (try? await call(.earlierMessages))?.messages ?? [] }
 
-    /// The box reads its own history (one call a page); a box before it searches what's loaded only.
     package func history(before cursor: String?, turns: Int) async -> HistoryPage? {
         guard offers("history"), let value = try? await call(.history(before: cursor, turns: turns)), let events = value.events else { return nil }
         return HistoryPage(events: events, earlier: value.unloadEarlier)
@@ -766,8 +657,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
 
     package func compact(instructions: String) async throws { try await call(.compact(instructions: instructions)) }
 
-    /// 1.9: the box keeps the chat's point, so its own compaction (no Mac following) and every
-    /// client use it.
     package func keepAutoCompact(_ point: Int?) {
         guard offers("setAutoCompact"), seen.autoCompact != .some(point) else { return }
         seen.autoCompact = .some(point)
@@ -778,8 +667,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         }
     }
 
-    /// 1.9: the composer's draft, kept by the box half a second after typing stops (as a Mac
-    /// window saves its tabs), so it's there when the window opens again, here or on another Mac.
     package func keepDraft(_ text: String) {
         guard offers("setDraft"), chatId != nil else { return }
         draftSoon?.cancel()
@@ -790,24 +677,64 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
             guard seen.draft != text else { return }
             seen.draft = text
             setting.draft += 1
-            // The box's count moves for a change only; this Mac's isn't read back.
             if (try? await call(.setDraft(text)))?.bool == true, draftRev != nil { ownDraftRevs += 1 }
             setting.draft -= 1
         }
     }
 
-    /// 1.9: the chat's Arsenal tier changed here: the box keeps it, and says it to other clients.
-    /// 0.3.13: on the version this Mac last saw (`ChatMeta.arsenalRev`): a raise over a change made
-    /// elsewhere since is refused, and this chat takes the box's again; one the box didn't get
-    /// (away) is said once it's back (`unsaid`).
-    package func sayArsenal(_ tier: String?) {
+    package func keepDraftFiles(_ pictures: [(file: DraftFile, url: URL)]) {
+        guard offers("setDraftFiles"), chatId != nil else { return }
+        filesSoon?.cancel()
+        filesSoon = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self, !Task.isCancelled else { return }
+            filesSoon = nil
+            let files = pictures.map(\.file)
+            guard seenFiles != files else { return }
+            settingFiles += 1
+            defer { settingFiles -= 1 }
+            let held = Set((seenFiles ?? []).map(\.sha256))
+            var said: [DraftFile] = []
+            for picture in pictures {
+                var file = picture.file
+                if !held.contains(file.sha256) {
+                    let url = picture.url
+                    guard case .success(let data) = await Task.detached(operation: { FileBytes.whole(url, cap: DraftFile.sizeMax) }).value,
+                        case .success(let blob) = await connection.upload(data, name: file.name, mime: file.mime)
+                    else { return }
+                    file.blob = blob
+                }
+                said.append(file)
+            }
+            let before = seenFiles
+            seenFiles = files
+            guard let value = try? await call(.setDraftFiles(said)) else {
+                seenFiles = before
+                return
+            }
+            if value.bool == true, draftRev != nil { ownDraftRevs += 1 }
+        }
+    }
+
+    package func draftPicture(_ file: DraftFile) async -> Data? {
+        guard let chatId, let data = await connection.download(chatId: chatId, ref: DraftFile.ref(file.sha256), most: DraftFile.sizeMax),
+            HostWire.sha256(data) == file.sha256
+        else { return nil }
+        return data
+    }
+
+    package func sayArsenal(_ tier: String?) { sayArsenal(tier, on: nil) }
+
+    private func sayArsenal(_ tier: String?, on rev: Int??) {
         guard offers("setArsenal"), let chatId else { return }
         let tier = boxTier(tier)
-        let saw = arsenalRev
+        let saw = rev ?? arsenalRev
+        let before: String? = seen.arsenal ?? nil
+        let lowers = (AgentTier(rawValue: tier ?? "off") ?? .off) < (AgentTier(rawValue: before ?? "off") ?? .off)
         seen.arsenal = .some(tier)
         setting.arsenal += 1
         Task {
-            let result = await connection.call(chatId, .setArsenal(tier, until: until(tier), rev: saw), arsenal: nil, arsenalUntil: nil, note: nil)
+            let result = await connection.call(chatId, .setArsenal(tier, until: until(tier), rev: saw), arsenal: nil, arsenalUntil: nil, note: nil, urgent: lowers)
             setting.arsenal -= 1
             if result.ok {
                 unsaid = nil
@@ -816,23 +743,32 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
                 seen.arsenal = nil
                 if let meta = connection.chats[chatId] { self.meta(meta) }
             } else if !connection.isOnline {
-                unsaid = .some(tier)
-                // A Stop all owed to that box (given before this) leaves it on.
+                unsaid = (tier, saw)
                 BoxStops.shared.raised(connection.alias, chat: chatId, on: tier != nil)
+            } else if result.code == .busy {
+                unsaid = (tier, saw)
             }
         }
     }
 
-    /// The tier's version as the box last showed it (`ChatMeta.arsenalRev`; nil: an older box).
     private var arsenalRev: Int?
-    /// A tier changed here while the box was away: said when it's back.
-    private var unsaid: String??
+    private var openerGen: Int?
+    package private(set) var agentRules: [LinkAgentRule] = []
 
-    /// The chat became a helper here, or the owner took it over: the box keeps it, so its CLI's
-    /// deletes and replaces ask the owner first (`HelperFileGuard`). Not made there yet: `chat.new` takes it.
+    package func revokeAgentRule(_ rule: String) {
+        Task {
+            do {
+                try await call(.revokeAgentRule(rule))
+                agentRules.removeAll { $0.rule == rule }
+            } catch {
+                emit([.notice("Couldn't take back that rule: \(error)", isError: true)])
+            }
+        }
+    }
+    private var unsaid: (tier: String?, rev: Int?)?
+
     package func setFileGuard(_ on: Bool) async {
         guard offers("setOpener") else { return }
-        // Being made: once it's there.
         if chatId == nil { guard starting != nil, (try? await start()) != nil else { return } }
         sayOpener(on ? opener() : nil)
     }
@@ -842,9 +778,12 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         seen.opener = .some(opener)
         setting.opener += 1
         Task {
-            // Not kept: the box's word comes with its next meta.
-            if (try? await call(.setOpener(opener))) == nil { seen.opener = nil }
+            let kept = (try? await call(.setOpener(opener, saw: openerGen))) != nil
             setting.opener -= 1
+            if !kept {
+                seen.opener = nil
+                if let chatId, let meta = connection.chats[chatId] { self.meta(meta) }
+            }
         }
     }
 
@@ -868,7 +807,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
 
     package func setRemoteControl(_ on: Bool) async throws { try await call(.setRemoteControl(on)) }
 
-    /// The box's CLI runs as the box's login: this Mac's account changing doesn't touch it.
     package func relaunchAfterAccountChange() async -> Bool { true }
 
     package func relaunch(reason: String) async { _ = try? await call(.relaunch(reason: reason)) }
@@ -879,7 +817,6 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         return kept.isEmpty ? nil : kept
     }
 
-    /// The tab closed or the window went: the box stops sending this chat. It runs on there.
     package func close() async {
         guard !closed else { return }
         closed = true
@@ -888,19 +825,15 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     }
 }
 
-/// A command the box refused, in words that name the box by its alias.
 package struct HostRefusal: LocalizedError, CustomStringConvertible {
     package let message: String
 
     package init(message: String) { self.message = message }
 
-    /// The box's own words only where no code says it better.
     init(_ result: LinkMessage.Result, alias: String) {
         message = Self.words(result.code, alias: alias) ?? result.message ?? "\(NodeNames.name(alias)) refused it"
     }
 
-    /// A forwarded call the box refused: its policy's refusals in the box's own words ("mybox
-    /// doesn't allow Bypass from here").
     init(_ result: ChatCallResult, command: ChatCommand, alias: String, modes: [ModeOption]) {
         switch (result.code, command) {
         case (.raiseMode?, .setMode(let id)):
@@ -917,11 +850,8 @@ package struct HostRefusal: LocalizedError, CustomStringConvertible {
     }
 
     package var errorDescription: String? { message }
-    /// What "\(error)" says: the message alone, never the type.
     package var description: String { message }
 
-    /// Each refusal the box can give, said with its alias; nil where the box's own words say more
-    /// (an invalid argument).
     static func words(_ code: ResultCode?, alias: String) -> String? {
         switch code {
         case .busy: "the chat on \(NodeNames.name(alias)) is busy"
@@ -930,7 +860,6 @@ package struct HostRefusal: LocalizedError, CustomStringConvertible {
         case .goneFolder: "that folder isn't on \(NodeNames.name(alias))"
         case .goneBlob: "the file didn't reach \(NodeNames.name(alias))"
         case .raiseMode: "\(NodeNames.name(alias)) doesn't allow that mode from here"
-        // The box's own words: no Always allow on that card, a critical removal, or an old box.
         case .alwaysAllow: nil
         case .signIn: LinkPolicy.boxSignInLine
         case .deniedControl: "\(NodeNames.name(alias)) lets this Mac only watch"
@@ -943,7 +872,6 @@ package struct HostRefusal: LocalizedError, CustomStringConvertible {
     }
 }
 
-/// A box chat's controls as its meta says them, one field each; nil where it says none.
 struct BoxControls: Equatable {
     enum Field: CaseIterable { case model, effort, mode, plan, fast, planAllow }
 
@@ -987,7 +915,6 @@ struct BoxControls: Equatable {
         }
     }
 
-    /// The events a chat takes them by: quiet ones (a mode as a session's, never a divider).
     func events(_ fields: [Field]) -> [ChatEvent] {
         var set = ControlsSet()
         var out: [ChatEvent] = []
@@ -1005,7 +932,6 @@ struct BoxControls: Equatable {
         return out
     }
 
-    /// An event that sets what these say (a CLI's start, its mode).
     static func says(_ event: ChatEvent) -> Bool {
         switch event {
         case .controlsLoaded, .modeChanged, .planModeChanged, .fastModeChanged: true

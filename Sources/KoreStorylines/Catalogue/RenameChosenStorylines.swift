@@ -1,13 +1,8 @@
 import AppKit
 import KoreUI
+import KoreModel
 
-// A rename field opens with the name chosen (the owner, 2026-12-04: "the name should be selected
-// so that I can directly click rename and type"): Rename, then type, and what's typed is the new
-// name, no ⌘A between. A file keeps its extension; a folder's whole name goes.
-
-/// What the field with the keys has chosen, as the person sees it.
 @MainActor private func chosen(_ story: StoryContext) -> String? {
-    // A box's window is its own: whichever window's field has the keys, the key one first.
     for window in [NSApp.keyWindow, story.window] + NSApp.windows {
         if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
             return (editor.string as NSString).substring(with: editor.selectedRange())
@@ -16,7 +11,6 @@ import KoreUI
     return nil
 }
 
-/// The field shows `name` chosen, nothing more or less: typing replaces it.
 private struct Chosen: Step {
     let name: @MainActor @Sendable (StoryContext) -> String?
     let said: String
@@ -38,7 +32,6 @@ private struct Chosen: Step {
     }
 }
 
-/// The explorer on the Mac: a file's name without its extension, a folder's whole name.
 final class RenameChosenExplorer: FilesStoryline {
     override class var tags: Set<Tag> { [.files] }
     override class var files: [(path: String, text: String)] { [("notes.md", "n\n"), ("docs/a.txt", "a\n")] }
@@ -62,7 +55,6 @@ final class RenameChosenExplorer: FilesStoryline {
     }
 }
 
-/// A box's explorer: the same, renamed on the box.
 final class RenameChosenBox: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -94,7 +86,6 @@ final class RenameChosenBox: Storyline {
     }
 }
 
-/// A chat's names: its tab's Rename… (Kore's question) and its row in History.
 final class RenameChosenChat: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     static let session = "d71e-0009"
@@ -123,7 +114,6 @@ final class RenameChosenChat: ChatStoryline {
     }
 }
 
-/// A terminal's name, and a tab group's: its chip's right-click opens with the name chosen.
 final class RenameChosenTerminalAndGroup: TabGroupStoryline {
     override class var tags: Set<Tag> { [.chat] }
 

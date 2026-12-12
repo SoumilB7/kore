@@ -1,8 +1,6 @@
 import Foundation
 import Observation
 
-/// One delayed save per editing burst. Clean files have no task or timer; the weak list
-/// only lets a preference change cancel or schedule the documents already open.
 @MainActor @Observable
 package final class FileAutoSave {
     package static let shared = FileAutoSave()

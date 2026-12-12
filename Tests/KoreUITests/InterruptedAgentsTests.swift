@@ -5,10 +5,6 @@ import Testing
 @testable import KoreCore
 @testable import KoreUI
 
-/// A stop while agents run (`Fixtures/transcripts/stopped-agents`, trimmed from a real session
-/// with all text scrubbed): a background agent spawned in an earlier turn, and a foreground one
-/// whose Agent call the stop rejected. Both end stopped, live and read back, each with its cause
-/// in the agents log.
 @MainActor
 @Suite("Interrupted agents")
 struct InterruptedAgentsTests {
@@ -34,7 +30,6 @@ struct InterruptedAgentsTests {
 
     private func json(_ text: String) -> JSONValue { (try? JSONValue.parse(Data(text.utf8))) ?? .null }
 
-    /// stdout's start of the foreground agent's task.
     private var taskStarted: JSONValue {
         json(#"{"type":"system","subtype":"task_started","task_id":"afg","tool_use_id":"toolu_fg","description":"Demo","task_type":"local_agent","is_backgrounded":false}"#)
     }
@@ -47,8 +42,6 @@ struct InterruptedAgentsTests {
         json(#"{"type":"result","subtype":"success","is_error":false,"duration_ms":10000}"#)
     }
 
-    /// Plays lines as stdout gives them: the background agent's turn, then the foreground one's,
-    /// stopped. `rejected`: the stop's result for the Agent call comes (it may not).
     private func live(_ translator: ClaudeTranslator, rejected: Bool) -> [ChatEvent] {
         var events: [ChatEvent] = []
         func feed(_ lines: [JSONValue]) {
@@ -71,10 +64,6 @@ struct InterruptedAgentsTests {
         return try String(contentsOf: logFile, encoding: .utf8).split(separator: "\n").map(String.init)
     }
 
-    // MARK: The foreground agent
-
-    /// (a) The Agent call's result is the CLI's rejection, as an error: its agent is stopped, not
-    /// done, and folds into the Stopped group; the background one runs on under the chat.
     @Test func aRejectedAgentCallStopsItsAgent() throws {
         let translator = translator()
         let events = live(translator, rejected: true)
@@ -98,8 +87,6 @@ struct InterruptedAgentsTests {
         #expect(lines.first?.contains(#"to=stopped source="tool_result error""#) == true)
     }
 
-    /// No result for the call at all: the stopped turn ends its foreground agent, and leaves the
-    /// background one to its files.
     @Test func aStopEndsTheForegroundAgentWithoutItsResult() throws {
         let translator = translator()
         let events = live(translator, rejected: false)
@@ -110,22 +97,15 @@ struct InterruptedAgentsTests {
         #expect(lines.contains { $0.contains(" info spawned ") && $0.contains("agent=toolu_bg") && $0.contains("mode=background") })
     }
 
-    /// Read back, the rejected call's agent is stopped too; the background one is left for its
-    /// files to settle.
     @Test func aRejectedAgentCallReadsBackStopped() throws {
         let translator = translator()
         let events = translator.replay(parent)
         #expect(ends(events) == ["toolu_fg stopped"])
         #expect(translator.unfinishedAgents().map(\.id) == ["toolu_bg"])
-        // A replay logs nothing of its own.
         log.sync()
         #expect(((try? String(contentsOf: logFile, encoding: .utf8)) ?? "").isEmpty)
     }
 
-    // MARK: The agents' own files
-
-    /// (b) A followed background agent this CLI runs: running while its files say nothing of a
-    /// stop; stopped once its meta file flips to `stoppedByUser` and its last line is the marker.
     @Test func aFollowedAgentsFilesSayItWasStopped() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-subagents-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -150,12 +130,9 @@ struct InterruptedAgentsTests {
         #expect(state.stoppedByUser && state.interrupted)
         #expect(state.outcome() == .stopped)
         #expect(ClaudeBackend.stopSource(state, wrote: true, since: since) == .fileStoppedByUser)
-        // Run again, its old marks don't end it until it has written since.
         #expect(ClaudeBackend.stopSource(state, wrote: false, since: since) == nil)
     }
 
-    /// (c) Both markers end an agent: the plain one (the background agent's) and the one for a
-    /// tool use (the foreground agent's, with no meta file to say so).
     @Test func bothStopMarkersEndAnAgent() {
         let background = ClaudeHistory.Subagent.read(Self.fixtures.appendingPathComponent("agent-abg.jsonl"))
         let foreground = ClaudeHistory.Subagent.read(Self.fixtures.appendingPathComponent("agent-afg.jsonl"))
@@ -168,9 +145,6 @@ struct InterruptedAgentsTests {
         #expect(ClaudeHistory.stopMarkers == ["[Request interrupted by user]", "[Request interrupted by user for tool use]"])
     }
 
-    // MARK: Codex
-
-    /// A stopped Codex turn ends the child thread it ran, logged with its cause.
     @Test func aStoppedCodexTurnStopsItsChild() throws {
         let translator = CodexTranslator(folder: URL(fileURLWithPath: "/tmp"))
         translator.log = AgentLog(log)
@@ -188,10 +162,6 @@ struct InterruptedAgentsTests {
         #expect(lines.contains { $0.contains("agent=child") && $0.contains(#"to=stopped source="turn interrupt""#) })
     }
 
-    // MARK: The log
-
-    /// One status change, one line: a timestamp, its level, the event, its fields; past the limit
-    /// the file moves to `.1`.
     @Test func aStatusChangeWritesOneLineWithItsSource() throws {
         AgentLog(log).status("claude", chat: "s1", agent: "toolu_x", to: "stopped", source: .fileStopMarker, via: "turn interrupt")
         let lines = try logLines()

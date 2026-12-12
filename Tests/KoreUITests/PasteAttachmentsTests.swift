@@ -5,7 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// What ⌘V in the composer attaches, on a pasteboard of the tests' own (never the clipboard).
 @MainActor
 @Suite("Pasting attachments", .serialized)
 final class PasteAttachmentsTests {
@@ -22,8 +21,6 @@ final class PasteAttachmentsTests {
         NSBitmapImageRep(data: png())?.representation(using: .jpeg, properties: [:]) ?? Data()
     }
 
-    /// The board holding these, then how many images a paste attaches (nil: pastes as text).
-    /// The saved images are removed again.
     private func paste(_ items: [(NSPasteboard.PasteboardType, Data)]) async -> Int? {
         board.clearContents()
         board.declareTypes(items.map(\.0), owner: nil)
@@ -39,7 +36,6 @@ final class PasteAttachmentsTests {
         #expect(await paste([(.png, png())]) == 1)
     }
 
-    /// Browsers and Slack put the image's address or name next to it.
     @Test func anImageWithItsAddressOrNameIsAttached() async {
         #expect(await paste([(.tiff, png()), text("https://example.com/cat.png")]) == 1)
         #expect(await paste([(.png, png()), text("Screenshot 2026-10-21 at 10.15.32.png")]) == 1)
@@ -50,7 +46,6 @@ final class PasteAttachmentsTests {
         #expect(await paste([(NSPasteboard.PasteboardType("public.jpeg"), jpeg())]) == 1)
     }
 
-    /// A spreadsheet's or editor's copy can carry a picture of the text: the text is what was meant.
     @Test func textWithAPictureOfItPastesAsText() async {
         #expect(await paste([text("let a = 1\nlet b = 2"), (.png, png())]) == nil)
         #expect(await paste([text("Total"), (.tiff, png())]) == nil)

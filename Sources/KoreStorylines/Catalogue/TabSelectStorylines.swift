@@ -1,25 +1,19 @@
 import AppKit
 import Foundation
 import KoreUI
+import KoreModel
 
-// Browser-style tab multi-select, on five chat tabs of the variant's CLI: ⇧-click a range and
-// ⌘-click single tabs, then close them at once and reopen them all, or group them from the
-// tab's menu.
-
-/// Five chat tabs, the first in front.
 class TabSelectStoryline: ChatStoryline {
     override class var isFamily: Bool { self == TabSelectStoryline.self }
     override func steps() -> [any Step] { super.steps() + [OpenTabs(4), Click(.tab(1))] }
 }
 
 enum TabSelectProbe {
-    /// Which tabs (by place) are picked.
     @MainActor static func picked(_ story: StoryContext) throws -> [Int] {
         let workspace = try TabGroupProbe.workspace(story)
         return workspace.tabs.indices.filter { workspace.isSelected(workspace.tabs[$0]) }
     }
 
-    /// Right-clicks tab `n` (from 1) and presses its menu's row whose title starts with `title`.
     struct MenuRow: Step {
         let tab: Int
         let title: String
@@ -38,15 +32,12 @@ enum TabSelectProbe {
         }
     }
 
-    /// Tab `n`'s picked highlight drawn.
     @MainActor static func lit(_ story: StoryContext, _ n: Int) throws -> Bool {
         let tab = try TabGroupProbe.tab(story, n - 1)
         return TabGroupProbe.shown(StoryID.Tabs.tab(tab.id).part(.selected))
     }
 }
 
-/// ⇧-click the third tab from the first: three picked, the first still shown, the other two lit.
-/// ⌘W closes the three at once; ⇧⌘T brings all three back, where they were.
 final class TabSelectCloseReopen: TabSelectStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -79,9 +70,6 @@ final class TabSelectCloseReopen: TabSelectStoryline {
     }
 }
 
-/// ⌘-click the third tab, then the fifth, from the first: those three, no range; ⌘-click the
-/// fifth again takes it away. Right-click the third: Group 2 Tabs makes a group of the first and
-/// third side by side, its popup open to be named. Esc then lets go of the picks.
 final class TabSelectPickGroup: TabSelectStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -106,8 +94,6 @@ final class TabSelectPickGroup: TabSelectStoryline {
     }
 }
 
-/// ⇧-click the fourth tab from the second: three picked. Right-click one of them: Group 3 Tabs.
-/// Then a ⌘-picked tab goes into that group from its menu's Add to Group.
 final class TabSelectRangeGroup: TabSelectStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 

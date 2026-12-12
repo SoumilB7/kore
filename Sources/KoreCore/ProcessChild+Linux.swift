@@ -6,8 +6,6 @@ import Musl
 #endif
 import Foundation
 
-/// An owned child process and the work under it, read from /proc. Identities include the kernel
-/// start time: a delayed shutdown can never mistake a reused PID for the shell or one of its jobs.
 package struct ProcessChild: Sendable, Equatable {
     package let pid: pid_t
     private let started: UInt64
@@ -73,7 +71,7 @@ package struct ProcessChild: Sendable, Equatable {
         }
     }
 
-    package func stoppedTree() -> [ProcessChild] {
+    func stoppedTree() -> [ProcessChild] {
         guard alive, Self.info(pid)?.ppid == getpid() else { return [] }
         signal(SIGSTOP)
         return descendants(stopping: true) + [self]
@@ -115,8 +113,6 @@ package struct ProcessChild: Sendable, Equatable {
         let zombie: Bool
     }
 
-    /// /proc/<pid>/stat: the state (3rd field), the parent (4th) and the start time (22nd),
-    /// after the command's closing parenthesis.
     private static func info(_ pid: pid_t) -> Info? {
         guard let text = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8), let close = text.lastIndex(of: ")") else { return nil }
         let fields = text[text.index(after: close)...].split(separator: " ")

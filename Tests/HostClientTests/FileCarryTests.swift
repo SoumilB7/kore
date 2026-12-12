@@ -5,14 +5,9 @@ import KoreHost
 import LinkProtocol
 import Testing
 
-/// Copy and move between any two places: the route each pair takes, Finder's names, and real
-/// carries against kore-hosts in this process (their files over the link, the bytes by rsync or
-/// tar through stand-in ssh programs that run here).
 @MainActor
 @Suite("file carries", .serialized)
 struct FileCarryTests {
-    // MARK: Routes and names
-
     @Test func eachPairOfPlacesTakesItsRoute() {
         let mac = FilePlace.mac("/Users/me/a"), macFolder = FilePlace.mac("/Users/me/b")
         let box = FilePlace.box(alias: "one", path: "/srv/a"), boxFolder = FilePlace.box(alias: "one", path: "/srv/b")
@@ -29,13 +24,11 @@ struct FileCarryTests {
         }
         #expect(CarryRoute.allCases.filter(\.crossDevice) == [.macToBox, .boxToMac, .boxToBox])
         #expect(CarryRoute.allCases.filter(\.renames) == [.macRename, .boxRename])
-        // A folder never into itself or below it; the same path on another device is fine.
         #expect(FileCarry.refusal(CarryItem(source: box), into: box.child("deep")) != nil)
         #expect(FileCarry.refusal(CarryItem(source: box), into: box) != nil)
         #expect(FileCarry.refusal(CarryItem(source: .box(alias: "two", path: "/srv/a")), into: box.child("deep")) == nil)
         #expect(FileCarry.refusal(CarryItem(source: mac), into: .mac("/Users/me/a/b")) != nil)
         #expect(FileCarry.refusal(CarryItem(source: mac), into: .mac("/Users/me/ab")) == nil)
-        // Box paths as the box keeps them, nothing else.
         for bad in ["relative", "/srv/../etc", "/srv/./a", "/srv//a", "/srv/a/", "/", "/srv/a\nb"] {
             #expect(!FileCarry.plain(bad), "\(bad)")
             #expect(FileCarry.refusal(CarryItem(source: .box(alias: "one", path: bad)), into: macFolder) != nil)
@@ -43,8 +36,6 @@ struct FileCarryTests {
         #expect(FileCarry.refusal(CarryItem(source: mac, name: "../x"), into: boxFolder) != nil)
     }
 
-    /// Box to box, anything but rsync's 0 goes on over the staged route: A not reaching B is
-    /// rsync's 255 or 12 (outside review, 2026-11-25), A not knowing B a refusal.
     @Test func onlyACompleteDirectCopySkipsTheStagedRoute() {
         #expect(FileCarry.landedDirect(.success(0)))
         for status in [255, 12, 23, 30] { #expect(!FileCarry.landedDirect(.success(status)), "\(status)") }
@@ -63,9 +54,6 @@ struct FileCarryTests {
         #expect(free("archive.tar.gz", false) == "archive.tar.gz")
     }
 
-    // MARK: Carries against real hosts
-
-    /// A box: a kore-host serving `work` under its root, its link, and a stand-in ssh.
     struct Box {
         let rig: BoxRig
         let connection: HostConnection
@@ -88,7 +76,6 @@ struct FileCarryTests {
         }
     }
 
-    /// A folder with a few files, a nested folder and a link, under `parent`.
     func tree(_ parent: String, _ name: String = "proj") throws -> String {
         let root = parent + "/" + name
         try FileManager.default.createDirectory(atPath: root + "/src/deep", withIntermediateDirectories: true)
@@ -118,7 +105,6 @@ struct FileCarryTests {
         let count = try #require(CarryCount.mac(source))
         #expect(count == CarryCount(files: 4, bytes: 300_011, dir: true))
 
-        // Copy to the box: all there, the Mac's stays, nothing hidden is left.
         let up = FileCarry(items: [CarryItem(source: .mac(source))], into: .box(alias: "one", path: b.work), move: false, boxes: ["one": b.carry])
         let sent = await up.run()
         #expect(sent.failure == nil && sent.landed == [.box(alias: "one", path: b.work + "/proj")])
@@ -126,7 +112,6 @@ struct FileCarryTests {
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: b.work + "/proj/src/readme") == "../README.md")
         #expect(names(b.work) == ["proj"] && FileManager.default.fileExists(atPath: source))
 
-        // Back to the Mac as a move, under a name of its own: copy, check, then the box's trash.
         let back = try macFolder()
         defer { try? FileManager.default.removeItem(atPath: back) }
         let down = FileCarry(
@@ -136,7 +121,6 @@ struct FileCarryTests {
         #expect(down.steps == ["copy proj 2", "verify proj 2", "trash proj"])
         #expect(CarryCount.mac(back + "/proj 2") == count && names(back) == ["proj 2"])
         #expect(!FileManager.default.fileExists(atPath: b.work + "/proj"))
-        // In the box's trash, not gone.
         #expect(FileManager.default.fileExists(atPath: b.rig.root.appendingPathComponent(".Trash/proj").path))
     }
 
@@ -146,7 +130,6 @@ struct FileCarryTests {
         let source = try tree(a.work)
         try Data("theirs\n".utf8).write(to: URL(fileURLWithPath: b.work + "/README.md"))
         let boxes = ["one": a.carry, "two": b.carry]
-        // A folder copied, then a file moved over a name that's taken (the user chose Replace).
         let copy = FileCarry(items: [CarryItem(source: .box(alias: "one", path: source))], into: .box(alias: "two", path: b.work), move: false, boxes: boxes)
         let copied = await copy.run()
         #expect(copied.failure == nil)
@@ -170,7 +153,6 @@ struct FileCarryTests {
             try? FileManager.default.removeItem(atPath: mac)
         }
         let source = try tree(mac)
-        // ssh that fails: rsync stops, the source stays, nothing partial on either side.
         let broken = CarryBox(alias: "one", files: b.connection, ssh: SyncBox.via("/usr/bin/false", alias: "one", base: nil))
         let failing = FileCarry(items: [CarryItem(source: .mac(source))], into: .box(alias: "one", path: b.work), move: true, boxes: ["one": broken])
         let failed = await failing.run()
@@ -178,14 +160,11 @@ struct FileCarryTests {
         #expect(failing.steps == ["copy proj"])
         #expect(CarryCount.mac(source)?.files == 4 && names(b.work).isEmpty)
 
-        // A folder that's gone on the box: refused before anything moves.
         let nowhere = FileCarry(items: [CarryItem(source: .mac(source))], into: .box(alias: "one", path: b.work + "/gone"), move: true, boxes: ["one": b.carry])
         #expect(await nowhere.run().failure != nil && nowhere.steps.isEmpty)
-        // Outside the box's served folders: refused by the box.
         let outside = FileCarry(items: [CarryItem(source: .mac(source))], into: .box(alias: "one", path: b.rig.root.path), move: true, boxes: ["one": b.carry])
         #expect(await outside.run().failure != nil && outside.steps.isEmpty)
 
-        // Cancelled while the bytes cross: the source stays, the partial copy goes.
         let slow = try fakeSlowSSH(b.rig.root)
         let cancelled = FileCarry(items: [CarryItem(source: .mac(source))], into: .box(alias: "one", path: b.work), move: true,
             boxes: ["one": CarryBox(alias: "one", files: b.connection, ssh: slow)])
@@ -198,8 +177,6 @@ struct FileCarryTests {
         #expect(CarryCount.mac(source)?.files == 4 && names(b.work).isEmpty)
     }
 
-    /// rsync that prints nothing: the bytes at the hidden copy on the box drive the progress,
-    /// measured by the box (`fs.count`) every poll while it runs, and no more once it ends.
     @Test func bytesLandedOnTheBoxDriveTheProgressWhileRsyncIsSilent() async throws {
         let b = try await box("one")
         let mac = try macFolder()
@@ -208,7 +185,6 @@ struct FileCarryTests {
             try? FileManager.default.removeItem(atPath: mac)
         }
         let source = try tree(mac)
-        // The box measures what's there (the real `fs.count`).
         try FileManager.default.createDirectory(atPath: b.work + "/.proj.kore-0000abcd", withIntermediateDirectories: true)
         try Data(repeating: 1, count: 1234).write(to: URL(fileURLWithPath: b.work + "/.proj.kore-0000abcd/x"))
         let probe = FileCarry(items: [], into: .box(alias: "one", path: b.work), move: false, boxes: ["one": b.carry])
@@ -217,7 +193,6 @@ struct FileCarryTests {
         #expect(await probe.landedBytes(.mac(source)) == 300_011)
         try FileManager.default.removeItem(atPath: b.work + "/.proj.kore-0000abcd")
 
-        // A slow ssh: rsync says nothing for a while; the measures still move the bar.
         let carry = FileCarry(items: [CarryItem(source: .mac(source))], into: .box(alias: "one", path: b.work), move: false,
             boxes: ["one": CarryBox(alias: "one", files: b.connection, ssh: try fakeSlowSSH(b.rig.root))])
         carry.pollEvery = .milliseconds(50)
@@ -232,7 +207,6 @@ struct FileCarryTests {
         let running = Task { await carry.run() }
         #expect(await until { carry.bytes >= 30_000 })
         #expect(told.contains { $0 > 0 && $0 < 300_011 })
-        // What it measured: the hidden copy in the box folder.
         let place = try #require(measured.first)
         #expect(place.alias == "one" && place.parent.path == b.work && FileCarry.isStaging(place.name) && place.name.hasPrefix(".proj."))
         carry.cancel()
@@ -254,13 +228,11 @@ struct FileCarryTests {
         let move = FileCarry(items: [CarryItem(source: .box(alias: "one", path: source))], into: .box(alias: "one", path: b.work + "/dest"), move: true, boxes: boxes)
         #expect(await move.run().failure == nil && move.steps == ["rename proj"])
         #expect(names(b.work + "/dest") == ["proj"] && !FileManager.default.fileExists(atPath: source))
-        // Never into itself.
         let inside = FileCarry(items: [CarryItem(source: .box(alias: "one", path: b.work + "/dest"))], into: .box(alias: "one", path: b.work + "/dest/proj"), move: true, boxes: boxes)
         #expect(await inside.run().failure != nil && inside.steps.isEmpty)
     }
 }
 
-/// A stand-in ssh that runs the command here after a pause: long enough to cancel.
 @MainActor
 func fakeSlowSSH(_ root: URL) throws -> SyncBox {
     let ssh = root.appendingPathComponent("slow-ssh")

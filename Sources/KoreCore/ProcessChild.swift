@@ -2,8 +2,7 @@
 import Darwin
 import Foundation
 
-/// An owned child process and the work under it. Identities include the kernel start time: a delayed
-/// shutdown can never mistake a reused PID for the shell or one of its jobs.
+// Identify processes by pid plus kernel start time: a reused pid must never be signalled.
 package struct ProcessChild: Sendable, Equatable {
     package let pid: pid_t
     private let seconds: UInt64
@@ -25,7 +24,6 @@ package struct ProcessChild: Sendable, Equatable {
         return matches(info) && info.pbi_status != SZOMB
     }
 
-    /// Detects `exec program`, which keeps the shell's PID and foreground group.
     package var executable: String? {
         guard alive else { return nil }
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
@@ -33,16 +31,13 @@ package struct ProcessChild: Sendable, Equatable {
         return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
-    /// An interactive shell is at its prompt when its own group owns the PTY. No timer is
-    /// needed: window/terminal close asks this once, including when the panel is hidden.
     package func hasForegroundWork(terminal fd: Int32) -> Bool {
         guard alive, fd >= 0 else { return false }
         let foreground = tcgetpgrp(fd)
         return foreground > 0 && foreground != getpgid(pid)
     }
 
-    /// Captured before parents can die and their children move to launchd. Each process is
-    /// signalled by identity, across job-control groups; never the owner's process group.
+    // Capture the tree before signalling: children of a dead parent move to launchd.
     package func descendants() -> [ProcessChild] { descendants(stopping: false) }
 
     private func descendants(stopping: Bool) -> [ProcessChild] {
@@ -53,7 +48,6 @@ package struct ProcessChild: Sendable, Equatable {
             let needed = proc_listchildpids(parent, nil, 0)
             guard needed > 0 else { return }
             var children = [pid_t](repeating: 0, count: min(Int(needed) + 32, 65_536))
-            // Unlike proc_listpids, proc_listchildpids returns a PID count, not bytes.
             let count = proc_listchildpids(parent, &children, Int32(children.count * MemoryLayout<pid_t>.size))
             guard count > 0 else { return }
             for child in children.prefix(Int(count)) where child > 1 && seen.insert(child).inserted {
@@ -73,9 +67,6 @@ package struct ProcessChild: Sendable, Equatable {
         kill(pid, signal)
     }
 
-    /// Signal the whole captured tree before its shell ends, then finish stubborn jobs. A
-    /// normal close gives applications a short chance to handle the signal; app termination cannot
-    /// leave delayed cleanup behind and kills immediately.
     package func close(signal terminationSignal: Int32 = SIGTERM, immediately: Bool = false) {
         let owned = stoppedTree()
         for child in owned { child.signal(terminationSignal); child.signal(SIGCONT) }
@@ -86,15 +77,13 @@ package struct ProcessChild: Sendable, Equatable {
         }
     }
 
-    /// Freeze this direct child and each descendant before visiting its children. The
-    /// caller must signal/resume every returned identity, including already-stopped jobs.
-    package func stoppedTree() -> [ProcessChild] {
+    // The caller must signal and resume every returned process, including already-stopped jobs.
+    func stoppedTree() -> [ProcessChild] {
         guard alive, Self.info(pid)?.pbi_ppid == UInt32(getpid()) else { return [] }
         signal(SIGSTOP)
         return descendants(stopping: true) + [self]
     }
 
-    /// Finish already-closed trees too when quitting during their grace period.
     package static func finishClosing() { closing.finishAll() }
     private static let closing = Closing()
 
@@ -124,7 +113,6 @@ package struct ProcessChild: Sendable, Equatable {
         info.pbi_start_tvsec == seconds && info.pbi_start_tvusec == microseconds
     }
 
-    /// The parent of a running process, as the kernel has it now (nil once it's gone).
     package static func parent(of pid: pid_t) -> pid_t? {
         guard pid > 1, let info = info(pid), info.pbi_status != SZOMB else { return nil }
         return pid_t(info.pbi_ppid)

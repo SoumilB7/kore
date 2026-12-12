@@ -3,9 +3,6 @@ import KoreCore
 import KoreUI
 import src
 
-/// ⌘= zooms the whole window, the way a browser's ⌘+ does, not the chat alone: two steps grow an
-/// explorer row, the tab strip, the terminal's font and a popup's rows by 20% each, and ⌘0 gives
-/// every one back its own size. Snapshots at 100% and 150%.
 final class ZoomScalesWindow: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static let files = [("notes.md", "# Notes\n\nZoom check.\n"), ("src/app.swift", "let x = 1\n")]
@@ -37,7 +34,6 @@ final class ZoomScalesWindow: ChatStoryline {
     }
 }
 
-/// What the window measured at 100%, kept for the zoomed reads to compare with.
 @MainActor
 private final class ZoomSizes {
     struct Reading: CustomStringConvertible {
@@ -46,7 +42,6 @@ private final class ZoomSizes {
     }
     var base: Reading?
 
-    /// A popup open over the explorer's row, the four sizes read, the popup closed.
     static func read(_ sizes: ZoomSizes, at scale: CGFloat, label: String) -> [any Step] {
         [
             WaitIdle(),
@@ -78,7 +73,6 @@ private struct ReadSizes: Step {
             sizes.base = reading
             return
         }
-        // Each one by the step, within a point's rounding.
         func near(_ value: CGFloat, _ base: CGFloat) -> Bool { abs(value - base * scale) <= 1 }
         guard near(reading.row, base.row), near(reading.strip, base.strip), abs(reading.terminal - base.terminal * scale) < 0.01,
               near(reading.popup, base.popup) else {

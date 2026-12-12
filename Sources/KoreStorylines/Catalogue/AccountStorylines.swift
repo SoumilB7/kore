@@ -4,22 +4,10 @@ import KoreCore
 import KoreUI
 import src
 
-/// The / menu's Account (account-popup.html's worked example and states): after Usage on a bare
-/// "/", in place of the CLI's own login and logout; picked, the popup opens where the menu was
-/// with the account (the email, then plan · method, a personal organisation left out) and one
-/// row, Switch account and Sign out. A switch opens the sign-in page and waits for the browser,
-/// with Copy link and Cancel (and, with a chat at work, "Stops 1 working chat." under it); Cancel
-/// keeps the old account. Finished as someone else it says "Switched accounts." and the chat's
-/// CLI starts again; finished as the same person, "Still the same account.". Sign out asks first:
-/// a Yes as quick as a double click's second half does nothing, No and Esc go back, and Return
-/// closes the popup without confirming; Yes stops the working chat and leaves the one signed-out
-/// row, whose ⌄ lists every method. A failure says the CLI's reason with Try again; Codex's device
-/// code shows the code to enter.
 final class AccountPopup: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
     static func script(_ provider: String) -> CLIScript {
-        // The CLI's own login and logout are listed by it, and aren't in the menu.
         let commands = [
             SlashCommand(name: "compact", description: "Summarize the conversation", hint: "", kind: .command),
             SlashCommand(name: "login", description: "Sign in", hint: "", kind: .command),
@@ -28,7 +16,6 @@ final class AccountPopup: ChatStoryline {
         let controls = Beat.event(.controlsLoaded(ChatControls(
             models: [ModelOption(id: "haiku", name: "Haiku", resolved: "haiku", efforts: ["low"])], model: "haiku", effort: "low",
             commands: commands)))
-        // A turn that works until a Stop.
         return CLIScript(start: [controls], turns: [[.startTurn, .wait(.release)] + Beat.answer("Done.") + [.finishTurn(.completed)]])
     }
 
@@ -59,7 +46,6 @@ final class AccountPopup: ChatStoryline {
         let reason = codex ? "Login cancelled." : "the sign-in page was closed."
 
         var steps: [any Step] = [UseScript(Self.script(provider), for: provider), OpenFolder(), StartChat(), WaitForFocus(.id(StoryID.Composer.field))]
-        // 1 · A bare "/": Usage, then Account, then the CLI's commands without its login and logout.
         steps += [
             Press(.id(StoryID.Composer.slash)),
             WaitForElement(row("compact")),
@@ -71,7 +57,6 @@ final class AccountPopup: ChatStoryline {
                 return frames.count == 3 && zip(frames, frames.dropFirst()).allSatisfy { $0.minY >= $1.maxY - 0.5 }
             },
             Snapshot("account-menu"),
-            // 2 · Picked: the "/" goes, the popup is where the menu was, the account read.
             Press(row("account")),
             WaitForElement(popup),
             ExpectElement(row("compact"), .absent),
@@ -83,7 +68,6 @@ final class AccountPopup: ChatStoryline {
             FadesEnd(),
             Snapshot("account-signed-in"),
         ]
-        // 3 · Switch account: the page opens, the row waits for the browser; Copy link, Cancel.
         steps += [
             Press(part(.switch)),
             lines("waiting for the browser", me + ["Waiting for the browser…"]),
@@ -104,7 +88,6 @@ final class AccountPopup: ChatStoryline {
             calls("the sign-in stopped") { $0.contains(.cancel(provider)) },
             ExpectElement(part(.switch)),
         ]
-        // Switched: the browser finishes as someone else; the chat's CLI starts again.
         steps += [
             Press(part(.switch)),
             Expect("a sign-in waits for the browser") { _ in accounts.isWaiting(provider) },
@@ -116,13 +99,11 @@ final class AccountPopup: ChatStoryline {
             Expect("the chat's CLI started again", found: { try? "\(relaunches($0)) relaunches" }) { try relaunches($0) == 1 },
             FadesEnd(),
             Snapshot("account-switched"),
-            // The outcome stays until the popup closes; the next open is at rest.
             Key(.escape),
             ExpectElement(popup, .absent),
         ]
         steps += open + [
             lines("at rest on the new account", work),
-            // The same account: nothing changes, and the row says so.
             Press(part(.switch)),
             Expect("a sign-in waits for the browser") { _ in accounts.isWaiting(provider) },
             Expect("the browser continues as work@acme.dev") { _ in
@@ -134,14 +115,11 @@ final class AccountPopup: ChatStoryline {
             Key(.escape),
             ExpectElement(popup, .absent),
         ]
-        // 4 · Sign out, asked while the chat works. A Yes as quick as a double click does
-        // nothing; No goes back.
         steps += [
             Send("Work on it"),
             Expect("the chat working") { try $0.activeChat().isRunning },
         ]
         steps += open + [
-            // A switch would stop it too, and says so while it waits.
             Press(part(.switch)),
             Expect("what a switch stops", found: { $0.app.chat?.storyAccountCaption }) {
                 $0.app.chat?.storyAccountCaption == "Stops 1 working chat."
@@ -160,20 +138,17 @@ final class AccountPopup: ChatStoryline {
             Snapshot("account-sign-out"),
             Press(part(.cancel)),
             lines("No: back at rest", work),
-            // Esc drops the question, and the popup stays.
             Press(part(.signOut)),
             WaitForElement(part(.allow)),
             Key(.escape),
             lines("Esc: back at rest", work),
             ExpectElement(popup),
-            // Return closes it and never confirms.
             Press(part(.signOut)),
             WaitForElement(part(.allow)),
             Key(.returnKey),
             ExpectElement(popup, .absent),
             calls("nothing signed out") { !$0.contains(.signOut(provider)) },
         ]
-        // Yes, past a double click: the working chat stops, the CLI signs out, one row is left.
         steps += open + [
             Press(part(.signOut)),
             WaitForElement(part(.allow)),
@@ -187,7 +162,6 @@ final class AccountPopup: ChatStoryline {
             FadesEnd(),
             Snapshot("account-signed-out"),
         ]
-        // The ⌄: every method, the current one checked. The second one fails with the CLI's reason.
         steps += [
             Press(part(.method)),
             Expect("the methods", found: { $0.app.chat?.storyAccountMenu?.joined(separator: " | ") }) {
@@ -222,7 +196,6 @@ final class AccountPopup: ChatStoryline {
             ExpectElement(part(.signIn)),
             FadesEnd(),
             Snapshot("account-failed"),
-            // Try again runs that method again, now checked; this time it lands.
             Press(part(.method)),
             Expect("the method last run checked", found: { $0.app.chat?.storyAccountMenu?.joined(separator: " | ") }) {
                 $0.app.chat?.storyAccountMenu?.contains("✓ " + second) == true
@@ -236,7 +209,6 @@ final class AccountPopup: ChatStoryline {
                 return true
             },
             lines("signed in", me + ["Signed in."]),
-            // Esc closes it, and the composer keeps focus.
             Key(.escape),
             ExpectElement(popup, .absent),
             WaitForFocus(.id(StoryID.Composer.field)),
@@ -245,9 +217,6 @@ final class AccountPopup: ChatStoryline {
     }
 }
 
-/// A turn the CLI's login refused ends in the failed notice, worded by Kore ("is signed out"
-/// when the status says so), with one Sign in: it opens Account in that chat and starts the
-/// sign-in with the last method, opening the page at once.
 final class SignInFromFailure: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {
@@ -290,11 +259,6 @@ final class SignInFromFailure: ChatStoryline {
     }
 }
 
-/// A CLI whose login lapsed: Codex couldn't refresh its token (its `account/read` and its usage
-/// read fail with its "refresh token was revoked" sentence), Claude dropped its login after a
-/// failed refresh (no one in `initialize`, no limits). Usage says one line, "Codex is signed
-/// out.", with Sign in, never the CLI's sentence; Sign in opens Account in the chat and starts
-/// the sign-in, its page opened. Cancelled, Account's row says the same, with its Sign in.
 final class LapsedLoginSignIn: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     static let revoked = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again."
@@ -304,7 +268,6 @@ final class LapsedLoginSignIn: ChatStoryline {
         let controls = Beat.event(.controlsLoaded(ChatControls(
             models: [ModelOption(id: "haiku", name: "Haiku", resolved: "haiku", efforts: ["low"])], model: "haiku", effort: "low",
             commands: commands)))
-        // Claude's answers as a CLI with a dropped login gave them (probe 2026-12-02, scrubbed).
         let usage: UsageAnswer = provider == "codex" ? .fails(revoked) : .claude(
             account: ["tokenSource": "none", "apiProvider": "firstParty"],
             usage: ["subscription_type": nil, "rate_limits_available": false, "rate_limits": nil, "behaviors": nil])
@@ -358,10 +321,6 @@ final class LapsedLoginSignIn: ChatStoryline {
     }
 }
 
-/// A new chat whose account changes before its first turn (a sign-in from Account, then the
-/// first message): its CLI starts again once, at once (nothing runs), and the first message gets
-/// its answer, with no error and nothing said about compacting. Sending again doesn't start the
-/// CLI again.
 final class AccountChangeNewChat: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Hi."), CLIScript.reply("Still here.")]) }
@@ -408,7 +367,6 @@ final class AccountChangeNewChat: ChatStoryline {
     }
 }
 
-/// Waits out the row's fade (`Motion.fade`), so a snapshot shows where it ends.
 private struct FadesEnd: Step {
     var label: String { "Wait for the fades to end" }
 

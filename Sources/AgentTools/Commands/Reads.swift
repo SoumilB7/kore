@@ -7,14 +7,9 @@ import Glibc
 import Musl
 #endif
 
-/// `kore ls`, `show`, `log`, `pending`, `history`, `whoami`, `caps`: one command to Kore each,
-/// printed short for a person, or as Kore sent it with `--json`.
 package enum Reads {
     typealias Object = AgentTools.Object
 
-    /// Exit codes: 0 done, 1 not found or failed, 2 usage, 5 refused (agent control off, no access).
-    /// `connect`: a caller of Kore's (the Mac's agent socket, or a box's); `unreachable`: what it
-    /// says when there's none.
     package static func run(_ name: String, _ rest: [String], unreachable: String, connect: () throws(AgentFailure) -> any AgentCalls) -> Int32 {
         var options = Options(rest)
         guard options.problem == nil else { return fail(options.problem ?? "", code: 2) }
@@ -25,7 +20,6 @@ package enum Reads {
         if let wanted = Drive.usage[name], !Drive.fits(name, options) { return fail("kore \(name) \(wanted)", code: 2) }
         if name == "remind", !Remind.fits(options) { return fail("kore remind \(Remind.usage)", code: 2) }
         var made: (any AgentCalls)?
-        // Reports waiting for this chat came with the result: said after it, a line each.
         defer {
             if let reports = made?.reports, !reports.isEmpty { say(reports.map { "Reports: " + $0 }.joined(separator: "\n")) }
         }
@@ -60,7 +54,6 @@ package enum Reads {
         }
     }
 
-    /// Their usage lines, for `kore help` on the Mac and on a box.
     package static let usage = """
         kore ls               the open chats
                kore show <chat>      one chat: state, model, context, waiting cards
@@ -139,7 +132,6 @@ package enum Reads {
         Every read takes --json.
         """
 
-    /// The commands that go to Kore (`run`), by name.
     package static let names: Set = [
         "ls", "show", "log", "pending", "history", "whoami", "caps", "options", "rename", "model", "effort", "fast", "planallow", "mode", "compact", "autocompact", "remind", "new", "fork",
         "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "window", "group", "ask", "reply", "fetch",
@@ -157,31 +149,21 @@ package enum Reads {
         var last: Int?
         var folder: String?
         var search: String?
-        /// Drive's `new`: the CLI, model and mode; `answer --deny`.
         var provider: String?
         var model: String?
         var mode: String?
-        /// `new --place`: a box chat's new chat on its box (the default) or the Mac.
         var place: String?
         var deny = false
-        /// `new`, `open` and `send --silent`: the tab in front stays, Kore isn't activated.
         var silent = false
-        /// `answer --allow`: a card allowed once, or its plan approved.
         var allow = false
-        /// `answer --always`: Always allow, where the card offers it.
         var always = false
-        /// `wait --ask`: an ask's id.
         var ask: String?
-        /// `fork --at`, `wait --timeout`.
         var at: String?
         var timeout: Int?
-        /// `remind --in`, `--note`, `--clear`.
         var after: String?
         var note: String?
         var clear = false
-        /// `archive --undo`: put an archived chat back in History.
         var undo = false
-        /// `send` and `ask --now` / `--queue`: to its CLI at once, or held by Kore (the default).
         var when: String?
         var positional: [String] = []
         var problem: String?
@@ -242,8 +224,6 @@ package enum Reads {
             }
         }
     }
-
-    // MARK: Commands
 
     static func whoami(_ client: any AgentCalls, _ o: Options) throws(AgentFailure) {
         let data = try client.run("agent.whoami")
@@ -320,11 +300,9 @@ package enum Reads {
         }
         let data = try client.run("tx.follow", args)
         client.timeout(0)
-        // Each line as it's printed, into a pipe too (an agent's shell reads one).
         setvbuf(stdout, nil, _IOLBF, 0)
         var rows = Rows()
         if o.json { printJSON(data) } else { rows.take(data["rows"] as? [Object] ?? [], settled: false) }
-        // Until Kore closes the connection, or the chat goes. ^C ends it.
         while let raw = try client.nextRaw() {
             guard let line = (try? JSONSerialization.jsonObject(with: raw)) as? Object, line["type"] as? String == "event" else { continue }
             if o.json {
@@ -376,14 +354,11 @@ package enum Reads {
         let provider = width(sessions, "provider")
         for s in sessions {
             let when = (s["updated"] as? String).flatMap(parse.date(from:)).map(show.string(from:)) ?? ""
-            // Its short id, for `kore open` (`ShortID`; from an older Kore, worked out here).
             let short = (s["short"] as? String) ?? ShortID.of(str(s["id"]))
             say("\(pad(when, 12))  \(pad(short, ShortID.length))  \(pad(str(s["provider"]), provider))  \(str(s["title"]))" + (s["open"] as? Bool == true ? "  (open)" : ""))
         }
         if data["more"] as? Bool == true { say("…") }
     }
-
-    // MARK: Text
 
     static func str(_ value: Any?) -> String {
         switch value {
@@ -409,10 +384,8 @@ package enum Reads {
         FileHandle.standardOutput.write(safeJSON(data) + Data([0x0A]))
     }
 
-    /// A line for a terminal: what chats hold can't move its cursor or retitle it.
     static func say(_ line: String) { print(safe(line)) }
 
-    /// Text without C0 or C1 controls (or DEL), but for newlines and tabs.
     package static func safe(_ text: String) -> String {
         var out = String.UnicodeScalarView()
         for scalar in text.unicodeScalars where scalar == "\n" || scalar == "\t" || !(scalar.value < 0x20 || (0x7F...0x9F).contains(scalar.value)) {
@@ -421,8 +394,6 @@ package enum Reads {
         return String(out)
     }
 
-    /// JSON whose DEL and C1 controls, which JSON leaves as they are, are escaped: the same text,
-    /// and safe in a terminal. (C0 controls are escaped already.)
     static func safeJSON(_ data: Data) -> Data {
         var out = Data(capacity: data.count)
         var bytes = data.makeIterator()
@@ -442,8 +413,6 @@ package enum Reads {
     }
 }
 
-/// A transcript's rows as text: a row shows once it's settled (done, stopped, or one that never
-/// streams), and once only.
 struct Rows {
     typealias Object = AgentTools.Object
     private var shown = Set<String>()
@@ -473,7 +442,6 @@ struct Rows {
         }
     }
 
-    /// The turn ended: what's still waiting shows as it last was.
     mutating func settle() {
         let rows = order.compactMap { waiting[$0] }
         order = []

@@ -3,13 +3,8 @@ import Foundation
 import LinkProtocol
 import Testing
 
-/// Short ids (the owner via Kore-main, 2026-12-03): Codex's thread ids are UUIDv7s, whose first 8
-/// letters are the millisecond they were made, so chats started together shared a short id. A
-/// UUIDv7's short id comes from its random end; any short id a list would show twice is lengthened;
-/// the old start still names a chat when only one has it, and names none when several do.
 @Suite("Short ids")
 struct ShortIDTests {
-    /// A UUIDv7 made at `ms`, its random part from `random`.
     static func uuid7(ms: UInt64, _ random: inout some RandomNumberGenerator) -> String {
         var bytes = (0..<16).map { _ in UInt8.random(in: 0...255, using: &random) }
         for i in 0..<6 { bytes[i] = UInt8((ms >> (8 * UInt64(5 - i))) & 0xff) }
@@ -19,7 +14,6 @@ struct ShortIDTests {
         return [0..<8, 8..<12, 12..<16, 16..<20, 20..<32].map { String(hex[$0]) }.joined(separator: "-")
     }
 
-    /// Repeatable: a seeded generator (SplitMix64).
     struct Seeded: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {
@@ -31,7 +25,6 @@ struct ShortIDTests {
         }
     }
 
-    /// 200 chats started within one second, 40 of them in the same millisecond.
     static func batch() -> [String] {
         var random = Seeded(state: 0x5EED)
         let start: UInt64 = 1_796_400_000_000
@@ -41,12 +34,10 @@ struct ShortIDTests {
     @Test func idsMadeWithinASecondShareTheirStartButNotTheirShortIds() {
         let ids = Self.batch()
         #expect(ids.allSatisfy(ShortID.isTimeOrdered))
-        // The old short ids: all the same (a UUIDv7's first 8 change every 65 seconds).
         #expect(Set(ids.map { $0.prefix(8) }).count == 1)
         let shorts = ShortID.each(ids)
         #expect(Set(shorts).count == ids.count)
         #expect(shorts.allSatisfy { $0.count == ShortID.length })
-        // Without the list to hand, the same (none of these needed more).
         #expect(ids.map(ShortID.of) == shorts)
     }
 
@@ -70,7 +61,6 @@ struct ShortIDTests {
             return
         }
         #expect(Set(candidates) == Set(ids))
-        // Too short to name anything by its end or start.
         #expect(AgentRefs.resolvePast(String(ShortID.of(ids[0]).suffix(5)), sessions: sessions) == .none)
     }
 
@@ -99,7 +89,6 @@ struct ShortIDTests {
         #expect(ShortID.of(claude) == "5e55f00d" && AgentRefs.short(claude) == "5e55f00d")
         #expect(ShortID.of("SCRIPTED-codex-1") == "scripted")
         #expect(!ShortID.isTimeOrdered("scripted-codex-1"))
-        // A Claude id's end never names it: only its start does.
         #expect(!ShortID.names("55556666", claude))
         #expect(ShortID.names("5e55f0", claude))
     }
@@ -115,10 +104,7 @@ struct ShortIDTests {
         #expect(AgentRefs.resolveID(String(ids[0].prefix(8)), chats: chats) == .ambiguous(ids))
     }
 
-    /// One helper makes every short id (Verifier via Kore-main, 2026-12-03): a first-8 cut written
-    /// inline anywhere in Sources fails here. A random token (`UUID().uuidString`) is fine; any other
     /// `prefix(8)` that isn't an id says so on its line (`// not a short id`, or `old start` where
-    /// a storyline types the old form on purpose).
     @Test func noShortIdIsCutInlineOutsideTheHelper() throws {
         let sources = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

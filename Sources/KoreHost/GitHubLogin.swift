@@ -1,16 +1,11 @@
 import Foundation
 import KoreCore
 
-/// `gh` on the box: whether it's signed in to github.com, and its device-code sign-in, run
-/// without a terminal. Each runs only when asked (a connect, `auth.gh`): nothing polls.
-package enum GitHubLogin {
-    /// `gh auth status` for github.com succeeds; false without `gh`. `environment`: the box's
-    /// (its `PATH` finds `gh`).
+enum GitHubLogin {
     package static func signedIn(environment: [String: String]) async -> Bool {
         await run(["gh", "auth", "status", "--hostname", "github.com"], environment: environment) == 0
     }
 
-    /// The page and the one-time code, once `gh` has printed both.
     package static func parse(_ output: String) -> (url: String, code: String)? {
         guard let code = output.firstMatch(of: /one-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})/)?.1,
             let url = output.firstMatch(of: /(https:\/\/github\.com\/login\/device)/)?.1
@@ -18,8 +13,6 @@ package enum GitHubLogin {
         return (String(url), String(code))
     }
 
-    /// Starts `gh auth login --web`: `started` gets the page and code (or nil, when `gh` ended
-    /// without them); `ended` whether the sign-in finished, after `gh auth setup-git`.
     @discardableResult
     package static func start(
         environment: [String: String], started: @escaping @Sendable ((url: String, code: String)?, String) -> Void,
@@ -84,8 +77,6 @@ package enum GitHubLogin {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
-        // Its end comes by its termination handler: a wait would hold one of the few threads
-        // all of the box's async work shares, for as long as `gh` takes.
         return await withCheckedContinuation { ended in
             process.terminationHandler = { ended.resume(returning: $0.terminationStatus) }
             do {

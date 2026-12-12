@@ -5,8 +5,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// kore-host ends a client's link (`bye`, then close) while the client is still writing: the
-/// client gets the bye, then the end.
 @MainActor
 @Suite("host socket end", .timeLimit(.minutes(1)))
 struct HostSocketEndTests {
@@ -22,7 +20,6 @@ struct HostSocketEndTests {
         socket.close()
         let got: (Data, Bool) = await withCheckedContinuation { done in
             DispatchQueue.global().async {
-                // A flood the host never reads, more than the buffers hold, before it reads.
                 let frame = LinkFrame.frame(Data(repeating: 7, count: 4096))
                 for _ in 0..<128 {
                     guard frame.withUnsafeBytes({ write(client, $0.baseAddress!, $0.count) }) == frame.count else {

@@ -4,12 +4,9 @@ import LinkProtocol
 import src
 import Testing
 
-/// The link client against a scripted box over pipes: the handshake, the snapshot, a chat's
-/// transcript, sends while the box can't be reached, the local copy and its catch-up, the pings.
 @MainActor
 @Suite(.serialized)
 struct HostClientTests {
-    /// A connection whose every dial is answered by a new fake host, handed to the test in order.
     final class Dials {
         var hosts: [FakeHost] = []
         var refuse = false
@@ -33,7 +30,6 @@ struct HostClientTests {
         #expect(await until { dials.hosts.count == 1 })
         let host = dials.hosts[0]
         let hello = try #require(await host.handshake(windows: [Fixture.window(["c1"])], chats: [Fixture.meta("c1")]))
-        // attach fills in the proof: the Mac sends it empty, at link 1.5.
         #expect(hello["proof"] as? String == "")
         #expect((hello["proto"] as? [String: Int])?["minor"] == 10)
         #expect(await until { connection.isOnline })
@@ -56,17 +52,14 @@ struct HostClientTests {
         let follow = try #require(await dials.hosts[0].next("chat.follow"))
         #expect(follow["chatId"] as? String == "c1" && follow["after"] == nil)
 
-        // The box goes away; the client says so and dials again.
         dials.refuse = true
         dials.hosts[0].close()
         #expect(await until { connection.phase == .offline })
         #expect(connection.lastHeard != nil)
-        // The window says so, not each chat.
         #expect(!log.events.contains { if case .connection(.away) = $0 { true } else { false } })
 
         let sending = Task { try await backend.send("are you there", files: [], queued: nil, id: "m1") }
 
-        // Back: the follow goes again, then the call, once.
         dials.refuse = false
         let back = dials.hosts.count
         #expect(await until { dials.hosts.count > back })
@@ -80,7 +73,6 @@ struct HostClientTests {
         #expect(try await sending.value)
         #expect(connection.isOnline)
 
-        // The box's copy of a message sent from here isn't shown twice; another client's is.
         host.send(json: [
             "t": "chat.events", "chatId": "c1", "log": "L1", "reset": true,
             "items": [["s": 1, "by": "laptop", "e": ["type": "userMessage", "text": "are you there", "attachments": [], "id": "m1"]]],
@@ -93,7 +85,6 @@ struct HostClientTests {
             ],
         ])
         #expect(await until { log.flat.contains { if case .userMessage("from another client", _, _) = $0 { true } else { false } } })
-        // Its own row is never said again, reset or live: the chat shows it already.
         #expect(log.flat.filter { if case .userMessage("are you there", _, _) = $0 { true } else { false } }.isEmpty)
         #expect(await host.next("chat.call", within: 0.3) == nil)
         connection.release()
@@ -116,7 +107,6 @@ struct HostClientTests {
         connection.release()
     }
 
-    /// Each ask is taken as it comes (no polling window): a busy machine only makes it slower.
     @Test(.timeLimit(.minutes(1))) func foldersAndNewChat() async throws {
         let dials = Dials()
         let connection = makeConnection(root: Fixture.scratch(), dials: dials)
@@ -132,7 +122,6 @@ struct HostClientTests {
         let folders = await connection.listFolders()
         #expect(folders.map(\.name) == ["app", "api"])
 
-        // Add folder…: one not on the box says so; one that is comes back in the list.
         Task {
             let first: [String: Any]? = await host.take("cmd")
             host.send(.result(.init(id: first?["id"] as? String ?? "", ok: false, code: .goneFolder)))
@@ -169,8 +158,6 @@ struct HostClientTests {
         #expect(await until { connection.isOnline })
         let accounts = connection.accounts
 
-        // The CLI's login: the page and code come back, the code from the page goes to the box,
-        // and the sign-in's end says who it is.
         accounts.signIn("claude")
         let ask = try #require(await host.next("cmd"))
         #expect((ask["cmd"] as? [String: Any])?["type"] as? String == "account.signIn")
@@ -184,7 +171,6 @@ struct HostClientTests {
         host.send(.result(.init(id: id + ":done", ok: true, message: "Signed in as me@example.com.")))
         #expect(await until { accounts.line("claude") == .init(said: "Signed in as me@example.com.", step: .idle) })
 
-        // A device code whose end comes at once, before anyone waits on it.
         accounts.signIn("codex")
         let codex = try #require(await host.next("cmd"))
         let codexId = try #require(codex["id"] as? String)
@@ -193,7 +179,6 @@ struct HostClientTests {
         #expect(await until { accounts.line("codex").said == "Signed in." && accounts.line("codex").step == .idle })
         #expect(HostWire.page("https://auth.openai.com/device code ABCD-1234").code == "ABCD-1234")
 
-        // GitHub: a device code, then the box says it's signed in.
         accounts.signInGitHub()
         let gh = try #require(await host.next("cmd"))
         #expect((gh["cmd"] as? [String: Any])?["type"] as? String == "auth.gh")
@@ -209,7 +194,6 @@ struct HostClientTests {
         down.refuse = true
         let root = Fixture.scratch()
         let defaults = try #require(UserDefaults(suiteName: "hostclient-\(UUID().uuidString)"))
-        // No real ssh: the machine's check finds nothing.
         let list = BoxList(
             defaults: defaults, hosts: { ["other", "mybox", "spare"] }, cacheRoot: root.appendingPathComponent("cache"),
             connection: { alias in
@@ -217,12 +201,10 @@ struct HostClientTests {
                 connection.backoff = [.seconds(30)]
                 return connection
             }, setup: { BoxSetup(alias: $0, grant: $1, shell: BoxShell(ssh: "/usr/bin/false", scp: "/usr/bin/false")) })
-        // A new Mac lists no box; added, mybox stays listed, and the other hosts are suggestions.
         #expect(list.boxes.isEmpty)
         list.add("mybox")
         #expect(list.boxes.map(\.alias) == ["mybox"])
         #expect(list.suggestions("sp") == ["spare"])
-        // Nothing dials until asked.
         try await Task.sleep(for: .milliseconds(100))
         #expect(up.hosts.isEmpty && down.hosts.isEmpty)
 
@@ -238,16 +220,12 @@ struct HostClientTests {
         #expect(list.box("mybox")?.folders.map(\.path) == ["/home/me/app"])
         #expect(await until { up.hosts[0].closed })
 
-        // Added by hand: listed from now on, answered or not.
         list.add("other")
         await list.probe("other")
         #expect(list.box("other")?.status == .unreachable("Can't reach other", .tryAgain))
         #expect(BoxList(defaults: defaults, hosts: { [] }, cacheRoot: root).boxes.map(\.alias) == ["mybox", "other"])
     }
 
-    /// Check again on a box linked over KoreNet asks the link, never SSH: its alias may name an
-    /// address nothing answers (an old LAN one). A line only SSH answers (a host key's) still
-    /// looks over SSH, and so does a box whose link isn't on KoreNet.
     @Test func checkAgainOverKoreNetAsksTheLinkNotSSH() async throws {
         final class Use { var dead = false; var net = true }
         let live = try FakeSSH(.linuxSystemd)
@@ -278,27 +256,21 @@ struct HostClientTests {
         #expect(list.box("mybox")?.status == .ready)
         #expect(dead.calls.isEmpty)
 
-        // A host key's line: only SSH answers it, so SSH is asked (and here doesn't answer).
         list.injectStatus("mybox", .failed("This could be an attack: mybox's host key changed, so Kore won't trust it · check with the box, then ssh-keygen -R mybox", .copy("ssh-keygen -R mybox")))
         await list.act(.checkAgain, on: "mybox")
         #expect(dead.calls == ["ssh mybox sh -s: # kore: detect"])
         if case .unreachable? = list.box("mybox")?.status {} else { Issue.record("host key line: \(String(describing: list.box("mybox")?.status))") }
 
-        // Not on KoreNet: SSH is how it's checked, as before.
         use.net = false
         list.injectStatus("mybox", .ready)
         await list.act(.tryAgain, on: "mybox")
         #expect(dead.calls.count == 2 && up.hosts.count == 1)
     }
 
-    /// A probe's line is its link's answer, whichever ends first: the machine's look beside it
-    /// failing never puts its own line over the link's (a slow ssh under load did once).
     @Test func aProbesLineIsItsLinksWhicheverEndsFirst() async throws {
         for linkFirst in [true, false] {
             let root = Fixture.scratch()
             let defaults = try #require(UserDefaults(suiteName: "hostclient-\(UUID().uuidString)"))
-            // The machine's look fails once `go` is there (link first) or at once; the link ends at
-            // once (link first) or once the look has failed.
             let (go, looked, ssh) = (root.appendingPathComponent("go"), root.appendingPathComponent("looked"), root.appendingPathComponent("fake-ssh"))
             let wait = linkFirst ? "i=0\nwhile [ ! -f '\(go.path)' ] && [ $i -lt 3000 ]; do sleep 0.01; i=$((i+1)); done\n" : ""
             try Data("#!/bin/sh\n\(wait)touch '\(looked.path)'\nexit 1\n".utf8).write(to: ssh)

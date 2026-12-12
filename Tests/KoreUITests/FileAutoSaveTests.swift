@@ -41,7 +41,6 @@ struct FileAutoSaveTests {
             document = FileDocument(url: url, autoSave: setting)
             document.load()
         }
-        /// The fixture once its file is read (off the main actor).
         static func ready(_ data: Data = Data("first\n".utf8)) async throws -> Fixture {
             let fixture = try Fixture(data)
             await fixture.document.pendingRead?.value
@@ -96,9 +95,6 @@ struct FileAutoSaveTests {
         #expect(f.document.notice == nil && !f.document.isDirty)
     }
 
-    /// A new empty file typed into: each automatic save is Kore's own, and neither the next
-    /// save nor the disk event for the last one raises the changed-on-disk notice. A real change
-    /// from outside with no edits still reloads in place.
     @Test func ownSavesNeverReadAsAChangeOnDisk() async throws {
         let f = try await Fixture.ready(Data())
         defer { f.finish() }
@@ -109,7 +105,6 @@ struct FileAutoSaveTests {
         try await until { !f.document.isDirty }
         turn()
         f.edit("# Black Eye\n")
-        // The disk event for the first save lands after the next keystroke.
         f.document.diskChanged()
         #expect(f.document.notice == nil && f.document.isDirty)
         try await until { f.delay.calls == 2 }
@@ -128,7 +123,6 @@ struct FileAutoSaveTests {
         #expect(f.document.notice == nil && !f.document.isDirty)
         try Data("from outside\n".utf8).write(to: f.url)
         f.document.diskChanged()
-        // Read again off the main actor, then put in place.
         await f.document.pendingRead?.value
         #expect(f.document.notice == nil && !f.document.isDirty)
         #expect(f.document.storage.string == "from outside\n")
@@ -161,7 +155,6 @@ struct FileAutoSaveTests {
     @Test func externalChangesCannotBeOverwrittenEvenWithTheSameStamp() async throws {
         let f = try await Fixture.ready()
         defer { f.finish() }
-        // A whole second, so setting it again later gives the very same stamp.
         let second = Date(timeIntervalSinceReferenceDate: floor(Date().timeIntervalSinceReferenceDate) - 60)
         try FileManager.default.setAttributes([.modificationDate: second], ofItemAtPath: f.url.path)
         f.document.diskChanged()

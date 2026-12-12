@@ -4,16 +4,12 @@ import LinkProtocol
 import Security
 import Tailnet
 
-/// A requirement to check peers against on the link's queue (a SecRequirement is immutable).
-package struct PinnedRequirement: @unchecked Sendable {
+struct PinnedRequirement: @unchecked Sendable {
     package let value: SecRequirement
     package init(_ value: SecRequirement) { self.value = value }
 }
 
-/// Who is on the other end: the uid and the code-signing identity, read from the kernel, never
-/// from what the peer says.
 package enum LinkIdentity {
-    /// A process's code from its audit token.
     package static func code(auditToken: Data) -> SecCode? {
         var code: SecCode?
         let attributes = [kSecGuestAttributeAudit: auditToken] as CFDictionary
@@ -21,8 +17,6 @@ package enum LinkIdentity {
         return code
     }
 
-    /// A process's designated requirement (what it is pinned by), and its text (the key a Deny
-    /// is remembered by).
     package static func requirement(auditToken: Data) -> (SecRequirement, String)? {
         guard let code = code(auditToken: auditToken) else { return nil }
         return requirement(of: code)
@@ -38,22 +32,19 @@ package enum LinkIdentity {
         return (requirement, (text as String?) ?? "")
     }
 
-    /// This process's own (for tests and storylines, whose client is Kore itself).
     package static func ownRequirement() -> (SecRequirement, String)? {
         var code: SecCode?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
         return requirement(of: code)
     }
 
-    /// A requirement from its text.
     package static func requirement(_ text: String) -> SecRequirement? {
         var requirement: SecRequirement?
         guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess else { return nil }
         return requirement
     }
 
-    /// The peer of a connected Unix socket satisfies `requirement` and runs as this user.
-    package static func peerPasses(_ fd: Int32, _ requirement: SecRequirement) -> Bool {
+    static func peerPasses(_ fd: Int32, _ requirement: SecRequirement) -> Bool {
         var uid: uid_t = 0
         var gid: gid_t = 0
         guard getpeereid(fd, &uid, &gid) == 0, uid == getuid() else { return false }
@@ -61,19 +52,15 @@ package enum LinkIdentity {
         return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
     }
 
-    /// The peer's audit token (`LOCAL_PEERTOKEN`).
     static func peerToken(_ fd: Int32) -> Data? {
         var token = audit_token_t()
         var size = socklen_t(MemoryLayout<audit_token_t>.size)
-        // SOL_LOCAL is 0 and LOCAL_PEERTOKEN 6 (sys/un.h).
         guard getsockopt(fd, 0, 6, &token, &size) == 0 else { return nil }
         return withUnsafeBytes(of: &token) { Data($0) }
     }
 }
 
-/// The link's listening socket: a Unix stream socket in a 0700 directory, the file 0600. Its
-/// accepts arrive on the link's own queue; nothing here runs on the main thread.
-package final class LinkListener: @unchecked Sendable {
+final class LinkListener: @unchecked Sendable {
     package let path: String
     private let fd: Int32
     private let queue: DispatchQueue
@@ -81,7 +68,6 @@ package final class LinkListener: @unchecked Sendable {
 
     package enum Failure: Error { case path, socket(Int32) }
 
-    /// Binds `path`, removing a socket a previous run left behind there.
     package init(path: String, queue: DispatchQueue) throws {
         self.path = path
         self.queue = queue
@@ -100,7 +86,7 @@ package final class LinkListener: @unchecked Sendable {
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
         fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw Failure.socket(errno) }
-        // The file is created 0600: nobody else may even connect.
+        // bind() creates the socket file under the umask; 0177 makes it 0600 from the start with no chmod race.
         let mask = umask(0o177)
         let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
         umask(mask)
@@ -114,7 +100,6 @@ package final class LinkListener: @unchecked Sendable {
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
     }
 
-    /// Hands each accepted connection's descriptor to `accept`, on the link's queue.
     package func start(_ accept: @escaping @Sendable (Int32) -> Void) {
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         let fd = self.fd
@@ -122,7 +107,6 @@ package final class LinkListener: @unchecked Sendable {
             while true {
                 let client = Darwin.accept(fd, nil, nil)
                 guard client >= 0 else { break }
-                // It fails once the peer has gone: a write would then raise SIGPIPE in Kore.
                 var on: Int32 = 1
                 guard setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
                     Darwin.close(client)
@@ -136,7 +120,6 @@ package final class LinkListener: @unchecked Sendable {
         source.resume()
     }
 
-    /// Stops listening and removes the socket file.
     package func close() {
         source?.cancel()
         source = nil
@@ -144,11 +127,8 @@ package final class LinkListener: @unchecked Sendable {
     }
 }
 
-/// One client's connection: frames in and out on the link's queue. What Kore sends is queued,
-/// and a client more than `backlogMax` behind is dropped (`onSlow`), so Kore never waits on it.
-package final class LinkConnection: @unchecked Sendable {
-    /// How far behind a client may fall on what Kore sends before it's dropped.
-    package static let backlogMax = 8 * 1024 * 1024
+final class LinkConnection: @unchecked Sendable {
+    static let backlogMax = 8 * 1024 * 1024
 
     private let fd: Int32
     private let queue: DispatchQueue
@@ -178,7 +158,6 @@ package final class LinkConnection: @unchecked Sendable {
     package func start() {
         let reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         reader.setEventHandler { [weak self] in self?.read() }
-        // The descriptor closes once the source is cancelled, never under it.
         let fd = self.fd
         reader.setCancelHandler { Darwin.close(fd) }
         self.reader = reader
@@ -207,7 +186,6 @@ package final class LinkConnection: @unchecked Sendable {
         }
     }
 
-    /// Queues a message's bytes (any thread).
     package func send(_ payload: Data) {
         let frame = LinkFrame.frame(payload)
         queue.async { [weak self] in
@@ -240,8 +218,7 @@ package final class LinkConnection: @unchecked Sendable {
     private func waitWritable() {
         guard !writing else { return }
         writing = true
-        // Its own copy of the descriptor, closed as it's cancelled: the reader's cancel closes
-        // `fd`, and nothing says this one's cancel has finished by then.
+        // The watcher needs its own dup'd fd: the reader's cancel closes fd before this source's cancel may finish.
         guard let watched = Sockets.duplicate(fd) else { return shut(oversize: false) }
         let writer = DispatchSource.makeWriteSource(fileDescriptor: watched, queue: queue)
         writer.setCancelHandler { Sockets.closeFD(watched) }
@@ -256,10 +233,7 @@ package final class LinkConnection: @unchecked Sendable {
         writer.resume()
     }
 
-    /// Sends what's queued, then `payload`, and closes (any thread). The socket's end is
-    /// `SocketEnd`'s: the client still writing gets it, and reads to its end.
     package func finish(after payload: Data? = nil) {
-        // Held until it's done: the host lets go of the connection as it asks for this.
         queue.async { [self] in
             guard !self.closed else { return }
             var owed = self.outbox

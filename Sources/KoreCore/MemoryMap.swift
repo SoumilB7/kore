@@ -1,16 +1,10 @@
 #if canImport(Darwin)
 import Darwin
 
-/// This process's dirty memory grouped by the tag the kernel keeps on each region, as
-/// `footprint` groups it: what a spike is made of. Drawn layers (CoreAnimation's backing
-/// stores) and decoded images don't live in the malloc heap, so heap tools never see them.
 public enum MemoryMap {
     public struct Parts: Sendable, Equatable {
-        /// CoreAnimation backing stores: each drawn text block, view and layer (`VM_MEMORY_LAYERKIT`).
         public var layers: UInt64 = 0
-        /// Images ImageIO decoded (`VM_MEMORY_IMAGEIO`).
         public var images: UInt64 = 0
-        /// The malloc heap: nano, tiny, small, medium and large.
         public var heap: UInt64 = 0
         public var other: UInt64 = 0
     }
@@ -20,8 +14,6 @@ public enum MemoryMap {
         VM_MEMORY_MALLOC_HUGE, VM_MEMORY_MALLOC_TINY, VM_MEMORY_MALLOC_NANO, VM_MEMORY_MALLOC_MEDIUM,
     ]
 
-    /// One walk of the address space: a few thousand regions, a millisecond or so. For
-    /// diagnostics, not a timer.
     public static func parts() -> Parts {
         var parts = Parts()
         var address: vm_address_t = 0

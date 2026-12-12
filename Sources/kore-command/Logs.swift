@@ -1,8 +1,6 @@
 import AgentTools
 import Foundation
 
-/// `kore logs [--since 10m] [--chat X] [--turn T] [--level warn] [-f] [--json] [log…]`: Kore's own
-/// logs from their files, merged by time; no Kore needed. The last hour unless `--since` says.
 enum Logs {
     static let usage = "kore logs [--since 10m] [--chat X] [--turn T] [--level warn] [-f] [--json] [log…]"
 
@@ -59,8 +57,6 @@ enum Logs {
         fflush(stdout)
     }
 
-    /// Each log's new lines as they're written, until interrupted. A log that moves aside starts
-    /// over from its new file's top.
     static func follow(_ folder: URL, _ options: Options) -> Never {
         var offsets: [String: (inode: UInt64, offset: UInt64)] = [:]
         func live() -> [URL] { LogQuery.files(in: folder).filter { $0.pathExtension == "log" } }
@@ -82,7 +78,6 @@ enum Logs {
                 try? handle.seek(toOffset: start)
                 let data = (try? handle.read(upToCount: Int(end - start))) ?? Data()
                 try? handle.close()
-                // Only whole lines: a line half written is read next time.
                 let whole = data.lastIndex(of: UInt8(ascii: "\n")).map { data.prefix(through: $0) } ?? Data()
                 offsets[file.path] = (node, start + UInt64(whole.count))
                 let log = LogQuery.name(of: file)

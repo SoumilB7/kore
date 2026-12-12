@@ -5,9 +5,6 @@ import Testing
 
 @testable import KoreLink
 
-/// 2026-11-15, the owner's Mac: two looks in flight at once (the switch choosing its tailnet, then
-/// the bus's first status a moment later) bound the port twice; the second bind was refused by
-/// the first's sockets, the first look was stale and closed its own, and the Mac kept none.
 @Suite("mac net looks one at a time", .serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct MacNetRaceTests {

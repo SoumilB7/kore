@@ -1,17 +1,13 @@
 import AppKit
+import KoreModel
 import src
 import SwiftUI
 
-/// What chips and cards draw: a few words of a chat read from its drawn rows (they follow
-/// `tail`, at most the transcript's draw rate), never its transcript's layout.
 @MainActor
 struct ChatSummary {
     let title: String
-    /// "Haiku · Edit automatically".
     let caption: String
-    /// The latest tool at work, the reply's last line, or the error.
     let line: String?
-    /// The last reply, its end, at most `Size.Board.excerpt` long.
     let reply: String?
     let failed: String?
     let approval: Approval?
@@ -36,23 +32,19 @@ struct ChatSummary {
         reply = entries.last { $0.kind == .answer }.map { String($0.text.suffix(Size.Board.excerpt)) }
     }
 
-    /// A chip's one line: the pending command, the error, or the latest line.
     var chipLine: String? {
         if let approval { return [approval.title, approval.body].compactMap { $0 }.joined(separator: " · ") }
         return failed ?? line
     }
 }
 
-/// One tile: its chat at the density its size gives, or the attach picker for a slot.
 struct TileView: View {
     let workspace: Workspace
     let tab: ChatTab
     let model: BoardModel
     let tile: UUID
     let size: CGSize
-    /// A full tile's size from before a gutter drag: it keeps it until the release.
     let frozen: CGSize?
-    /// A full tile that streams live; the others show their card until focused or hovered.
     let live: Bool
     let drag: AnyGesture<DragGesture.Value>?
 
@@ -103,8 +95,6 @@ struct TileView: View {
     }
 }
 
-/// A tile's one cue in its mark's place: the CLI-coloured spinner, a red mark, ⚠, an accent dot
-/// on the CLI's logo, or the logo alone. Waiting adds corner marks to its panel, not here.
 struct TileMark: View {
     let chat: Chat
     let state: BoardTileState
@@ -139,7 +129,6 @@ struct TileMark: View {
     }
 }
 
-/// A chip: 30pt, one line (mark, name, the latest line). Its mark and name are its handle.
 private struct ChipView: View {
     let chat: Chat
     let state: BoardTileState
@@ -180,8 +169,6 @@ private struct ChipView: View {
     }
 }
 
-/// A card or full tile's 30pt header: mark, name, model · mode, and ⋯ in space it keeps for it.
-/// It's the handle that moves the tile; a double click toggles card and full.
 private struct TileHeader: View {
     let chat: Chat
     let state: BoardTileState
@@ -227,8 +214,6 @@ private struct TileHeader: View {
     }
 }
 
-/// A card: the header, the last reply (clipped with a soft end) or the pending approval, and a
-/// one-line composer; Stop while it works.
 private struct CardView: View {
     let chat: Chat
     let state: BoardTileState
@@ -278,8 +263,6 @@ private struct CardView: View {
     }
 }
 
-/// A permission at card size: what it runs, Deny and Allow, with the corner marks that say it
-/// needs a choice. Answering here answers the chat: every view of it clears.
 private struct CompactApproval: View {
     let chat: Chat
     let approval: Approval
@@ -318,8 +301,6 @@ private struct CompactApproval: View {
     }
 }
 
-/// A card's composer: one line of the chat's own draft (the full composer and the strip tab
-/// show the same), ↩ sends; Stop while a turn runs. Its outline takes the mode's colour.
 private struct MiniComposer: View {
     let chat: Chat
     let tile: UUID
@@ -364,9 +345,6 @@ private struct MiniComposer: View {
     }
 }
 
-/// The full chat in a tile: the real transcript, approval cards and composer under the tile's
-/// header, at the column a window this wide would get. During a gutter drag it keeps its size
-/// from before (top-anchored, clipped) and lays out once on the release.
 private struct FullTile: View {
     let chat: Chat
     let state: BoardTileState
@@ -386,7 +364,6 @@ private struct FullTile: View {
                 TileHeader(chat: chat, state: state, model: model, workspace: workspace, tab: tab, tile: tile, drag: drag)
                 TranscriptTimeline(store: chat.transcript, actions: transcriptActions).equatable()
                     .environment(\.spinnerTint, chat.controls.tint)
-                    // No title bar over it here: the pinned prompt takes its own height.
                     .environment(\.pinnedBand, true)
                 VStack(spacing: Space.lg) {
                     ApprovalsView(chat: chat, maxHeight: size.height / 2)
@@ -421,15 +398,11 @@ private struct FullTile: View {
     }
 }
 
-/// A slot, or an empty section's body: the attach picker in place. New Claude or Codex, then
-/// this window's chats in the strip, most recent first.
 struct SlotView: View {
     let workspace: Workspace
     let tab: ChatTab
     let model: BoardModel
-    /// An empty section's body…
     let section: UUID?
-    /// …or a slot tile.
     let slot: UUID?
 
     var body: some View {
@@ -474,9 +447,6 @@ struct SlotView: View {
     }
 }
 
-/// A slot tile: full size, the picker inline; smaller, a dashed outline and a ＋ that opens it
-/// as a Kore popup. Hovered, the ＋ lifts and × (closes it, its room back to its neighbours)
-/// shows; neither changes size.
 struct SlotTile: View {
     let workspace: Workspace
     let tab: ChatTab
@@ -525,8 +495,6 @@ struct SlotTile: View {
     }
 }
 
-/// A section: its header (swatch, name, count, and ＋ / ⋯ in room it keeps for them) over its
-/// body, where its tiles are drawn by the board; an empty one shows the picker there.
 struct SectionView: View {
     let workspace: Workspace
     let tab: ChatTab
@@ -636,11 +604,9 @@ struct SectionView: View {
     }
 }
 
-/// ⋯ or ＋ in a header: opens its Kore popup under it.
 struct BoardMenuButton: View {
     let source: String
     var symbol = "ellipsis"
-    /// Lifted as if hovered (a slot's ＋ while the slot is).
     var lit = false
     let items: () -> [OptionItem]
     @StateObject private var hovered = Local(false)
@@ -678,7 +644,6 @@ struct BoardMenuButton: View {
 }
 
 extension OptionsMenu {
-    /// A popup where the pointer is (a storyline's press, a key), in the window.
     func showAtPointer(_ items: [OptionItem], in window: NSWindow?, source: String) {
         guard let window else { return }
         show(items, at: window.mouseLocationOutsideOfEventStream, in: window, source: source)

@@ -3,10 +3,6 @@ import Darwin
 import Foundation
 import KoreNet
 
-// `kore`, the command inside Kore.app. Opening Kore or a folder, `kore setup` and `kore update` are the zsh
-// script beside it (Resources/kore.zsh), run as they always were; the reads go to the running
-// Kore over its agent channel, and `kore mcp` serves them to an agent as an MCP server.
-
 let usage = """
     usage: kore                  open Kore
            kore <folder>         open a folder in Kore (kore . for this one)
@@ -35,27 +31,22 @@ case "help", "-h", "--help":
 case "logs":
     exit(Logs.run(Array(arguments.dropFirst())))
 case "hook" where arguments.dropFirst().first == "pretool":
-    // An Auto chat's PreToolUse hook: "ask" only for a Run once pass (`--once`), else nothing.
     exit(KoreAskList.runHook(Array(arguments.dropFirst(2))))
 case "mcp":
     exit(MCPServer.run())
 case "allow" where arguments.contains("--service"):
-    // A service on this Mac: a program that sends messages into chats, with its own pass, once
-    // you Allow it on Kore's card.
     exit(ServiceCommands.allow(Array(arguments.dropFirst()), inChat: AgentClient.inChat, sendWith: "kore", ask: AgentClient.allowService))
 case "revoke" where arguments.count == 2:
     exit(ServiceCommands.revoke(arguments[1], AgentClient.services, inChat: AgentClient.inChat))
 case "grants":
     for line in ServiceCommands.lines(AgentClient.services) { print(line) }
 case "send" where arguments.contains("--as"):
-    // A service's message: its pass, no chat (`kore allow <name> --service`).
     guard let at = arguments.firstIndex(of: "--as"), at + 1 < arguments.count else { exit(Reads.fail("--as names the service", code: 2)) }
     let name = arguments[at + 1]
     var rest = Array(arguments.dropFirst())
     rest.removeSubrange((at - 1)...at)
     exit(Reads.run("send", rest, unreachable: AgentClient.serviceUnreachableLine) { () throws(AgentFailure) in try AgentClient(service: name) })
 case "pipe":
-    // rsync's remote shell for a copy to or from a box over KoreNet: Kore hands it the pipe.
     exit(PipeClient.run(Array(arguments.dropFirst())))
 case let first? where Reads.names.contains(first):
     exit(Reads.run(first, Array(arguments.dropFirst()), unreachable: MCPServer.unreachableLine) { () throws(AgentFailure) in try AgentClient() })
@@ -63,13 +54,11 @@ default:
     openWithScript(arguments)
 }
 
-/// Hands opening Kore, folders, `kore setup` and `kore update` to the script.
 func openWithScript(_ arguments: [String]) -> Never {
     let script: String
     if let path = ProcessInfo.processInfo.environment["KORE_SCRIPT"], !path.isEmpty {
         script = path
     } else {
-        // Kore.app/Contents/Helpers/kore, however it was reached (~/.local/bin/kore is a link).
         var size = UInt32(MAXPATHLEN)
         var raw = [CChar](repeating: 0, count: Int(size))
         _ = _NSGetExecutablePath(&raw, &size)

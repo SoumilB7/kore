@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A window's kind is fixed when it opens: a Mac folder's window offers no box, a box folder's
-/// window opens on its files' explorer.
 @MainActor
 struct WindowKindTests {
     @Test func aMacWindowHasNoBoxEntry() {

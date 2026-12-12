@@ -4,14 +4,9 @@ import Testing
 
 @testable import KoreUI
 
-/// A new tab opened from a tab in a group goes right after the group, which stays whole (owner,
-/// 0.3.10: "whenever I open a file or add a chat in between of a chat of a group, the rest of the
-/// chats of that group are unloaded"). Before, the new tab went in after the front tab, and the
-/// group's tidy-up let every member after it go.
 @MainActor
 @Suite(.serialized)
 struct TabGroupNewTabTests {
-    /// Four tabs, the first three grouped, the middle one in front.
     private func grouped() -> (Workspace, UUID) {
         let workspace = Workspace(folder: FileManager.default.temporaryDirectory, restore: false)
         for _ in 1..<4 { workspace.newTab() }
@@ -73,11 +68,9 @@ struct TabGroupNewTabTests {
         let (workspace, group) = grouped()
         #expect(workspace.newTabIndex(1) == 3)
         #expect(workspace.newTabIndex(2) == 3)
-        // At its edges, outside it already.
         #expect(workspace.newTabIndex(0) == 0)
         #expect(workspace.newTabIndex(3) == 3)
         #expect(workspace.newTabIndex(4) == 4)
-        // From a member, past the group wherever it was wanted.
         #expect(workspace.newTabIndex(4, from: workspace.tabs[0]) == 3)
         #expect(members(workspace, group) == [0, 1, 2])
         workspace.closeAll()

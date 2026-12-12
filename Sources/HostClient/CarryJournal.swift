@@ -2,13 +2,6 @@ import Foundation
 import KoreCore
 import Synchronization
 
-// A carry's checkpoint: one small JSON file per transfer under
-// `~/Library/Application Support/Kore/transfers/<id>.json`, written when it starts, on its progress
-// at most every few seconds and at once when it stops, and removed when it's done. It holds all a
-// later run needs to go on from where the last stopped (a dropped link, a quit, a sleep, a box that
-// rebooted): the items, the folder, each item's hidden landing, how many are wholly carried, and
-// the bytes so far. Box to box, the bytes wait in `<id>/` beside it on this Mac between the legs.
-
 extension FilePlace: Codable {
     private enum Keys: String, CodingKey { case alias, path }
 
@@ -26,12 +19,9 @@ extension FilePlace: Codable {
 }
 
 
-/// One carry's checkpoint.
 package struct CarryJournal: Codable, Equatable, Sendable {
     package enum State: String, Codable, Sendable {
-        /// Going, or stopped by something it goes on after (a dropped link, a quit, a sleep).
         case running
-        /// Paused by the user: it waits for Resume.
         case paused
         case failed
         case done
@@ -41,9 +31,7 @@ package struct CarryJournal: Codable, Equatable, Sendable {
         package var source: FilePlace
         package var name: String
         package var replace: Bool
-        /// Its hidden landing in the folder is `.<name>.kore-<token>`.
         package var token: String
-        /// What's under the source, once counted (a rename's: none).
         package var count: CarryCount?
 
         package var carry: CarryItem { CarryItem(source: source, name: name, replace: replace) }
@@ -54,12 +42,9 @@ package struct CarryJournal: Codable, Equatable, Sendable {
     package var folder: FilePlace
     package var move: Bool
     package var total: Int64 = 0
-    /// Bytes landed so far, of `total`.
     package var bytes: Int64 = 0
     package var state = State.running
-    /// Items wholly carried, in order (landed, and for a move, the source in its trash).
     package var done = 0
-    /// Item `done` is in its place already: only its source to its trash is left (a move).
     package var placed = false
     package var landed: [FilePlace] = []
     package var failure: String?
@@ -72,25 +57,20 @@ package struct CarryJournal: Codable, Equatable, Sendable {
         self.move = move
     }
 
-    /// Where item `index` lands while it goes: a hidden name in the folder.
     package func landing(_ index: Int) -> FilePlace { folder.child("." + items[index].name + ".kore-" + items[index].token) }
 
-    /// Eight hex digits (`FileCarry.isStaging` knows them).
     package static func token() -> String { String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased() }
 }
 
-/// Where the checkpoints are kept: the app's, or a test's folder.
 package struct CarryJournals: Sendable {
     package let directory: URL
 
     package init(directory: URL) { self.directory = directory }
 
-    /// `~/Library/Application Support/Kore/transfers` (`KoreFolders`).
     package static var standard: CarryJournals { CarryJournals(directory: KoreFolders.support.appendingPathComponent("transfers", isDirectory: true)) }
 
     package func url(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString.lowercased() + ".json") }
 
-    /// A box-to-box carry's bytes on this Mac between its two legs.
     package func staging(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString.lowercased(), isDirectory: true) }
 
     package func save(_ journal: CarryJournal) {
@@ -104,8 +84,6 @@ package struct CarryJournals: Sendable {
 
     package func load(_ id: UUID) -> CarryJournal? { read(url(id)) }
 
-    /// This process holds the folder's lock (`flock` on `.lock`, kept until it exits): only one
-    /// Kore goes on with the carries left in it.
     package func claim() -> Bool {
         Self.claimed.withLock { held in
             if let fd = held[directory.path] { return fd >= 0 }
@@ -123,13 +101,11 @@ package struct CarryJournals: Sendable {
 
     private static let claimed = Mutex<[String: Int32]>([:])
 
-    /// The checkpoint and the bytes staged beside it, gone.
     package func remove(_ id: UUID) {
         try? FileManager.default.removeItem(at: url(id))
         try? FileManager.default.removeItem(at: staging(id))
     }
 
-    /// Every carry left, oldest first; a file that doesn't read goes.
     package func all() -> [CarryJournal] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         var found: [CarryJournal] = []

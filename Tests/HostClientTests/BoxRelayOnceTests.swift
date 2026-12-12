@@ -6,15 +6,11 @@ import Testing
 
 @testable import src
 
-/// A box chat shows each of its events once, and sends each message once, whatever the link does:
-/// a resume mid-turn, an SSH → tailnet move, a Kore restart's catch-up, a rekey of its stores. The
-/// box's end is scripted (`FakeHost`); dials are answered at once, and the link's waits are virtual.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct BoxRelayOnceTests {
     final class Dials { var hosts: [FakeHost] = [] }
 
-    /// This Mac's device id, as a KoreNet session marks the rows its calls send.
     static let device = "0009a0e9-2578-4666-ac23-55af334b4eb5"
 
     func connection(_ dials: Dials, alias: String = "mybox", root: URL) -> HostConnection {
@@ -23,27 +19,23 @@ struct BoxRelayOnceTests {
             dials.hosts.append(host)
             return client
         }
-        // Backoff at once; the handshake's and the probes' waits never run out.
         connection.backoff = [.zero]
         connection.sleep = { wait in if wait > .seconds(1) { try? await Task.sleep(for: .seconds(3600)) } }
         return connection
     }
 
-    /// Dial `n` comes up with chat c1.
     func up(_ dials: Dials, _ connection: HostConnection, _ n: Int) async {
         #expect(await until { dials.hosts.count == n })
         _ = await dials.hosts[n - 1].handshake(windows: [Fixture.window(["c1"])], chats: [Fixture.meta("c1")])
         #expect(await until { connection.isOnline })
     }
 
-    /// The follow the Mac sent on dial `n`.
     func follow(_ dials: Dials, _ n: Int) async -> [String: Any] { await dials.hosts[n - 1].take("chat.follow") }
 
     func frame(_ host: FakeHost, log: String = "L1", reset: Bool = false, _ items: [StreamItem]) {
         host.transport.send(StreamWire.encode(ChatEvents(chatId: "c1", log: log, reset: reset ? true : nil, items: items)))
     }
 
-    /// One turn's events, numbered from `from`.
     static func turn(_ id: String, from: Int, text: String) -> [StreamItem] {
         let events: [ChatEvent] = [
             .turnStarted(id, origin: .user, at: Date(timeIntervalSince1970: 0)),
@@ -62,8 +54,6 @@ struct BoxRelayOnceTests {
         return cache.events(chat: "c1").items.map(\.s)
     }
 
-    // MARK: Resume
-
     @Test func aResumeMidTurnShowsEachEventOnce() async throws {
         let dials = Dials()
         let root = Fixture.scratch()
@@ -77,17 +67,12 @@ struct BoxRelayOnceTests {
         #expect(await follow(dials, 1)["after"] == nil)
         let turn = Self.turn("t1", from: 1, text: "done")
         frame(dials.hosts[0], reset: true, Array(turn[0..<3]))
-        // The turn's three rows; the box's meta may also seed the tab's mode (box-state), which
-        // isn't one of the turn's events.
         #expect(await until { log.events.filter { if case .modeChanged = $0 { false } else { true } }.count == 3 })
 
-        // The link drops mid-turn; the next follows from where this copy is.
         dials.hosts[0].close()
         await up(dials, connection, 2)
         let asked = await follow(dials, 2)
         #expect(asked["after"] as? Int == 3 && asked["log"] as? String == "L1")
-        // The box's catch-up overlaps what came (a resumed session's unanswered frames), and a
-        // frame comes twice.
         frame(dials.hosts[1], Array(turn[1...]))
         frame(dials.hosts[1], Array(turn[3...]))
         frame(dials.hosts[1], [StreamItem(s: 6, e: .notice("after", isError: false))])
@@ -99,8 +84,6 @@ struct BoxRelayOnceTests {
         #expect(seqs(connection.cache) == [1, 2, 3, 4, 5, 6])
         await backend.close()
     }
-
-    // MARK: Route move
 
     @Test func anSSHToTailnetMoveMidTurnShowsTheMessageOnce() async throws {
         let dials = Dials()
@@ -115,7 +98,6 @@ struct BoxRelayOnceTests {
         frame(dials.hosts[0], reset: true, Self.turn("t0", from: 1, text: "earlier"))
         #expect(await until { log.texts == ["earlier"] })
 
-        // Over SSH: the message goes, and the box marks its row with the grant's name.
         let sending = Task { try await backend.send("hey", files: [], queued: nil, id: "m1") }
         let call = await dials.hosts[0].take("chat.call")
         dials.hosts[0].send(json: ["t": "result", "id": call["id"] ?? "", "ok": true, "value": ["bool": true]])
@@ -125,8 +107,6 @@ struct BoxRelayOnceTests {
         frame(dials.hosts[0], Array(turn[0..<2]))
         #expect(await until { count(log) { if case .toolStarted = $0 { true } else { false } } == 2 })
 
-        // The route moves to the tailnet mid-turn: the catch-up overlaps, and the next message's
-        // row is marked with the device's id.
         dials.hosts[0].close()
         await up(dials, connection, 2)
         #expect(await follow(dials, 2)["after"] as? Int == 8)
@@ -140,14 +120,11 @@ struct BoxRelayOnceTests {
             StreamItem(s: 13, e: .userMessage(text: "another client's", attachments: [], id: "p1"), by: "phone"),
         ])
         #expect(await until { log.flat.contains { if case .userMessage("another client's", _, _) = $0 { true } else { false } } })
-        // This chat shows its own messages itself: the box's rows of them never come back here.
         #expect(count(log) { if case .userMessage(_, _, let id) = $0 { id == "m1" || id == "m2" } else { false } } == 0)
         #expect(count(log) { if case .toolStarted = $0 { true } else { false } } == 2)
         #expect(log.texts == ["earlier", "on it"])
         await backend.close()
     }
-
-    // MARK: Restart
 
     @Test func aRestartThenCatchUpShowsEachEventOnce() async throws {
         let dials = Dials()
@@ -163,7 +140,6 @@ struct BoxRelayOnceTests {
         await before.close()
         first.release()
 
-        // Kore again: the copy shows at once, and the follow asks for what came since.
         let again = connection(dials, root: root)
         let backend = LinkChatBackend(connection: again, provider: .claude, folder: Fixture.folder, chatId: "c1")
         let log = EventLog(backend.events)
@@ -173,8 +149,6 @@ struct BoxRelayOnceTests {
         defer { again.release() }
         await up(dials, again, 2)
         #expect(await follow(dials, 2)["after"] as? Int == 5)
-        // The box sends its log whole (it took this copy for out of date), then a catch-up that
-        // overlaps it: only what's new shows.
         let next = Self.turn("t2", from: 6, text: "two")
         frame(dials.hosts[1], reset: true, Self.turn("t1", from: 1, text: "one") + Array(next[0..<3]))
         frame(dials.hosts[1], Array(next[1...]))
@@ -185,7 +159,6 @@ struct BoxRelayOnceTests {
         await backend.close()
     }
 
-    /// A copy written twice by an older Kore (a catch-up's overlap appended) is read once.
     @Test func aCopyWrittenTwiceReadsOnce() throws {
         let cache = HostCache(alias: "mybox", root: Fixture.scratch())
         let turn = Self.turn("t1", from: 1, text: "one")
@@ -194,13 +167,10 @@ struct BoxRelayOnceTests {
         #expect(seqs(cache) == [1, 2, 3, 4, 5])
     }
 
-    // MARK: Rekey
-
     @Test func aRekeyWithTheOldCacheBesideShowsEachEventOnce() async throws {
         let support = Fixture.scratch()
         let hosts = support.appendingPathComponent("hosts", isDirectory: true)
         let id = "419e2694-605c-4a74-a32e-74b3b19d78e7"
-        // The alias's copy, and one already under the node id (an earlier, interrupted rekey).
         let turn = Self.turn("t1", from: 1, text: "one")
         let old = HostCache(alias: "mybox", root: hosts)
         old.restart(log: "L1", items: turn, chat: "c1")
@@ -234,10 +204,6 @@ struct BoxRelayOnceTests {
     }
 }
 
-// MARK: - Through a kore-host
-
-/// A box's CLI stand-in that answers each message with one turn: Kore's own MCP tools loaded and
-/// called, as Claude or Codex names them, then its answer.
 @MainActor
 final class ToolScriptCLI: ChatBackend {
     let events: AsyncStream<ChatEvent>
@@ -251,7 +217,6 @@ final class ToolScriptCLI: ChatBackend {
         (events, sink) = AsyncStream.makeStream()
     }
 
-    /// One turn's events, the same for a box's CLI and a local one.
     static func turn(_ n: Int, codex: Bool) -> [ChatEvent] {
         let at = Date(timeIntervalSince1970: 1_000)
         let turn = "t\(n)"
@@ -300,8 +265,6 @@ final class ToolScriptCLI: ChatBackend {
     func close() async { sink.finish() }
 }
 
-/// What a transcript shows, row by row, for comparing two chats: each row's kind, words, tool,
-/// its input and output, and whether it's done.
 @MainActor
 func shown(_ chat: Chat) -> [String] {
     chat.transcriptView.entries.map { e in
@@ -313,14 +276,12 @@ func shown(_ chat: Chat) -> [String] {
 @MainActor
 @Suite("box relay once", .serialized)
 struct BoxRelayRigTests {
-    /// A chat on this Mac running `cli` itself.
     func local(_ provider: ProviderDescriptor, _ cli: ToolScriptCLI, folder: URL) -> Chat {
         let services = HostServices()
         services.backend = { _, _ in cli }
         return Chat(provider: provider, folder: folder, modeMemory: ModeMemory(defaults: nil), compactMemory: AutoCompactMemory(defaults: nil), services: services)
     }
 
-    /// A chat on this Mac running on the box's chat (new), through `connection`.
     func boxed(_ provider: ProviderDescriptor, _ rig: BoxRig, _ connection: HostConnection) -> Chat {
         let services = HostServices()
         let folder = rig.folder.path
@@ -333,8 +294,6 @@ struct BoxRelayRigTests {
         return Chat(provider: provider, folder: rig.folder, modeMemory: ModeMemory(defaults: nil), compactMemory: AutoCompactMemory(defaults: nil), services: services)
     }
 
-    /// Kore's own tools in a box chat show as they do in a chat on this Mac: the same rows, named
-    /// and folded alike, its message once (Claude and Codex).
     @Test(arguments: [false, true]) func boxToolEventsRenderLikeLocalOnes(codex: Bool) async throws {
         let provider: ProviderDescriptor = codex ? .codex : .claude
         let rig = try BoxRig()
@@ -360,8 +319,6 @@ struct BoxRelayRigTests {
         here.close()
     }
 
-    /// A message sent again over another link (the route moved, and the box has no answer for it
-    /// there) reaches the box's CLI once.
     @Test func anOutboxResendAfterARouteMoveDeliversOnce() async throws {
         let rig = try BoxRig()
         defer { rig.finish() }
@@ -377,7 +334,6 @@ struct BoxRelayRigTests {
         await made.close()
         ssh.release()
 
-        // The new route's link sends it again under its own call id.
         let tailnet = rig.connection()
         tailnet.retain()
         defer { tailnet.release() }

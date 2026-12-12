@@ -5,17 +5,10 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// Kore's dial is the only thing that compacts a chat early (`CompactionPin`): each launch pins
-/// the CLI's own compaction off, Kore turns Claude's on only for the rest of a turn that crossed
-/// the real point, and a full context compacts and continues once. Claude is a scripted stand-in
-/// speaking claude 2.1.322's stream-json and control requests; Codex's thread config is checked
-/// as it's sent. No model runs.
 extension HostOverrideTests {
 @MainActor
 @Suite("Compaction pin: Kore's dial decides", .serialized)
 struct CompactionPinTests {
-    // MARK: Launch
-
     @Test func everyClaudeLaunchPinsItsOwnCompactionOff() throws {
         for fast in [nil, true] as [Bool?] {
             var options = ClaudeSession.Options(cwd: URL(fileURLWithPath: "/w"), fastMode: fast)
@@ -39,7 +32,6 @@ struct CompactionPinTests {
         let plain = options.thread(["cwd": "/u/repo"])["config"]
         #expect(plain?["model_post_turn_compact_threshold_percent"]?.int == 100)
         #expect(plain?["model_auto_compact_token_limit"]?.int == 258_400 && plain?["projects"] == nil)
-        // A restricted folder keeps its untrusted projects beside the pin.
         options.untrusted = true
         options.compactWindow = nil
         let restricted = options.thread(["cwd": "/u/repo"])["config"]
@@ -50,8 +42,6 @@ struct CompactionPinTests {
         #expect(options.thread(["cwd": "/u/repo"])["config"] == nil)
     }
 
-    // MARK: The backstop's order
-
     @Test func theBackstopGoesOnAtThePointAndOffAfterTheCompactOrTheEnd() {
         var backstop = CompactionBackstop()
         func usage(_ used: Int, _ window: Int? = 967_000, approximate: Bool = false) -> ChatEvent {
@@ -59,7 +49,6 @@ struct CompactionPinTests {
             reading.approximate = approximate
             return .contextUsage(reading)
         }
-        // Between turns, nothing: the chat compacts by itself there.
         #expect(backstop.take(usage(980_000)) == nil)
         #expect(backstop.take(.turnStarted("t1", origin: .user, at: .now)) == nil)
         #expect(backstop.take(usage(500_000)) == nil)
@@ -70,11 +59,9 @@ struct CompactionPinTests {
         #expect(backstop.take(.compactionStarted(auto: true)) == nil)
         #expect(backstop.take(.compacted(at: .now, from: 975_000, auto: true)) == .off)
         #expect(backstop.take(.turnFinished("t1", .completed, duration: nil)) == nil)
-        // A turn that ends before the CLI compacts: off at its end.
         _ = backstop.take(.turnStarted("t2", origin: .user, at: .now))
         #expect(backstop.take(usage(968_000)) == .on)
         #expect(backstop.take(.turnFinished("t2", .completed, duration: nil)) == .off)
-        // The CLI exits while on: nothing is sent to it, and the next process starts off.
         _ = backstop.take(.turnStarted("t3", origin: .user, at: .now))
         #expect(backstop.take(usage(968_000)) == .on)
         #expect(backstop.take(.exited(status: 1)) == nil)
@@ -108,8 +95,6 @@ struct CompactionPinTests {
         }
         for said in ["Rate limit reached", "Prompt is fine", "Compaction failed"] { #expect(!ContextOverflow.matches(said)) }
     }
-
-    // MARK: A scripted Claude, end to end
 
     static let script = #"""
         #!/usr/bin/env python3
@@ -221,7 +206,6 @@ struct CompactionPinTests {
             chat.transcript.drawNow()
             return chat.transcript.entries.filter { $0.kind == .notice }.map(\.text)
         }
-        /// What happened, in order: launches, the CLI's auto-compact switched, its compactions.
         var order: [String] {
             lines.compactMap { line in
                 if line["launch"] != nil { return "launch(auto: \((line["settings"] as? [String: Any])?["autoCompactEnabled"] as? Bool ?? true))" }
@@ -244,7 +228,6 @@ struct CompactionPinTests {
         }
     }
 
-    /// The lines the chat's failed turns end on.
     static func failures(_ chat: Chat) -> [String] {
         chat.transcript.log.turns.values.compactMap { if case .failed(let line) = $0.outcome { line } else { nil } }
     }
@@ -271,13 +254,10 @@ struct CompactionPinTests {
     }
 
     @Test func aTurnEndingPastThePointIsCompactedByKoreAndGoesOn() async throws {
-        // The CLI never got to its next step: Kore's dial is off, so the ring's end is the point.
         let rig = try Rig([[["usage": 970_000], ["text": "Done."]], [["text": "Went on."]]])
         defer { rig.finish() }
         rig.send("go")
         try await Self.until("Kore's own compaction and its Continue") { rig.messages == ["go", "/compact", "Continue"] && !rig.chat.status.isRunning }
-        // Its own went on as the turn crossed, and off as it ended (the off and Kore's /compact
-        // go out together); the CLI never compacted by itself.
         try await Self.until("the CLI's own back off") { rig.order.contains("off") }
         let order = rig.order
         #expect(order.firstIndex(of: "on") ?? .max < order.firstIndex(of: "off") ?? -1, "\(order)")
@@ -297,7 +277,6 @@ struct CompactionPinTests {
         #expect(
             rig.order == ["launch(auto: false)", "message(go)", "on", "exit", "launch(auto: false)", "message(again)", "on", "compacted(auto)", "off"],
             "\(rig.order)")
-        // Nothing went to the process that was gone: each switch is the live one's.
         let pids = rig.lines.compactMap { $0["launch"] as? Int }
         #expect(pids.count == 2 && rig.lines.filter { $0["auto"] as? Bool == false }.allSatisfy { $0["pid"] as? Int == pids[1] })
     }
@@ -309,7 +288,6 @@ struct CompactionPinTests {
         try await Self.until("compacted, continued, and full again") {
             rig.messages == ["go", "/compact", "Continue"] && !rig.chat.status.isRunning && rig.failures == [ContextOverflow.stillFull]
         }
-        // Nothing more went: a message sent now is the next thing the CLI hears.
         rig.send("after")
         try await Self.until("the next message") { rig.messages.count == 4 && !rig.chat.status.isRunning }
         #expect(rig.messages == ["go", "/compact", "Continue", "after"], "once only")
@@ -319,11 +297,6 @@ struct CompactionPinTests {
         #expect(!rig.chat.transcript.entries.contains { $0.text.contains("Prompt is too long") }, "never the CLI's own line")
     }
 
-    // MARK: Kore's /compact ends with a result of its own
-
-    /// Claude ends Kore's /compact with a result after its boundary and summary
-    /// (cassettes/claude-compact.jsonl). The chat's "Continue" goes as the boundary comes, so its
-    /// turn may open before that result is read: the result ends the compaction, not that turn.
     @Test func koresCompactResultEndsNoTurnSentAfterItsBoundary() throws {
         let t = ClaudeTranslator(folder: URL(fileURLWithPath: "/tmp/compaction-pin"), sessionId: "s")
         t.compactSent()
@@ -338,8 +311,6 @@ struct CompactionPinTests {
         #expect(turnEnd.contains { if case .turnFinished(let id, .failed(full), _) = $0 { id == opened.first } else { false } }, "\(turnEnd)")
     }
 
-    /// Read before the next message opens its turn, the result ends no turn either, and the next
-    /// result is that message's.
     @Test func koresCompactResultReadFirstLeavesTheNextTurnItsOwn() throws {
         let t = ClaudeTranslator(folder: URL(fileURLWithPath: "/tmp/compaction-pin"), sessionId: "s")
         t.compactSent()
@@ -357,8 +328,6 @@ struct CompactionPinTests {
         #"{"type":"result","subtype":"success","is_error":"# + (error == nil ? "false" : "true") + #","result":""# + (error ?? "done")
             + #"","session_id":"s","duration_ms":1}"#
     }
-
-    // MARK: Both CLIs: the chat's rescue
 
     @Test(arguments: ["claude", "codex"])
     func theRescueIsTheChatsForBothCLIs(_ cli: String) async throws {
@@ -389,7 +358,6 @@ struct CompactionPinTests {
         #expect(notices == [ContextOverflow.line], "\(notices)")
         #expect(Self.failures(chat) == [ContextOverflow.stillFull], "\(Self.failures(chat))")
         #expect(!chat.transcript.entries.contains { $0.text.contains(said) })
-        // The user's next turn may be rescued again.
         #expect(chat.sendFromLink("next"))
         try await Self.until("sent") { stub.sent.count == 3 }
         stub.emit(.turnStarted("t3", origin: .user, at: .now))

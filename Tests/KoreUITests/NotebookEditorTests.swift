@@ -5,9 +5,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// The notebook tab's editing state (design §1, §4, §6) over the engine's runner and its fake
-/// kernel: selection and modes, VS Code's cell keys, runs, interrupt, input(), a dead kernel,
-/// Find, and saving through the file tab.
 @MainActor
 @Suite("Notebook editor: cells, runs and saving", .serialized)
 struct NotebookEditorTests {
@@ -19,7 +16,6 @@ struct NotebookEditorTests {
 
     static let folder = URL(fileURLWithPath: "/tmp/kore-nb-tests")
 
-    /// A trust record of the tests' own: the notebooks' folder trusted, or not.
     static func trust(_ trusted: Bool) -> FolderTrust {
         let record = FolderTrust(file: FileManager.default.temporaryDirectory.appendingPathComponent("kore-nb-trust-\(UUID().uuidString).json"))
         if trusted { record.set(folder, .trusted) }
@@ -36,7 +32,6 @@ struct NotebookEditorTests {
         return setting
     }
 
-    /// Lets the runner's and kernel's tasks run until `done` (no sleeps; a bounded number of turns).
     static func settle(_ done: () -> Bool) async {
         for _ in 0..<2000 where !done() { await Task.yield() }
     }
@@ -47,8 +42,6 @@ struct NotebookEditorTests {
         defer { NotebookKernels.engine = was }
         try await body()
     }
-
-    // MARK: Selection and modes
 
     @Test func clicksAndArrowsSelectAndShiftAddsTheCellsBetween() {
         let e = Self.editor([(.markdown, "# Title"), (.code, "a = 1"), (.code, "b = 2"), (.code, "c = 3")])
@@ -88,7 +81,6 @@ struct NotebookEditorTests {
         e.undoDelete()
         #expect(e.cells.map(\.id) == ids)
         #expect(e.cursor == ids[1])
-        // The last cell going leaves one empty cell, as VS Code does.
         e.deleteSelected(e.cells.map(\.id))
         #expect(e.cells.count == 1 && e.cells[0].source.isEmpty)
     }
@@ -110,7 +102,6 @@ struct NotebookEditorTests {
         #expect(e.cells[1].id == ids[0])
         e.move(-1)
         #expect(e.cells[0].id == ids[0])
-        // Moving several keeps their order.
         e.select(ids[0])
         e.select(e.cells[1].id, extend: true)
         let pair = e.selectedIDs
@@ -147,8 +138,6 @@ struct NotebookEditorTests {
         #expect(!e.cells[0].sourceHidden)
     }
 
-    // MARK: Runs
-
     @Test func runStartsTheKernelThenShowsOutputsCountsAndTime() async {
         let engine = FakeNotebookEngine { kernel in
             kernel.script["print('hi')"] = [.output(.stream(name: "stdout", text: "hi\n"))]
@@ -166,7 +155,6 @@ struct NotebookEditorTests {
             #expect(e.cells[0].outputs == [.stream(name: "stdout", text: "hi\n")])
             #expect(e.runner.kernelState == .idle)
             #expect(e.notebookDirty)
-            // ⇧↩ on the last cell adds one.
             e.runAndAdvance()
             #expect(e.cells.count == 3 && e.editing == e.cells[2].id)
         }
@@ -285,8 +273,6 @@ struct NotebookEditorTests {
         }
     }
 
-    // MARK: Outline and Find
-
     @Test func theOutlineListsHeadingsButNotFencedOnes() {
         let e = Self.editor([(.markdown, "# Sales forecast\nintro\n## Load"), (.code, "# not a heading"), (.markdown, "```\n# fenced\n```\n### Rolling mean")])
         #expect(e.headings.map { "\($0.level) \($0.title)" } == ["1 Sales forecast", "2 Load", "3 Rolling mean"])
@@ -316,8 +302,6 @@ struct NotebookEditorTests {
         #expect(find.matches.isEmpty)
     }
 
-    // MARK: Saving through the tab
-
     @Test func editsDotTheTabAndSaveWritesTheNotebook() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-nb-save-\(UUID().uuidString.prefix(6))")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -336,7 +320,6 @@ struct NotebookEditorTests {
         #expect(!document.isDirty && !e.notebookDirty)
         let saved = try Notebook(data: Data(contentsOf: url))
         #expect(saved.cells[0].source == "a = 2")
-        // Our own save isn't a change on disk.
         document.diskChanged()
         #expect(document.notice == nil && !document.isDirty)
     }
@@ -354,18 +337,15 @@ struct NotebookEditorTests {
         document.attachNotebook(e, read: original)
         e.setSource(e.cells[0].id, "a = 5")
         document.showsRaw = true
-        // The text is read off the main actor first, then the notebook's state handed over.
         let end = ContinuousClock.now + .seconds(5)
         while !document.storage.string.contains("a = 5"), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(5)) }
         #expect(document.storage.string.contains("a = 5"), "Source shows the unsaved notebook")
         #expect(document.isDirty)
-        // Edit the JSON, back to Preview: the notebook follows, still unsaved.
         let edited = document.storage.string.replacingOccurrences(of: "a = 5", with: "a = 9")
         document.storage.replaceCharacters(in: NSRange(location: 0, length: document.storage.length), with: edited)
         document.edited()
         document.showsRaw = false
         #expect(!document.showsRaw && e.cells[0].source == "a = 9" && e.notebookDirty)
-        // Text that isn't a notebook keeps the tab on Source, with the reason.
         document.showsRaw = true
         document.storage.replaceCharacters(in: NSRange(location: 0, length: document.storage.length), with: "{ not json")
         document.edited()
@@ -373,8 +353,6 @@ struct NotebookEditorTests {
         #expect(document.showsRaw && document.rendering.failure != nil)
     }
 
-    /// HTML outputs' scripts (file audit N2): off until the owner trusts the folder or runs them;
-    /// a re-run or a clear asks again.
     @Test func htmlScriptsWaitForTheOwnerAndARerunAsksAgain() {
         #expect(NotebookHTML.scripted("<p>a</p><SCRIPT>x()</SCRIPT>"))
         #expect(NotebookHTML.scripted("<img src=x onerror=\"go()\">"))
@@ -393,9 +371,6 @@ struct NotebookEditorTests {
         #expect(!e.scriptsAllowed("\(b)#0"))
     }
 
-    /// A restricted folder (the owner, 2026-12-03, as VS Code): Run, and Run scripts, give the
-    /// one line and start nothing; Trust runs what was asked. Even trusted, scripts wait for
-    /// their own click.
     @Test func aRestrictedFolderRunsNothingUntilTrusted() async {
         await withEngine(FakeNotebookEngine { _ in }) { await restrictedThenTrusted() }
     }

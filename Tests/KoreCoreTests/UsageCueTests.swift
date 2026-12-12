@@ -32,7 +32,6 @@ struct UsageCueTests {
         #expect(UsageCueBook.step(80) == 80)
         #expect(UsageCueBook.step(84.9) == 80)
         #expect(UsageCueBook.step(85) == 85)
-        // 0.85 × 100 from a stream's 0–1 utilization.
         #expect(UsageCueBook.step(0.85 * 100) == 85)
         #expect(UsageCueBook.step(99.9) == 95)
         #expect(UsageCueBook.step(100) == 100)
@@ -51,7 +50,6 @@ struct UsageCueTests {
         #expect(cue?.resetsAt == Self.fiveReset)
         #expect(cue?.weekly == 0.4)
         #expect(Self.steps(book.take(Self.account, [Self.five(83)])).isEmpty)
-        // A jump past several steps is one, the highest.
         #expect(Self.steps(book.take(Self.account, [Self.five(96)])) == [95])
         #expect(book.cue(Self.account, now: Self.now)?.step == 95)
         #expect(Self.steps(book.take(Self.account, [Self.five(100)])) == [100])
@@ -61,11 +59,9 @@ struct UsageCueTests {
     @Test func jitterAroundAStepDoesntStepTwice() {
         var book = UsageCueBook()
         #expect(Self.steps(book.take(Self.account, [Self.five(85.1)])) == [85])
-        // Another source rounding lower, then higher again: still 85, never stepped again.
         #expect(Self.steps(book.take(Self.account, [Self.five(84.9)])).isEmpty)
         #expect(book.cue(Self.account, now: Self.now)?.step == 85)
         #expect(Self.steps(book.take(Self.account, [Self.five(85.1)])).isEmpty)
-        // Its reset given a few seconds apart is the same window.
         #expect(Self.steps(book.take(Self.account, [Self.five(85.2, resets: Self.fiveReset.addingTimeInterval(4))])).isEmpty)
     }
 
@@ -84,14 +80,11 @@ struct UsageCueTests {
     @Test func aResetStartsFresh() {
         var book = UsageCueBook()
         book.take(Self.account, [Self.five(100)])
-        // The window's reset passes: the mark goes with it, before any reading.
         #expect(book.cue(Self.account, now: Self.fiveReset.addingTimeInterval(1)) == nil)
-        // The next window starts low, and steps from 80 again.
         let next = Self.fiveReset.addingTimeInterval(5 * 3600)
         #expect(Self.steps(book.take(Self.account, [Self.five(4, resets: next)])).isEmpty)
         #expect(book.cue(Self.account, now: Self.now) == nil)
         #expect(Self.steps(book.take(Self.account, [Self.five(81, resets: next)])) == [80])
-        // A full reset used inside the window: it falls, same reset time, and starts fresh too.
         var used = UsageCueBook()
         used.take(Self.account, [Self.five(92)])
         used.dismiss(Self.account, now: Self.now)
@@ -106,13 +99,11 @@ struct UsageCueTests {
         book.take(Self.account, [Self.five(86)])
         #expect(Self.steps(book.dismiss(Self.account, now: Self.now)) == [85])
         #expect(book.cue(Self.account, now: Self.now) == nil)
-        // Jitter and more within the step stay hidden.
         book.take(Self.account, [Self.five(84.9)])
         book.take(Self.account, [Self.five(89.9)])
         #expect(book.cue(Self.account, now: Self.now) == nil)
         book.take(Self.account, [Self.five(90)])
         #expect(book.cue(Self.account, now: Self.now)?.step == 90)
-        // Per account: another one's mark isn't hidden.
         book.take("claude:other", [Self.five(86)])
         #expect(book.cue("claude:other", now: Self.now)?.step == 85)
     }
@@ -126,7 +117,6 @@ struct UsageCueTests {
         let cue = book.cue(Self.account, now: Self.now)
         #expect(cue?.limit.kind == .weekly)
         #expect(cue?.step == 85)
-        // Both bars still show their fill.
         #expect(cue?.fiveHour == 0.86)
     }
 
@@ -139,18 +129,15 @@ struct UsageCueTests {
         first.take(Self.account, [Self.five(85.3)])
         first.dismiss(Self.account, now: Self.now)
         first.save(defaults)
-        // Kept as a step number per account, limit and window.
         let kept = defaults.dictionary(forKey: UsageCueBook.defaultsKey) as? [String: Int]
         #expect(kept == ["\(Self.account)|5h|\(Int(Self.fiveReset.timeIntervalSince1970))": 85])
 
-        // Relaunched: nothing read yet, the first reading of the same window stays hidden.
         var second = UsageCueBook.load(defaults, now: Self.now.addingTimeInterval(60))
         second.take(Self.account, [Self.five(86, resets: Self.fiveReset.addingTimeInterval(30))])
         #expect(second.cue(Self.account, now: Self.now) == nil)
         second.take(Self.account, [Self.five(90.2)])
         #expect(second.cue(Self.account, now: Self.now)?.step == 90)
 
-        // Past the window, the dismissal is dropped as it loads, and the next window shows at 85.
         let later = Self.fiveReset.addingTimeInterval(3600)
         var third = UsageCueBook.load(defaults, now: later)
         #expect(third.dismissed.isEmpty)

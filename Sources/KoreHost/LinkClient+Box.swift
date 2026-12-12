@@ -1,9 +1,6 @@
 import Foundation
 import LinkProtocol
 
-// Link 1.8's terminals and git, as one client's link reads them (`LinkBoxAsk.swift`): each
-// checked by `LinkPolicy.checkBox` against the grant as its file says now, then run where the
-// box keeps them (`HostTerminals`, `HostGit`).
 extension LinkClient {
     func boxAsk(_ type: String, _ data: Data) {
         guard let ask = BoxAsk.decode(type: type, data) else {
@@ -11,7 +8,6 @@ extension LinkClient {
             return
         }
         guard let control = current(), let holder else { return }
-        // A terminal is a shell on the box: from a Mac with full control only, never a phone.
         if isPhone, ask.isPty {
             denied(type)
             if let id = ask.id { sendRaw(StreamWire.encode(PtyResult.refused(id, .deniedControl, "Terminals open from a Mac with full control."))) }
@@ -58,7 +54,6 @@ extension LinkClient {
         }
     }
 
-    /// The link went: its shells wait for the next, its git watches end.
     func boxAsksEnded() {
         host.terminals.detach(self)
         host.git.ended(self)

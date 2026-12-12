@@ -1,12 +1,6 @@
 import Foundation
 import KoreCore
 
-// The wire form of `ChatEvent`, `ChatCommand` and the enums inside them (link 1.5): a `type` tag
-// per case and a named key per field, written out here, so renaming a Swift case or label never
-// changes what crosses. A tag this side doesn't know reads as a failure the caller skips (an event)
-// or as `.unknown` (a command); `Tests/Fixtures/stream/v1` holds the golden forms.
-
-/// Reads and writes `{"type": …, <field>: …}`.
 struct Tagged {
     var c: KeyedEncodingContainer<AnyKey>
 
@@ -52,7 +46,6 @@ extension ChatEvent: Codable {
             if rename { try t.put("rename", true) }
             try t.put("title", title)
         case .titleAnnounced(let title):
-            // A titleChanged to an older Mac: taken only while it has no name.
             var t = try Tagged(encoder, "titleChanged")
             try t.put("announced", true)
             try t.put("title", title)
@@ -306,7 +299,6 @@ extension ChatEvent: Codable {
         }
     }
 
-    /// A history's events, those this side can't read left out.
     private static func lossy(_ u: Untagged, _ key: String) -> [ChatEvent] {
         let list: [Lossy]? = try? u.opt(key)
         return (list ?? []).compactMap(\.event)
@@ -354,12 +346,16 @@ extension ChatCommand: Codable {
             try t.put("id", id)
         case .setAutoCompact(let at): try t.put("at", at)
         case .setDraft(let text): try t.put("text", text)
+        case .setDraftFiles(let files): try t.put("files", files)
         case .setArsenal(let tier, let until, let rev):
             try t.put("tier", tier)
             try t.put("until", until)
             try t.put("rev", rev)
         case .setPlanAllow(let on): try t.put("on", on)
-        case .setOpener(let opener): try t.put("opener", opener)
+        case .revokeAgentRule(let rule): try t.put("rule", rule)
+        case .setOpener(let opener, let saw):
+            try t.put("opener", opener)
+            try t.put("saw", saw)
         case .restoreFiles(let apply): try t.put("apply", apply)
         case .interrupt, .forkAtEnd, .earlierMessages, .usage, .listModels, .close, .draft, .unknown: break
         }
@@ -401,20 +397,19 @@ extension ChatCommand: Codable {
         case "keepRow": self = .keepRow(text: try u.get("text"), id: try u.get("id"))
         case "setAutoCompact": self = .setAutoCompact(try u.opt("at"))
         case "setDraft": self = .setDraft(try u.get("text"))
+        case "setDraftFiles": self = .setDraftFiles(try u.get("files"))
         case "draft": self = .draft
         case "setArsenal": self = .setArsenal(try u.opt("tier"), until: try u.opt("until"), rev: try u.opt("rev"))
         case "setPlanAllow": self = .setPlanAllow(try u.get("on"))
-        case "setOpener": self = .setOpener(try u.opt("opener"))
+        case "revokeAgentRule": self = .revokeAgentRule(try u.get("rule"))
+        case "setOpener": self = .setOpener(try u.opt("opener"), saw: try u.opt("saw"))
         case "restoreFiles": self = .restoreFiles(apply: try u.opt("apply") ?? false)
         default: self = .unknown(u.type)
         }
     }
 }
 
-// MARK: - The enums inside them
-
 extension AgentID: Codable {
-    /// `{"sub": id}`; the chat's own agent is `{}`.
     package func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: AnyKey.self)
         try c.encodeIfPresent(sub, forKey: AnyKey(stringValue: "sub"))
@@ -505,7 +500,6 @@ extension TurnOutcome: Codable {
         case "authFailed": self = .authFailed(try u.get("line"))
         case "limited": self = .limited(try u.get("line"), resetsAt: try u.opt("resetsAt"))
         case "slept": self = .slept(try u.get("line"))
-        // An outcome a newer side knows ends the turn as a failure, in its words.
         default: self = .failed(try u.opt("line") ?? u.type)
         }
     }

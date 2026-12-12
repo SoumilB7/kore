@@ -1,8 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Kore's K without its tile, for drawing on the app's own background: the stem a darker
-/// shade behind, the crossing X a lighter one in front (Resources/AppIcon.svg has the tile).
 struct BrandMark: View {
     var height: CGFloat = 56
     var monochrome = false
@@ -23,7 +21,6 @@ struct BrandMark: View {
         return image
     }()
 
-    // The glyph of Resources/AppIcon.svg, cropped to its own bounds.
     private static let svg = #"""
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="57 27 142 202" width="142" height="202">
   <defs>

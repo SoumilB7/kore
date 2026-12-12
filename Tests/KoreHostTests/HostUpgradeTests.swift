@@ -6,12 +6,8 @@ import Testing
 
 @testable import KoreHost
 
-/// `kore-host upgrade` (phase 18 §2g U1–U3, I25) over a box made here: every effect a fake that
-/// counts what it did, so "twice is the same as once" is a count, not a guess. No process, no
-/// network, no wait.
 @Suite("kore-host upgrade")
 struct BoxUpgradeCommandTests {
-    /// The box's side effects, as a test sets and reads them.
     final class FakeBox: Sendable {
         struct State {
             var service = HostUpgrade.Service.missing
@@ -33,7 +29,6 @@ struct BoxUpgradeCommandTests {
         func set(_ change: (inout State) -> Void) { state.withLock { change(&$0) } }
         var now: State { state.withLock { $0 } }
 
-        /// The daemon after a reload: listening while Tailscale runs and the port is free.
         private func writeListen() {
             let line: String = state.withLock {
                 guard case .running = $0.tailscale else { return "not listening: Tailscale is Stopped" }
@@ -96,8 +91,6 @@ struct BoxUpgradeCommandTests {
 
     private func cleanup() { try? FileManager.default.removeItem(at: root) }
 
-    /// I25: twice is once. The second run installs no second service, reloads nothing, keeps the
-    /// grant's secret and the device, and says the same, done.
     @Test func twiceLeavesTheBoxAsOnce() throws {
         defer { cleanup() }
         let box = FakeBox(paths)
@@ -119,8 +112,6 @@ struct BoxUpgradeCommandTests {
         #expect(GrantStore(paths.grants).all().count == 1)
     }
 
-    /// A run that fails part way (the service wouldn't install) still does what it could; the
-    /// next run finishes the rest and nothing done twice.
     @Test func aPartialFailureFinishesOnTheNextRun() throws {
         defer { cleanup() }
         let box = FakeBox(paths)
@@ -137,7 +128,6 @@ struct BoxUpgradeCommandTests {
         #expect(box.now.installs == 1)
     }
 
-    /// A stopped service starts; one running is left alone.
     @Test func aStoppedServiceStartsOnce() {
         defer { cleanup() }
         let box = FakeBox(paths)
@@ -147,9 +137,6 @@ struct BoxUpgradeCommandTests {
         #expect(box.now.starts == 1 && box.now.installs == 0)
     }
 
-    /// Tailscale stopped: KoreNet goes on anyway (the daemon binds when Tailscale comes up), and
-    /// the run says a person is needed, with the line to run. Once Tailscale runs, the next run
-    /// is done.
     @Test func tailscaleStoppedNeedsAPersonThenResumes() {
         defer { cleanup() }
         let box = FakeBox(paths)
@@ -165,7 +152,6 @@ struct BoxUpgradeCommandTests {
         #expect(box.now.reloads == 2, "a box on but not bound looks again")
     }
 
-    /// Each case a person handles has its own `error:` line (the Mac's failure line follows it).
     @Test func eachPersonCaseSaysWhich() {
         defer { cleanup() }
         let cases: [(HostUpgrade.Tailscale, String, String?)] = [
@@ -190,9 +176,6 @@ struct BoxUpgradeCommandTests {
         #expect(report.exit == HostUpgrade.Exit.person && report.value("error") == "port held by uid 1001", "\(report.text)")
     }
 
-    /// U1: older than `--want` updates first, and the run stops there (the new binary runs the
-    /// rest); a failed update is said and the rest still runs; never a downgrade or a needless
-    /// download.
     @Test func olderThanWantedUpdatesFirst() {
         defer { cleanup() }
         let box = FakeBox(paths)
@@ -212,8 +195,6 @@ struct BoxUpgradeCommandTests {
         #expect(box.now.updates == calls)
     }
 
-    /// The calling Mac's grant: made full when missing (SSH proves the owner), never touched when
-    /// there; one its Mac enrolled with says so.
     @Test func theGrantIsMadeOnceAndSaysEnrolled() throws {
         defer { cleanup() }
         let store = GrantStore(paths.grants)
@@ -226,7 +207,6 @@ struct BoxUpgradeCommandTests {
         #expect(store.load("MacBook") == held, "an existing grant was changed")
     }
 
-    /// The box this Mac's grant is in the book for: its record.
     private func remember(_ device: UUID) throws {
         try DeviceStore(paths: paths).book.update {
             $0.append(DeviceRecord(
@@ -235,8 +215,6 @@ struct BoxUpgradeCommandTests {
         }
     }
 
-    /// G31: a box that forgot this Mac (its record gone) keeps the used grant; the upgrade makes
-    /// it afresh, so this Mac can enroll again. Run again, it's left alone.
     @Test func aForgottenMacsGrantIsMadeAfresh() throws {
         defer { cleanup() }
         let store = GrantStore(paths.grants)
@@ -250,7 +228,6 @@ struct BoxUpgradeCommandTests {
         #expect(store.load("MacBook")?.secret == fresh.secret)
     }
 
-    /// An unclaimed box opens its claim window (as `join`); a claimed one doesn't.
     @Test func anUnclaimedBoxOpensItsClaim() {
         defer { cleanup() }
         _ = FakeBox(paths).upgrade().run(want: nil, grant: nil)

@@ -3,12 +3,8 @@ import Testing
 
 @testable import KoreCore
 
-/// A folder's Info, counted (the owner, 2026-12-04): totals, its three biggest entries, the
-/// newest change, the limit ("at least"), the stop, and the disk walk's rules (links not
-/// followed, a hard-linked file once).
 @Suite("folder usage")
 struct FolderUsageTests {
-    /// A walk from a list.
     struct Listed: FolderWalkSource {
         var entries: [FolderWalkEntry]
         var given = 0
@@ -69,8 +65,6 @@ struct FolderUsageTests {
         #expect(usage == FolderUsage(modified: 7, done: true))
     }
 
-    /// On disk: a link counts as itself (never its target's bytes, never a folder it points at),
-    /// a file hard-linked twice inside counts once, and a link or a file isn't a folder to count.
     @Test func theDiskWalkFollowsNoLinkAndCountsAHardLinkOnce() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("kfu-\(UUID().uuidString.prefix(8))").path
         let outside = root + "-outside"
@@ -87,7 +81,6 @@ struct FolderUsageTests {
         #expect(usage.done && !usage.limited)
         #expect(usage.files == 3, "data.bin once (either name), and the two links themselves")
         #expect(usage.folders == 1)
-        // 64 KB once: not twice for the hard link, nor the 8 MB behind a link.
         #expect(usage.bytes >= 64 * 1024 && usage.bytes < 128 * 1024, "\(usage.bytes)")
         #expect((usage.biggest.first?.bytes ?? 0) >= 64 * 1024 && ["sub", "again.bin"].contains(usage.biggest.first?.name ?? ""))
         #expect(FolderCounting.disk(root + "/big", cancelled: { false }, progress: { _ in }) == nil)

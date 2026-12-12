@@ -5,16 +5,6 @@ import KoreUI
 import LinkProtocol
 import Tailnet
 
-// Devices' controls that no other storyline uses as a person does: the "Kore's tailnet" row's
-// Sign in and Cancel, the lines under the rows (Open Tailscale, Try again, Install Tailscale,
-// Renew), Tailnet Lock's Sign, renaming a phone, Return on the device card, New box…'s Copy and
-// Turn on, an SSH host under the alias field, the join sheet's copy buttons and auth key field,
-// and the Welcome's "Join KoreNet". KoreNet's sides are scripted (`DevicesSetUp`): no tailnet,
-// no browser, Tailscale's app never opens.
-
-/// Kore's own tailnet waiting for its sign-in: the foot's "Kore's tailnet" row says "not signed
-/// in · Sign in"; Sign in opens its page and the row says to finish in the browser, with Cancel;
-/// Cancel puts the row back.
 final class DriveNetBoardTailnetSignIn: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -42,8 +32,6 @@ final class DriveNetBoardTailnetSignIn: ChatStoryline {
     }
 }
 
-/// Installed Tailscale stopped, then signed out: the line under the rows says so, and its Open
-/// Tailscale opens Tailscale's app (recorded here) each time.
 final class DriveNetBoardOpenTailscale: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -68,8 +56,6 @@ final class DriveNetBoardOpenTailscale: ChatStoryline {
     }
 }
 
-/// Kore's own tailnet couldn't start: "Try again" turns KoreNet off and on (it runs after);
-/// without a tailnet helper the line offers Install Tailscale, which opens its download page.
 final class DriveNetBoardCouldntStart: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -95,8 +81,6 @@ final class DriveNetBoardCouldntStart: ChatStoryline {
     }
 }
 
-/// This Mac's Tailscale key expires in two days: the line says so with Renew, which opens
-/// Tailscale's app; on Kore's own tailnet, Renew opens its re-auth page instead.
 final class DriveNetBoardRenew: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -131,8 +115,6 @@ final class DriveNetBoardRenew: ChatStoryline {
     }
 }
 
-/// Tailnet Lock keeps a phone's node out and this Mac holds a trusted key: the popup lists it
-/// under Waiting with Sign; Sign signs it, and it leaves the list.
 final class DriveNetBoardLockSign: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -155,8 +137,6 @@ final class DriveNetBoardLockSign: ChatStoryline {
     }
 }
 
-/// A phone renamed from its ⋯: Rename puts the field in its name's place with the keys; the
-/// new name and Return rename it.
 final class DriveNetBoardRename: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -167,7 +147,6 @@ final class DriveNetBoardRename: ChatStoryline {
             Press(.id(StoryID.Net.icon)),
             WaitForElement(.id(StoryID.Net.panel)),
             WaitForElement(DevicesAddPhone.row("Pixel 9")),
-            // The ⋯ shows on hover; its press is the same menu.
             Press(DevicesTakeOffline.part("Pixel 9", .chevron)),
             WaitForElement(.id(StoryID.Options.panel)),
             Expect("⋯ leads with Rename") { _ in StoryID.Options.rows.first?.title == "Rename" },
@@ -188,8 +167,6 @@ final class DriveNetBoardRename: ChatStoryline {
     }
 }
 
-/// Return on the device card: Deny, its default (a waiting phone's card); and Close on a card
-/// whose phone stopped waiting.
 final class DriveNetBoardCardClose: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -207,7 +184,6 @@ final class DriveNetBoardCardClose: ChatStoryline {
             Expect("Deny denied it", found: { _ in "\(DevicesStory.phones?.log ?? [])" }) { _ in
                 !DeviceCardPanel.isOpen && DevicesStory.phones?.log.last == "deny Pixel 9"
             },
-            // A phone that gives up: the card stays, saying so; Close closes it.
             Do("the Add device window open") { _ in Devices.shared.openAddWindow() },
             Do("Pixel 8 knocks, then gives up") { _ in
                 DevicesStory.phones?.knock(name: "Pixel 8")
@@ -216,15 +192,12 @@ final class DriveNetBoardCardClose: ChatStoryline {
             WaitForElement(.id(StoryID.Net.cardClose)),
             Expect("stopped waiting") { _ in DeviceCardPanel.stopped },
             Press(.id(StoryID.Net.cardClose)),
-            // Well before the card would close itself.
             Expect("Close closed it", timeout: .seconds(1)) { _ in !DeviceCardPanel.isOpen },
             Expect("nothing allowed") { _ in DevicesStory.phones?.phones.isEmpty == true },
         ]
     }
 }
 
-/// + ▸ Add a box ▸ New box… with KoreNet off: Copy puts the install line on the pasteboard; the
-/// line under it says KoreNet is off, and its Turn on turns KoreNet on and starts the wait.
 final class DriveNetBoardNewBox: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -251,8 +224,6 @@ final class DriveNetBoardNewBox: ChatStoryline {
     }
 }
 
-/// Use SSH…'s field lists the SSH config's hosts; pressing one adds it: its row in Devices and
-/// its line in the field's place.
 final class DriveNetBoardBoxHost: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -277,8 +248,6 @@ final class DriveNetBoardBoxHost: ChatStoryline {
     }
 }
 
-/// The join sheet's copies: a join that failed with a line to run offers Copy line, which puts
-/// it on the pasteboard (Close ends it); a box whose Tailscale is stopped offers Copy sudo line.
 final class DriveNetBoardJoinCopies: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -313,8 +282,6 @@ final class DriveNetBoardJoinCopies: ChatStoryline {
     }
 }
 
-/// "Use an auth key…" on a box waiting for its sign-in: the field takes a key, and Return joins
-/// with it.
 final class DriveNetBoardJoinAuthKey: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -347,12 +314,9 @@ final class DriveNetBoardJoinAuthKey: ChatStoryline {
     }
 }
 
-/// A box reached over SSH that could join KoreNet: standing the Welcome on it shows "Runs over
-/// SSH · Join KoreNet"; Join KoreNet opens its join sheet in the Welcome; Cancel ends it.
 final class DriveNetBoardJoinLine: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
-    /// Never dialled: its link is a pipe nobody answers.
     static let box = "drive-join.invalid"
 
     override func steps() -> [any Step] {
@@ -379,19 +343,14 @@ final class DriveNetBoardJoinLine: ChatStoryline {
     }
 }
 
-// MARK: - Helpers
-
 @MainActor
 enum DriveNetBoard {
-    /// The foot's "Kore's tailnet" row says `line`, with `action`.
     static func setting(_ line: String, _ action: OwnCue.Action?) -> Expect {
         Expect("Kore's tailnet: \(line)" + (action.map { " · \($0.title)" } ?? ""), found: { _ in "\(DevicesWords.tailnetSetting(Devices.shared.picture()))" }) { _ in
             DevicesWords.tailnetSetting(Devices.shared.picture()) == OwnCue(line, action)
         }
     }
 
-    /// Presses an element of the Welcome's (the folder window may have one of the same name).
-    /// The Welcome shows `id` (a box's place drawn once the box list has it).
     static func inWelcome(_ id: StoryID) -> Expect {
         Expect("the Welcome shows \(id.raw)") { _ in DevicesFromWelcome.welcome.flatMap { StoryRegistry.entry(id.raw, in: $0) } != nil }
     }
@@ -404,7 +363,6 @@ enum DriveNetBoard {
     }
 }
 
-/// Tailnet Lock as a script has it: one phone kept out, this Mac's key trusted; Sign lets it in.
 final class DriveNetBoardLock: @unchecked Sendable {
     static let key = "nodekey:kore-pixel-9"
     private let lock = NSLock()
@@ -421,7 +379,6 @@ final class DriveNetBoardLock: @unchecked Sendable {
     func sign(_ key: String) throws { lock.withLock { signedKeys.append(key) } }
 }
 
-/// Devices' Tailnet Lock set to the script for one storyline, Kore's own put back after.
 @MainActor final class DriveNetBoardLockHold: StoryFinishing {
     let script = DriveNetBoardLock()
     private let before: @MainActor () -> (read: @Sendable () -> TailnetLock?, sign: @Sendable (String) throws -> Void)?
@@ -437,8 +394,6 @@ final class DriveNetBoardLock: @unchecked Sendable {
     func finish() { Devices.shared.lock = before }
 }
 
-/// A box on the Welcome that's never reached: its folders from its cache, what it is known, and
-/// its link a pipe that nobody answers, so no ssh runs. Taken off the list after.
 @MainActor final class DriveNetBoardQuietBox: StoryFinishing {
     let alias: String
     private var pipes: [Pipe] = []
@@ -459,7 +414,6 @@ final class DriveNetBoardLock: @unchecked Sendable {
         BoxList.shared.reload()
     }
 
-    /// A pipe each way: the Mac's end waits for a hello that never comes.
     private func dial() -> any HostTransport {
         let toMac = Pipe(), toBox = Pipe()
         pipes += [toMac, toBox]

@@ -4,8 +4,6 @@ import SwiftUI
 import SwiftTerm
 import WebKit
 
-/// Optical magnification of one page. AppKit scales the scroll surface's coordinate system:
-/// document layout, fonts and selection coordinates stay logical, with native pan/hit testing.
 @MainActor
 package final class PinchZoom {
     package struct Counts: Equatable {
@@ -22,15 +20,13 @@ package final class PinchZoom {
         package let actualOrigin: CGPoint
         package let unavoidableDrift: CGVector
         package var horizontalClamped: Bool { abs(unavoidableDrift.dx) > 0.5 }
-        package var verticalClamped: Bool { abs(unavoidableDrift.dy) > 0.5 }
+        var verticalClamped: Bool { abs(unavoidableDrift.dy) > 0.5 }
     }
 
-    /// A pinch only zooms in: the page never goes below the size ⌘+ / ⌘− set (110%, say).
     private static let minimum: CGFloat = 1
     private static let maximum: CGFloat = 3
     private static let windows = NSMapTable<NSWindow, PinchZoom>(keyOptions: .weakMemory, valueOptions: .weakMemory)
     private weak var window: NSWindow?
-    /// Keyboard zoom remains independent. A keyboard change interrupts an in-flight pinch.
     private let zoom: Zoom
     private var monitor: Any?
     private var observers: [NSObjectProtocol] = []
@@ -39,7 +35,6 @@ package final class PinchZoom {
     private var activeTab = UUID()
     private var pages: [UUID: Page] = [:]
     private var session: Session?
-    /// A pinch ended early, its gesture still going: its last samples are swallowed.
     private var straggling = false
     private(set) var counts = Counts()
     private(set) var placement: Placement?
@@ -106,9 +101,7 @@ package final class PinchZoom {
             if event.type == .magnify {
                 return self.receive(event.magnification, phase: event.phase, at: event.locationInWindow) ? nil : event
             }
-            // A trackpad sends the fingers' own small scrolls among a pinch's samples: they're
-            // the pinch's. Ending the pinch for them snapped the page back, and the rest of the
-            // gesture went to AppKit's own magnification, which nothing holds the place for.
+            // A trackpad sends small scroll events among a pinch's samples; they belong to the pinch.
             if event.type == .scrollWheel, let session = self.session, !session.finishing { return nil }
             if self.session != nil {
                 self.cancel(resumeFollowing: false)
@@ -167,8 +160,6 @@ package final class PinchZoom {
         scheduleActivation()
     }
 
-    /// A revisit restores once after the new tab has mounted. There is no idle polling or
-    /// persistent run-loop observer; pages retain only a factor/origin and weak native views.
     private func scheduleActivation() {
         removeActivation()
         guard window != nil, let page = pages[activeTab], page.scale != 1 || page.origin != nil else { return }
@@ -216,8 +207,6 @@ package final class PinchZoom {
             if ScrollShift.beginZoom(in: scroll) { counts.freezes += 1 }
         }
         guard let session else {
-            // What's left of a pinch that was ended early (a key, a click) is still the
-            // pinch's: none of it reaches AppKit's own magnification.
             guard straggling, !phase.isEmpty else { return false }
             if phase.contains(.ended) || phase.contains(.cancelled) { straggling = false }
             return true
@@ -237,8 +226,6 @@ package final class PinchZoom {
 
     private func activate(_ page: Page, on scroll: NSScrollView, pinching: Bool = false) {
         if page.scroll === scroll, page.document === scroll.documentView, page.original != nil { return }
-        // A page left magnified comes back so on its own content only: another chat in the tab
-        // (or the same one built again) starts at its natural size, where its transcript puts it.
         let same = page.document != nil && page.document === scroll.documentView
         deactivate(page)
         if !same { (page.scale, page.origin) = (1, nil) }
@@ -250,8 +237,6 @@ package final class PinchZoom {
         scroll.allowsMagnification = true
         scroll.minMagnification = Self.minimum
         scroll.maxMagnification = Self.maximum
-        // Horizontal trackpad panning must remain available even without a visible scroller,
-        // while the page is magnified or a pinch is under way (`fitSides`).
         scroll.horizontalScrollElasticity = .allowed
         if scroll.magnification != page.scale {
             let clip = scroll.contentView
@@ -267,9 +252,6 @@ package final class PinchZoom {
         magnified(scroll)
     }
 
-    /// Sideways only while magnified: trackpad panning then, even without a visible scroller. At
-    /// the natural size a page as wide as its view goes back to its left edge; a page wider than
-    /// its view (a file's long lines, unwrapped) scrolls sideways itself, and keeps its place.
     private func fitSides(_ scroll: NSScrollView, _ page: Page) {
         guard let original = page.original else { return }
         let magnified = scroll.magnification > 1.001
@@ -279,9 +261,6 @@ package final class PinchZoom {
         Self.naturalSides(scroll)
     }
 
-    /// At the natural size: a page as wide as its view at its left edge; a wider one where it is,
-    /// held only inside what it can scroll to. The clip's own insets count: the code editor's
-    /// gutter sits over the clip's left, so its text's left edge is left of 0.
     private static func naturalSides(_ scroll: NSScrollView) {
         let clip = scroll.contentView
         let document = scroll.documentView?.frame ?? .zero
@@ -296,8 +275,6 @@ package final class PinchZoom {
 
     private func deactivate(_ page: Page) {
         guard let original = page.original, let scroll = page.scroll else { page.original = nil; return }
-        // Only a page left magnified keeps its place: at its natural size, the tab comes back
-        // where its transcript puts it (at the end if it was there, whatever came meanwhile).
         let magnified = scroll.magnification > 1.001
         page.scale = magnified ? scroll.magnification : 1
         page.origin = magnified ? scroll.contentView.bounds.origin : nil
@@ -311,27 +288,13 @@ package final class PinchZoom {
         self.magnified(scroll)
     }
 
-    // MARK: Pointer on a magnified page
-
-    /// SwiftUI's own scroll view reads a pointer event as if its page weren't magnified: the
-    /// clip's origin a plain offset, the distance from the view's corner unscaled. So a click
-    /// lands on whatever sits there at the natural size, and a hover on that row. While the
-    /// active page is magnified, a press over SwiftUI's content, its drags and release, and the
-    /// pointer's moves over it are re-aimed to the point SwiftUI reads as the one drawn under
-    /// the pointer, and the press is routed to the view AppKit finds there (`PressRoute`), as it
-    /// is unmagnified. Nothing is redrawn or laid out for it: a hit test per pointer move (two
-    /// per press), only while magnified; nothing per frame or per scroll. AppKit views in the
-    /// page (text views, diffs) hit-test magnified themselves and keep their events.
+    // SwiftUI's scroll view hit-tests as if unmagnified; pointer events are re-aimed while a page is magnified.
     private var pointer: Any?
     private let route = PressRoute()
-    /// The press went in re-aimed: its drags and release go so too.
     private var pressAimed = false
     private static let swiftUI = Bundle(for: NSHostingView<EmptyView>.self)
-    /// Re-aimed events and where the pointer really was, for readers that convert through
-    /// AppKit's own (magnified) geometry: `NSEvent.drawnLocation`.
     fileprivate static let originals = NSMapTable<NSEvent, NSValue>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
 
-    /// Whether pointer events are being re-aimed (a magnified SwiftUI page is active).
     var aiming: Bool { pointer != nil }
 
     private func magnified(_ scroll: NSScrollView) {
@@ -339,7 +302,6 @@ package final class PinchZoom {
         updatePointer()
     }
 
-    /// The monitor and the route are there only while the active page is magnified.
     private func updatePointer() {
         let page = pages[activeTab]
         let scroll = window == nil || page?.original == nil ? nil
@@ -364,12 +326,8 @@ package final class PinchZoom {
         }
     }
 
-    /// SwiftUI's scroll view (a transcript, a preview's column): one of Kore's own (the editor, a
-    /// tree's canvas) hosts AppKit views that hit-test magnified already.
     private static func hostsSwiftUI(_ scroll: NSScrollView) -> Bool { Bundle(for: type(of: scroll)) == swiftUI }
 
-    /// Where SwiftUI reads `point` as the one drawn there: towards the view's top-left `corner`
-    /// (window coordinates) by the magnification.
     static func aimed(_ point: CGPoint, corner: CGPoint, scale: CGFloat) -> CGPoint {
         CGPoint(x: corner.x + (point.x - corner.x) / scale, y: corner.y + (point.y - corner.y) / scale)
     }
@@ -379,7 +337,6 @@ package final class PinchZoom {
               let content = window?.contentView else { return event }
         let point = event.locationInWindow
         func hit(_ point: CGPoint) -> NSView? { content.hitTest(content.superview?.convert(point, from: nil) ?? point) }
-        /// SwiftUI's content in the page under the drawn point.
         func page() -> NSView? {
             guard let view = hit(point), let document = scroll.documentView,
                   Bundle(for: type(of: view)) == Self.swiftUI, view.isDescendant(of: document) else { return nil }
@@ -389,10 +346,7 @@ package final class PinchZoom {
         case .leftMouseDown:
             pressAimed = false
             route.reset()
-            // ⌃-click is a context click: Kore's menus find their row through AppKit.
             guard !event.modifierFlags.contains(.control), let target = page(), let aimed = aimed(event, in: scroll) else { return event }
-            // Whatever AppKit finds at the re-aimed point, the press goes to the view drawn under
-            // the pointer: unless something over the page is there.
             route.open(for: target)
             guard hit(aimed.locationInWindow) === route else {
                 route.reset()
@@ -429,8 +383,6 @@ package final class PinchZoom {
         session.applying = true
         defer { session.applying = false }
         scroll.setMagnification(scale, centeredAt: session.anchor)
-        // SwiftUI's scroll surface can have nonzero document origins/content insets.
-        // Correct in native clip coordinates so the same glyph stays under the cursor.
         if let document = session.document {
             let clip = scroll.contentView
             let anchor = clip.convert(session.anchor, from: document)
@@ -492,8 +444,6 @@ package final class PinchZoom {
         }
     }
 
-    /// Native bounds changes can reach SwiftUI one layout later. Keep its follow suppression
-    /// through that pass, then explicitly rejoin the end only when it was followed before.
     private func settle(_ session: Session) {
         session.finishing = true
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max - 1) { [weak self] _, _ in
@@ -511,13 +461,11 @@ package final class PinchZoom {
         if let scroll = session.scroll { ScrollShift.endZoom(in: scroll, resumeFollowing: resumeFollowing) }
     }
 
-    package static func selectTab(in window: NSWindow?, id: UUID, openTabs: [UUID]) {
+    static func selectTab(in window: NSWindow?, id: UUID, openTabs: [UUID]) {
         guard let window else { return }
         windows.object(forKey: window)?.setActiveTab(id, openTabs: openTabs)
     }
 
-    /// Only unsolicited scrolls are held while fingers are down. Intentional magnification
-    /// changes the native origin to keep its cursor anchor; it is never corrected back.
     private func holdViewport(_ session: Session) {
         guard let clip = session.scroll?.contentView else { return }
         clip.postsBoundsChangedNotifications = true
@@ -550,7 +498,6 @@ package final class PinchZoom {
 
     private func supported(_ scroll: NSScrollView) -> Bool {
         if scroll.allowsMagnification, !pages.values.contains(where: { $0.scroll === scroll && $0.original != nil }) { return false }
-        // The editor, a tree's canvas, and a preview's column of rows.
         if scroll.documentView is EditorTextView || (scroll as? CanvasScrollView)?.canvas.pinches == true || ScrollShift.pinches(scroll) { return true }
         return scroll.documentView.map { selectionResponder(in: $0, scroll: scroll) != nil } ?? false
     }
@@ -608,9 +555,6 @@ package final class PinchZoom {
     package static func storyRestoreScale(_ scale: CGFloat) { Zoom.shared.commitPinch(scale) }
 }
 
-/// Over a magnified page, at the top of its scroll view: AppKit's hit test lands here only for
-/// a press `PinchZoom` re-aimed, which it hands to the view drawn under the pointer, with the
-/// press's drags and release after it. Otherwise it's never hit.
 private final class PressRoute: NSView {
     private weak var target: NSView?
     private var opened = false
@@ -626,7 +570,6 @@ private final class PressRoute: NSView {
     func open(for view: NSView) {
         target = view
         opened = true
-        // Only for this press's dispatch: one taken before the window had it closes again.
         DispatchQueue.main.async { [weak self] in self?.opened = false }
     }
 
@@ -649,15 +592,11 @@ private final class PressRoute: NSView {
 }
 
 extension NSEvent {
-    /// Where the pointer really was in the window: for a press or move a magnified page re-aimed
-    /// for SwiftUI (`PinchZoom`), the drawn point, as AppKit's own conversions expect it.
     @MainActor var drawnLocation: CGPoint { PinchZoom.originals.object(forKey: self)?.pointValue ?? locationInWindow }
 }
 
 struct PinchZoomHost: NSViewRepresentable {
     let workspace: Workspace
-    // Snapshot inputs invalidate the host when tabs change. Reconcile against the live
-    // model below so an older queued SwiftUI update cannot reactivate a hidden tab.
     let activeTab: UUID
     var openTabs: [UUID]? = nil
     func makeNSView(context: Context) -> Probe { Probe() }

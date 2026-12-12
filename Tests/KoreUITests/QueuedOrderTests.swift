@@ -5,9 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Two messages sent while a turn runs, A then B, taken by the CLI at the same boundary: they
-/// show in the order the CLI took them (what the model read), live and read back, for Claude
-/// and Codex. Kore sends one at a time, so that's the send order.
 @MainActor
 @Suite("Queued messages keep their order")
 struct QueuedOrderTests {
@@ -24,7 +21,6 @@ struct QueuedOrderTests {
         return s
     }
 
-    /// The anchor last (the boundary the command's end left), or with rows streamed after it.
     @Test(arguments: [false, true])
     func twoTakenAtOneBoundaryStayInOrder(rowsAfter: Bool) {
         let s = running { s in
@@ -39,7 +35,6 @@ struct QueuedOrderTests {
         #expect(s.lines.filter { $0.hasPrefix("§") } == ["§ Run it", "§ A", "§ B"])
     }
 
-    /// Taken with nothing in the turn yet, and one at a later boundary after one at an earlier.
     @Test func noAnchorAndLaterBoundaries() {
         let s = running { _ in }
         s.on(.queuedMessage(id: "a", .inTurn(after: nil)))
@@ -50,7 +45,6 @@ struct QueuedOrderTests {
         #expect(kinds.firstIndex(of: "A")! < kinds.firstIndex(of: "tool")! && kinds.firstIndex(of: "tool")! < kinds.firstIndex(of: "B")!)
     }
 
-    /// Were the CLI to take B first, B shows first: the rows follow what the model read.
     @Test func theCLIsOrderWins() {
         let s = running { s in
             s.tool("cmd")
@@ -60,7 +54,6 @@ struct QueuedOrderTests {
         #expect(users(s.store) == ["Run it", "B", "A"])
     }
 
-    /// After the turn: A starts the next turn, B joins it (Claude runs both as one).
     @Test func afterTheTurnTheFirstStartsItAndTheSecondFollows() {
         let s = running { s in
             s.tool("cmd")
@@ -71,8 +64,6 @@ struct QueuedOrderTests {
         s.on(.queuedMessage(id: "b", .inTurn(after: nil)))
         #expect(users(s.store) == ["Run it", "A", "B"])
     }
-
-    // MARK: Claude
 
     private static func call(_ id: String) -> String {
         #"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m-"# + id
@@ -88,7 +79,6 @@ struct QueuedOrderTests {
         #"{"type":"command_lifecycle","command_uuid":""# + id + #"","state":""# + state + #"","uuid":"x-"# + id + #"-"# + state + #""}"#
     }
 
-    /// Claude's stream: both queued, both started at the command's end, in its queue's order.
     @Test func claudeLiveTwoAtOneToolBoundary() throws {
         let t = ClaudeTranslator(folder: Drive.folder, sessionId: "s")
         let s = Script()
@@ -109,7 +99,6 @@ struct QueuedOrderTests {
         #expect(s.store.entries.filter { $0.kind == .user }.map(\.inTurn) == [false, true, true])
     }
 
-    /// Claude's session file: two queued_command attachments read back in the file's order.
     @Test func claudeReplayTwoQueuedCommands() async throws {
         let lines = [
             #"{"type":"user","uuid":"u1","timestamp":"2026-10-21T10:00:00Z","message":{"role":"user","content":"Run it"}}"#,
@@ -126,9 +115,6 @@ struct QueuedOrderTests {
         #expect(users(store) == ["Run it", "A", "B"])
     }
 
-    // MARK: Codex
-
-    /// Codex: both steered, their user items arriving in the order it took them.
     @Test func codexLiveTwoSteers() {
         let t = CodexTranslator(folder: Drive.folder)
         let s = Script(.codex)
@@ -150,7 +136,6 @@ struct QueuedOrderTests {
         #expect(users(s.store) == ["Run it", "A", "B"])
     }
 
-    /// Codex's turns read back: two steered user items after the same command.
     @Test func codexReplayTwoSteers() {
         let t = CodexTranslator(folder: Drive.folder)
         let text = { (s: String) -> JSONValue in [["type": "text", "text": .string(s)]] }

@@ -7,20 +7,13 @@ import Glibc
 import Musl
 #endif
 
-/// `fs.watch` (link 1.8): one connection's open explorer folders, each watched by itself (not its
-/// tree) while the client shows it: inotify on Linux, FSEvents on a Mac box. Changes are gathered
-/// for `settle` and sent as one `fs.changed {folders}`. A new `fs.watch` replaces the set; the
-/// watches end with it, or with the connection. Nothing polls.
 @MainActor
 final class FolderWatches {
     private let push: (FilesChanged) -> Void
     private let settle: TimeInterval
-    /// The folders watched: the client's path, by its real place.
     private var folders: [String: String] = [:]
     private var pending: Set<String> = []
-    /// The entries' names that changed, by folder; nil for a folder to be read whole.
     private var names: [String: Set<String>?] = [:]
-    /// Past this many names in a burst a folder is sent without them.
     static let namesMax = 200
     private var flush: DispatchWorkItem?
     #if canImport(Darwin)
@@ -36,8 +29,6 @@ final class FolderWatches {
         self.push = push
     }
 
-    /// Watches exactly these folders (the client's path, its real place). False when the box
-    /// can't watch them all.
     func set(_ wanted: [(path: String, real: String)]) -> Bool {
         let next = Dictionary(wanted.map { ($0.real, $0.path) }, uniquingKeysWith: { a, _ in a })
         var all = true
@@ -45,7 +36,6 @@ final class FolderWatches {
         for real in watchers.keys where next[real] == nil { watchers.removeValue(forKey: real)?.stop() }
         for real in next.keys where watchers[real] == nil {
             watchers[real] = FolderWatcher(URL(fileURLWithPath: real), latency: 0.05) { [weak self] paths in
-                // Only the folder's own entries: its tree below is other folders' business.
                 for path in paths {
                     if path == real {
                         self?.noted(real, name: nil)
@@ -90,7 +80,6 @@ final class FolderWatches {
         folders = [:]
     }
 
-    /// An entry `name` in the folder changed (nil: the folder itself, or too much to say).
     private func noted(_ real: String, name: String?) {
         guard let path = folders[real] else { return }
         pending.insert(path)
@@ -117,7 +106,6 @@ final class FolderWatches {
     }
 
     #if !canImport(Darwin)
-    // <sys/inotify.h>
     private static let attrib: UInt32 = 0x4, closeWrite: UInt32 = 0x8, movedFrom: UInt32 = 0x40, movedTo: UInt32 = 0x80
     private static let create: UInt32 = 0x100, delete: UInt32 = 0x200, deleteSelf: UInt32 = 0x400, moveSelf: UInt32 = 0x800
     private static let overflow: UInt32 = 0x4000, ignored: UInt32 = 0x8000

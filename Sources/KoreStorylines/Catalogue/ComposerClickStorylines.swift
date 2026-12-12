@@ -1,12 +1,8 @@
 import AppKit
 import KoreUI
 
-/// A draft of three lines: a click on any line's text reaches the composer's text view, the
-/// last line's too (it was reachable only with the arrow keys), set at once, typed, shrunk, and
-/// after the window narrows and widens: the box is always as tall as its text at its width.
 final class ComposerClickLastLine: ChatStoryline {
     static let draft = "Is the box sized to its text?\nOr does something sit over it,\nif not, what decides"
-    /// Lines that wrap in a narrow window and fit in a wide one.
     static let wrapping = "Would the composer flicker as the box grows to its text, one line at a time?\nOr fill up the command palette that opens over the transcript,\nif not, what decides"
     override class var tags: Set<Tag> { [.chat] }
 
@@ -16,7 +12,6 @@ final class ComposerClickLastLine: ChatStoryline {
             SetDraft(Self.draft),
             Expect("a click on each line reaches the text, the last one too") { story in Self.unreached(story).isEmpty },
             Snapshot("composer-3-lines"),
-            // As typed: Shift+Return between lines, then a pause, as a person's.
             SetDraft(""),
             WaitForFocus(.id(StoryID.Composer.field)),
             TypeText("Is the box sized to its text?"), Key(KeyChord(.returnKey, .shift)),
@@ -26,7 +21,6 @@ final class ComposerClickLastLine: ChatStoryline {
                 ComposerClickLastLine.settled(story) && Self.unreached(story).isEmpty
             },
             Snapshot("composer-typed"),
-            // Longer first, then back to three lines: the box shrinks under a scrolled text.
             SetDraft(""),
             TypeText("A first line"), Key(KeyChord(.returnKey, .shift)),
             TypeText("a second"), Key(KeyChord(.returnKey, .shift)),
@@ -39,8 +33,6 @@ final class ComposerClickLastLine: ChatStoryline {
                 ComposerClickLastLine.settled(story) && Self.unreached(story).isEmpty
             },
             Snapshot("composer-shrunk"),
-            // Wrapped in a narrow window, then the window widens: the box shrinks to three lines
-            // with the text unchanged, and the text view goes with it.
             SetDraft(Self.wrapping), SizeWindow(width: 380), WaitIdle(),
             Expect("narrow, the box as tall as the wrapped text, a click on each line reaching it") { story in
                 ComposerClickLastLine.settled(story) && Self.unreached(story).isEmpty
@@ -55,8 +47,6 @@ final class ComposerClickLastLine: ChatStoryline {
         ]
     }
 
-    /// The composer's text view, found by its class in the storyline's own window: a window an
-    /// earlier storyline closed keeps its views until it's freed, and its composer would answer.
     @MainActor static func textView(_ story: StoryContext) -> NSTextView? {
         func find(_ view: NSView) -> NSTextView? {
             if let text = view as? NSTextView, String(describing: type(of: text)) == "ComposerTextView" { return text }
@@ -66,7 +56,6 @@ final class ComposerClickLastLine: ChatStoryline {
         return story.window?.contentView.flatMap(find)
     }
 
-    /// The box has its text's height (under the ten-line cap): no line under it, none empty in it.
     @MainActor static func settled(_ story: StoryContext) -> Bool {
         guard let view = textView(story), let scroll = view.enclosingScrollView, let layout = view.layoutManager,
             let container = view.textContainer
@@ -76,8 +65,6 @@ final class ComposerClickLastLine: ChatStoryline {
         return abs(scroll.contentView.bounds.height - needed) < 1 && abs(scroll.contentView.bounds.height - view.frame.height) < 0.5
     }
 
-    /// The lines (from 0) whose text a click in the middle of doesn't reach the text view, with
-    /// what took it instead.
     @MainActor static func unreached(_ story: StoryContext) -> [String] {
         guard let view = textView(story), let layout = view.layoutManager, let container = view.textContainer, let window = view.window,
             let root = window.contentView?.superview ?? window.contentView
@@ -102,7 +89,6 @@ final class ComposerClickLastLine: ChatStoryline {
     }
 }
 
-/// Sets the active chat's draft, as if typed, and waits for the box to fit it.
 struct SetDraft: Step {
     let text: String
     var label: String { "Set the draft to \(text.split(separator: "\n").count) lines" }

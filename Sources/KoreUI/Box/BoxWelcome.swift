@@ -3,12 +3,8 @@ import HostClient
 import LinkProtocol
 import SwiftUI
 
-/// Where the Welcome is: this Mac, or a box. The title row's box button toggles between this Mac
-/// and the box last shown; the switcher picks one.
 struct WelcomeSwitch: Equatable {
-    /// The box shown; nil: this Mac.
     var place: String?
-    /// Add a box…'s field is open, with what's typed.
     var adding: String?
 
     mutating func show(_ box: String?) {
@@ -16,19 +12,15 @@ struct WelcomeSwitch: Equatable {
         adding = nil
     }
 
-    /// The field's text as typed. Once an alias is picked the field is gone for good: the text a
-    /// field hands back as it goes (its end of editing) doesn't open it again over the set-up.
     mutating func typed(_ text: String) {
         if adding != nil { adding = text }
     }
 
-    /// A box forgotten while it's shown: back to this Mac.
     mutating func removed(_ box: String) {
         if place == box { place = nil }
     }
 }
 
-/// One row of the Welcome's list: a recent folder on this Mac, or a box's folder or chat.
 struct WelcomeItem: Identifiable {
     let id: String
     let symbol: String
@@ -38,12 +30,9 @@ struct WelcomeItem: Identifiable {
     var missing = false
     var story: StoryID
     let open: @MainActor () -> Void
-    /// Remove from Recent: forgets the row only.
     var forget: (@MainActor () -> Void)?
 }
 
-/// The Welcome's switcher, at its top: This Mac | each box | +. A box's right-click: Set up
-/// agents…, Check again, Remove. + is Add a box…: a field, the SSH hosts it could be under it.
 struct WelcomeSwitcher: View {
     @Binding var state: WelcomeSwitch
     @FocusState private var typing: Bool
@@ -82,9 +71,6 @@ struct WelcomeSwitcher: View {
         }
     }
 
-    /// "+": the add-box choices Devices' "Add a box" offers too (the boxes on the tailnet, Use
-    /// SSH…, New box… while the release has it); the alias field at once when Use SSH… is all
-    /// there is to choose.
     private func plus() {
         let offers = Devices.shared.picture().net == .running || HostRelease.shared.hasScript == true
         guard offers, let anchor = plusAnchor.value, let window = anchor.window else {
@@ -126,8 +112,6 @@ struct WelcomeSwitcher: View {
         .storyID(StoryID.Boxes.place(key), press: action)
     }
 
-    /// Set up agents… once kore-host answers, Check again, and Remove (a step in: it forgets the box
-    /// here and leaves the box as it is).
     private func menu(_ box: BoxList.Box) -> [OptionItem] {
         var items: [OptionItem] = []
         if box.status == .ready {
@@ -162,9 +146,6 @@ struct WelcomeSwitcher: View {
     }
 }
 
-/// A box's one quiet line on the Welcome, under its name, only when there's something to do: its
-/// status and action (Set up, Start, Update, Set up agents, N differences · Fix), else GitHub when
-/// it isn't signed in there.
 struct BoxWelcomeLine: View {
     let alias: String
 
@@ -187,9 +168,6 @@ struct BoxWelcomeLine: View {
 }
 
 extension BoxList.Box {
-    /// The Welcome's rows for this box, as on this Mac: one per folder, the folders last opened
-    /// first, then the rest as the box lists them; a folder taken off Recent stays off until it's
-    /// opened again. Opening one opens its window, where its chats are (History).
     @MainActor func welcomeItems(open: @escaping @MainActor (BoxPlace, String?) -> Void) -> [WelcomeItem] {
         let byPath = Dictionary(folders.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         return BoxBinding.recentFolders(alias, folders: folders.map(\.path)).compactMap { path in
@@ -205,12 +183,14 @@ extension BoxList.Box {
 }
 
 extension BoxBinding {
-    /// A box's folders by when their windows last opened, newest first (the Welcome's order).
     static func recents(_ alias: String, defaults: UserDefaults = .standard) -> [String] {
         defaults.stringArray(forKey: "boxRecents." + alias) ?? []
     }
 
-    /// Folders taken off a box's Recent (Remove from Recent), until opened again.
+    static func setForgotten(_ folders: [String], alias: String, defaults: UserDefaults = .standard) {
+        if folders.isEmpty { defaults.removeObject(forKey: "boxRecentsForgotten." + alias) } else { defaults.set(folders, forKey: "boxRecentsForgotten." + alias) }
+    }
+
     static func forgotten(_ alias: String, defaults: UserDefaults = .standard) -> [String] {
         defaults.stringArray(forKey: "boxRecentsForgotten." + alias) ?? []
     }
@@ -222,16 +202,12 @@ extension BoxBinding {
         if forgotten.contains(folder) { defaults.set(forgotten.filter { $0 != folder }, forKey: "boxRecentsForgotten." + alias) }
     }
 
-    /// Remove from Recent on a box: the row is forgotten here; nothing on the box changes.
     static func forget(alias: String, folder: String, defaults: UserDefaults = .standard) {
         defaults.set(recents(alias, defaults: defaults).filter { $0 != folder }, forKey: "boxRecents." + alias)
         let forgotten = forgotten(alias, defaults: defaults)
         if !forgotten.contains(folder) { defaults.set(forgotten + [folder], forKey: "boxRecentsForgotten." + alias) }
     }
 
-    /// The box's Recent, one path per folder: what was recorded (older Kore kept places inside a
-    /// folder too) moved into the folder holding it, deduplicated, newest first; then the folders
-    /// never opened here; less those taken off. The tidied list is written back once it differs.
     static func recentFolders(_ alias: String, folders: [String], defaults: UserDefaults = .standard) -> [String] {
         let stored = recents(alias, defaults: defaults)
         let migrated = migrated(stored, into: folders)
@@ -242,8 +218,6 @@ extension BoxBinding {
         return (migrated + rest).filter { !off.contains($0) }
     }
 
-    /// Each recorded path as the box folder that holds it (the deepest), once, in order; paths in
-    /// no folder are dropped.
     static func migrated(_ recents: [String], into folders: [String]) -> [String] {
         let deepest = folders.sorted { $0.count > $1.count }
         var seen = Set<String>()
@@ -252,13 +226,10 @@ extension BoxBinding {
         }.filter { seen.insert($0).inserted }
     }
 
-    /// Chats to put in front once their box window opens, by its key.
     static var pendingChat: [String: String] = [:]
 
     static func key(_ place: BoxPlace) -> String { "box:" + place.alias + ":" + (place.folder ?? "") }
 
-    /// Opens a box folder's window, a chat of it in front: at once when it's open, else once
-    /// its tabs are made.
     static func open(_ place: BoxPlace, chat: String?, openWindow: OpenWindowAction) {
         let key = key(place)
         if let chat {
@@ -271,7 +242,6 @@ extension BoxBinding {
         openWindow(value: place)
     }
 
-    /// The tab of a box chat in this window, in front.
     func select(_ chatId: String) {
         guard let workspace, let tab = workspace.tabs.first(where: { ($0.chat?.services as? BoxChatServices)?.chatId == chatId }) else { return }
         workspace.select(tab)

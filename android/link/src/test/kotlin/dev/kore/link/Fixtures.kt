@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** `Tests/Fixtures/link/v2`, read in place: the contract the Swift side tests against too. */
 object Fixtures {
     private val dir = File(System.getProperty("kore.fixtures") ?: error("kore.fixtures not set"))
 

@@ -4,13 +4,9 @@ import Testing
 
 @testable import KoreHost
 
-/// 0.3.10b U5: a restart from inside kore-host's own systemd unit.
 @Suite("box restart from its unit", .serialized)
 @MainActor
 struct HostUpdateByExitTests {
-    /// U5 the plan's way: from inside its systemd unit (the daemon's own update or upgrade) the unit
-    /// is written and reloaded, never restarted from within, and the daemon told to exit:
-    /// `Restart=always` brings the new one 2 s later. Run by a person, it restarts as before.
     @Test func anUpdateFromInsideTheUnitHasTheDaemonExit() throws {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -37,7 +33,6 @@ struct HostUpdateByExitTests {
         #expect(told.withLock { $0 } == [4242])
         #expect(FileManager.default.fileExists(atPath: rig.paths.restarting.path), "its links aren't told it's coming back")
         #expect(said.hasSuffix("kore-host restarts on the new one (its service starts it again)"))
-        // A person's `kore-host update` (no INVOCATION_ID): restarted as before, nothing signalled.
         ran.withLock { $0 = [] }
         _ = HostUpdate.restart(paths: rig.paths, home: home, executable: "/opt/kore-host", user: "u", run: run, environment: [:], signal: { _ in Issue.record("signalled"); return true })
         #expect(ran.withLock { $0 }.contains { $0.suffix(2) == ["restart", "kore-host.service"] })

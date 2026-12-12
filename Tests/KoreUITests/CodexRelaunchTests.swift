@@ -5,10 +5,6 @@ import Testing
 @testable import KoreCore
 @testable import KoreUI
 
-/// A Codex chat's app-server started again (the account changed, or it exited), against
-/// `kore-fake-cli` playing written cassettes: a thread Codex never wrote starts fresh with the
-/// chat's settings, Codex's "no rollout found" does the same, a refused resume isn't tried again
-/// at every send, and none of it reads as a compaction.
 extension HostOverrideTests {
 @MainActor
 @Suite("a Codex chat started again", .serialized)
@@ -26,8 +22,6 @@ struct CodexRelaunchTests {
     private static let cassettes = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("Fixtures/cassettes")
 
-    /// A scratch folder (with a Codex home of its own, where no rollout is ever written), and
-    /// `kore-fake-cli` standing in for codex with `cassette`.
     private func standIn(_ cassette: String) throws -> URL {
         let fake = try #require(Self.fake, "kore-fake-cli isn't built beside the tests")
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("codex-relaunch-\(UUID().uuidString)")
@@ -49,7 +43,6 @@ struct CodexRelaunchTests {
         try? FileManager.default.removeItem(at: work)
     }
 
-    /// Every event the backend gives, as it gives them.
     private final class Heard {
         var events: [ChatEvent] = []
         var notices: [String] { events.compactMap { if case .notice(let text, true) = $0 { text } else { nil } } }
@@ -75,9 +68,7 @@ struct CodexRelaunchTests {
 
     private struct Timeout: Error { let what: String }
 
-    /// The owner's case: a new chat's thread (no turn yet, so no rollout) relaunched when the
-    /// account changed, then "hey". The cassette's second app-server expects `thread/start`: a
-    /// `thread/resume` would end it.
+    // Codex writes no rollout until a thread's first turn; thread/resume of such a thread fails.
     @Test func aThreadThatNeverRanATurnStartsFresh() async throws {
         let work = try standIn("codex-relaunch-unturned.jsonl")
         defer { done(work) }
@@ -96,8 +87,6 @@ struct CodexRelaunchTests {
         await backend.close()
     }
 
-    /// Kore thought the thread was written (it was opened from history), but Codex has no
-    /// rollout for it: a fresh thread on the same app-server, and the send goes through.
     @Test func noRolloutFoundStartsAFreshThread() async throws {
         let work = try standIn("codex-resume-no-rollout.jsonl")
         defer { done(work) }
@@ -112,9 +101,6 @@ struct CodexRelaunchTests {
         await backend.close()
     }
 
-    /// Codex refuses the resume for another reason: each send says so, readable and without
-    /// the thread's id, and no app-server starts again for it (the cassette has one: another
-    /// launch would end with a different error).
     @Test func aRefusedResumeIsNotTriedAgainAtEachSend() async throws {
         let work = try standIn("codex-resume-refused.jsonl")
         defer { done(work) }
@@ -132,8 +118,6 @@ struct CodexRelaunchTests {
         await backend.close()
     }
 
-    /// A compaction asked for while the CLI can't start says why it can't start, not
-    /// "Couldn't compact"; the wheel stops turning; the send after it says the same.
     @Test func aStartFailureIsNotACompactionFailure() async throws {
         let work = try standIn("codex-resume-refused.jsonl")
         defer { done(work) }
@@ -159,7 +143,6 @@ struct CodexRelaunchTests {
 
 typealias CodexRelaunchTests = HostOverrideTests.CodexRelaunchTests
 
-/// Codex's errors as the chat says them: parsed, and without the thread ids it names.
 @Suite("Codex errors without ids")
 struct CodexErrorIdsTests {
     @Test func dropsTheThreadId() {

@@ -4,30 +4,18 @@ import HostClient
 import KoreUI
 import LinkProtocol
 import src
-
-// The UI at scale, its second round (scripts/ui-scale.sh): the areas the first round left out —
-// the terminal, the agent map, History and both pickers at 30 tabs; a group's whole popup and
-// Arsenal's tab groups; Kore's own questions and tips; Devices' one +; a command's whole output in
-// the terminal; a box's History. An area whose feature a build doesn't have yet (one not on its
-// base) is pending: logged, skipped, and listed apart from ✔ and ✘.
+import KoreModel
 
 extension Tag {
-    /// Every control driven once, its effect checked (the coverage audit's undriven rows):
-    /// `--tag drive`, at one size.
     package static let drive: Tag = "drive"
 }
 
-// MARK: - Pending
-
-/// The storylines in this build, by name: an area that walks one a build may not have finds it
-/// here as the run starts.
 @MainActor enum ScaleNamed {
     private static let all: [String: Storyline.Type] = Dictionary(
         Runner.discover().map { ($0.storyName, $0) }, uniquingKeysWith: { first, _ in first })
     static func type(_ name: String) -> Storyline.Type? { all[name] }
 }
 
-/// The area's feature isn't in this build: a "pending" line in the log, and the rest skipped.
 struct ScalePending: Step {
     let element: String
     let load: String
@@ -39,8 +27,6 @@ struct ScalePending: Step {
     }
 }
 
-/// Pending unless `has` holds now, the area's feature known by what it put on screen or in the
-/// model: a check for a feature this build doesn't have is skipped, not failed.
 struct ScaleNeeds: Step {
     let element: String
     let load: String
@@ -52,30 +38,24 @@ struct ScaleNeeds: Step {
     }
 }
 
-// MARK: - Light: areas the first round left out
-
-/// Kore's question for a chat tab's Rename….
 final class ScaleAskRename: ScaleArea {
     override class var wrapsName: String? { "AskRenameChat" }
     override class var element: String { "ask rename" }
     override class var variants: [Variant] { [.claude] }
 }
 
-/// Kore's question for Move to Trash.
 final class ScaleAskTrash: ScaleArea {
     override class var wrapsName: String? { "AskTrashFile" }
     override class var element: String { "ask trash" }
     override class var variants: [Variant] { [.codex] }
 }
 
-/// Kore's Save, Don't Save or Cancel for a file tab with edits.
 final class ScaleAskUnsaved: ScaleArea {
     override class var wrapsName: String? { "AskUnsavedTab" }
     override class var element: String { "ask unsaved" }
     override class var variants: [Variant] { [.claude] }
 }
 
-/// A drop of several, and Replace, Keep Both or Cancel.
 final class ScaleAskMove: ScaleArea {
     override class var wrapsName: String? { "AskMoveAndCollision" }
     override class var element: String { "ask move" }
@@ -83,78 +63,65 @@ final class ScaleAskMove: ScaleArea {
     override var edges: [StoryID] { [StoryID.Titlebar.newtab, StoryID.Titlebar.history] }
 }
 
-/// Quitting with work running.
 final class ScaleAskQuit: ScaleArea {
     override class var wrapsName: String? { "AskQuitWhileWorking" }
     override class var element: String { "ask quit" }
     override class var variants: [Variant] { [.claude] }
 }
 
-/// Closing a terminal running a command; Tab moves the ring.
 final class ScaleAskTerminal: ScaleArea {
     override class var wrapsName: String? { "AskTerminalClose" }
     override class var element: String { "ask terminal" }
     override class var variants: [Variant] { [.codex] }
 }
 
-/// Kore's hover tip: one at a time, gone at a key.
 final class ScaleTip: ScaleArea {
     override class var wrapsName: String? { "KoreTipShows" }
     override class var element: String { "tip" }
     override class var variants: [Variant] { [.claude] }
 }
 
-/// History's current row raised, the pointer's tinted beside it.
 final class ScaleHistoryRow: ScaleArea {
     override class var wrapsName: String? { "HistoryCurrentRow" }
     override class var element: String { "history row" }
     override class var variants: [Variant] { [.claude] }
 }
 
-/// The chat's own tab, clicked over the agent map, gives the chat back.
 final class ScaleAgentsTabBack: ScaleArea {
     override class var wrapsName: String? { "AgentMapTabClickBack" }
     override class var element: String { "agents tab back" }
     override class var variants: [Variant] { [.codex] }
 }
 
-/// A group's chip folds and opens it; ⌃⇥ passes its tabs.
 final class ScaleGroupFold: ScaleArea {
     override class var wraps: Storyline.Type? { TabGroupFold.self }
     override class var element: String { "group fold" }
     override class var variants: [Variant] { [.claude] }
 }
 
-/// A grouped tab dragged out leaves the group whole.
 final class ScaleGroupDragOut: ScaleArea {
     override class var wraps: Storyline.Type? { TabGroupDragOut.self }
     override class var element: String { "group drag out" }
     override class var variants: [Variant] { [.codex] }
 }
 
-/// Close group, with a chat in it working: asked once.
 final class ScaleGroupClose: ScaleArea {
     override class var wraps: Storyline.Type? { TabGroupClose.self }
     override class var element: String { "group close" }
     override class var variants: [Variant] { [.claude] }
 }
 
-/// A file and a new chat land after the group, which stays whole.
 final class ScaleGroupWhole: ScaleArea {
     override class var wrapsName: String? { "GroupStaysWhole" }
     override class var element: String { "group whole" }
     override class var variants: [Variant] { [.codex] }
 }
 
-/// Arsenal's tab groups: opened silently into one group, listed in the window's view, one shown,
-/// ungrouped.
 final class ScaleArsenalGroups: ScaleArea {
     override class var wrapsName: String? { "ArsenalTabGroups" }
     override class var element: String { "arsenal groups" }
     override class var variants: [Variant] { [.claude] }
 }
-
-// MARK: - 30 tabs: the same walks with 29 more tabs
 
 final class ScaleTerminal30: ScaleArea {
     override class var wraps: Storyline.Type? { WindowTerminal.self }
@@ -196,8 +163,6 @@ final class ScaleArsenal30: ScaleArea {
     override class var variants: [Variant] { [.claude] }
 }
 
-/// 30 tabs, three grouped: the chip's popup at its chip, named, recoloured, a new tab in the
-/// group, then ungrouped with the tabs left where they were.
 final class ScaleGroupPopup30: Storyline {
     override class var tags: Set<Tag> { [.scale] }
     override class var variants: [Variant] { [.codex] }
@@ -238,7 +203,6 @@ final class ScaleGroupPopup30: Storyline {
     }
 }
 
-/// `AnchoredInside` for an anchor known only once the run has it (a group's chip).
 struct ScaleAnchoredInside: Step {
     let what: String
     let popup: StoryID
@@ -250,10 +214,6 @@ struct ScaleAnchoredInside: Step {
     }
 }
 
-// MARK: - Devices' one +
-
-/// Devices' header +: one Kore popup at it, "Add a box" and "Add a phone"; Esc closes it. On a
-/// build with the two add buttons (net.addbox) it's pending.
 final class ScaleDevicesPlus: Storyline {
     override class var tags: Set<Tag> { [.scale] }
     override class var variants: [Variant] { [.claude] }
@@ -285,12 +245,6 @@ final class ScaleDevicesPlus: Storyline {
     }
 }
 
-// MARK: - A command's whole output
-
-/// A running command opened in the terminal mid-run shows all 1,500 lines so far, not its last
-/// 500, and the lines written after; a command with no output yet says it may print only when it
-/// ends (read off the model: the window's OCR misses that faint line). Claude's output is a file, Codex's a stream. Pending on a build whose terminal shows a
-/// command's tail only (no `OutputFollower`).
 final class ScaleCommandOutput: Storyline {
     override class var tags: Set<Tag> { [.scale] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -299,13 +253,11 @@ final class ScaleCommandOutput: Storyline {
 
     static func lines(_ range: Range<Int>) -> String { range.map { "line \($0)\n" }.joined() }
 
-    /// The terminal's lines, trimmed.
     static func shown(_ story: StoryContext) -> Set<String> {
         let text = story.app.workspace?.storyTerminal.text ?? ""
         return Set(text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) })
     }
 
-    /// The window's terminal entries follow their command's output (bg output, 0.3.10).
     static func follows(_ story: StoryContext) -> Bool {
         guard let workspace = story.app.workspace,
             let panel = ScaleMirror.child(workspace, "terminals"), let entries = ScaleMirror.child(panel, "entries")
@@ -313,8 +265,6 @@ final class ScaleCommandOutput: Storyline {
         return Mirror(reflecting: entries).children.contains { ScaleMirror.child($0.value, "follower") != nil }
     }
 
-    /// The terminal in front is a live command with no output yet: what its footer's "No output
-    /// yet — this command may print only when it ends" shows for (`TerminalEntry.waiting`).
     static func waiting(_ story: StoryContext) -> Bool? {
         guard let workspace = story.app.workspace, let panel = ScaleMirror.child(workspace, "terminals"),
             let id = workspace.storyTerminal.id, let entries = ScaleMirror.child(panel, "entries")
@@ -389,13 +339,11 @@ final class ScaleCommandOutput: Storyline {
     }
 }
 
-/// A property of a model object read by its name, for a feature a build may not have.
 enum ScaleMirror {
     static func child(_ value: Any, _ name: String) -> Any? {
         var mirror: Mirror? = Mirror(reflecting: value)
         while let m = mirror {
             if let hit = m.children.first(where: { $0.label == name || $0.label == "_" + name }) {
-                // An optional that's nil isn't there.
                 let inner = Mirror(reflecting: hit.value)
                 if inner.displayStyle == .optional { return inner.children.first?.value }
                 return hit.value
@@ -406,10 +354,6 @@ enum ScaleMirror {
     }
 }
 
-// MARK: - A box's History
-
-/// A box window's History: the popup lists the box's past chats (asked with history.list), whole
-/// in the window; one picked asks the box to open it (history.open) and comes up as a tab.
 final class ScaleBoxHistory: Storyline {
     override class var tags: Set<Tag> { [.scale] }
     static let element = "box history"
@@ -450,9 +394,6 @@ final class ScaleBoxHistory: Storyline {
     }
 }
 
-/// A box for one storyline: a welcome that says it keeps history, a window of one folder, one
-/// past chat in its History, and `history.open` answered with a chat id. Other commands go
-/// unanswered (a chat it opens has no turns to send).
 @MainActor
 final class ScriptedHistoryBox: StoryFinishing {
     let alias = "historybox"

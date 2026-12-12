@@ -3,7 +3,6 @@ import Testing
 
 @testable import KoreLink
 
-/// The phone app a Mac offers over KoreNet (1.13 `app.get`): served in pieces from its folder, nothing else.
 @Suite(.serialized) struct PhoneAppTests {
     @Test func servesEachPartInPiecesAndNothingElse() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("phone-app-\(UUID().uuidString)", isDirectory: true)
@@ -23,7 +22,6 @@ import Testing
         #expect(PhoneApp.piece("apk", from: apk.count + 5)?.data.isEmpty == true)
         #expect(PhoneApp.piece("sums", from: 0)?.data == Data("# kore 0.4.0 x\n".utf8))
         #expect(PhoneApp.piece("sig", from: 0) == nil)
-        // Only the three parts: no path, no other file.
         #expect(PhoneApp.piece("../kore.apk", from: 0) == nil && PhoneApp.piece("kore.apk", from: 0) == nil)
     }
 }

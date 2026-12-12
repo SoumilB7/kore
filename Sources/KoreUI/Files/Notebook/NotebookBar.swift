@@ -2,9 +2,6 @@ import AppKit
 import SwiftUI
 import src
 
-/// The notebook bar under the path row (design §1a): Run All, Restart, Interrupt (live only
-/// while something runs), Clear All Outputs, then Variables and Outline, and the kernel picker
-/// at the right. A narrow window drops the labels and keeps the tips (design §5a).
 struct NotebookBar: View {
     let editor: NotebookEditor
     let narrow: Bool
@@ -66,10 +63,6 @@ private struct NotebookBarButton: View {
     }
 }
 
-// MARK: - The kernel picker
-
-/// The kernel's chip (design §1c): a hollow ring idle, a filled dot busy, red and crossed out
-/// when disconnected; "Starting python3…" with a spinner while it starts.
 private struct NotebookKernelChip: View {
     let editor: NotebookEditor
     let narrow: Bool
@@ -121,7 +114,6 @@ private struct NotebookKernelChip: View {
         }
     }
 
-    /// "python3 · Python 3.12 · ~/.venvs/kore · idle".
     private var tip: String {
         let spec = editor.runner.kernel?.spec ?? editor.preferredSpec
         guard let spec else { return "Select a kernel" }
@@ -159,9 +151,6 @@ struct NotebookKernelDot: View {
     }
 }
 
-/// The kernel picker (design §3a, §3b): a Kore popup with accent corners under the chip.
-/// Jupyter's kernel specs, the kernels already running on Kore's server, then "Select another
-/// kernel…"; without Jupyter, one line and "Install Jupyter", which asks first.
 struct NotebookKernelPicker: View {
     let editor: NotebookEditor
 
@@ -227,7 +216,6 @@ struct NotebookKernelPicker: View {
             .padding(.horizontal, Space.md).padding(.top, Space.sm).padding(.bottom, Space.xxs)
     }
 
-    /// "idle for 4 min", "busy".
     static func idle(_ kernel: RunningKernelInfo) -> String {
         switch kernel.state {
         case .busy: return "busy"
@@ -239,14 +227,11 @@ struct NotebookKernelPicker: View {
         }
     }
 
-    /// "Install Jupyter" asks first, naming the exact command (design §3b).
     private func install(_ command: String) {
         editor.pickerOpen = false
         Task { await editor.install(command) }
     }
 
-    /// "Select another kernel…" (design §3a): Python environments with ipykernel near the
-    /// notebook, servers Kore knows, and an existing server's address.
     @ViewBuilder private var another: some View {
         header("Python environments")
         if editor.otherSpecs.isEmpty {
@@ -305,8 +290,6 @@ private struct NotebookPickerRow: View {
     }
 }
 
-/// An existing Jupyter server (design §3a): its address (or the whole link Jupyter prints), a
-/// token if the link has none, and whether Kore keeps the token.
 private struct NotebookServerForm: View {
     let editor: NotebookEditor
     @StateObject private var address = Local("")
@@ -364,11 +347,6 @@ private struct NotebookServerForm: View {
     }
 }
 
-// MARK: - The notice
-
-/// A restricted folder's notebook (`NotebookEditor.restricted`), once Run, Run All or the kernel
-/// picker was asked for: one line in the notice bar's place; "Trust to run" is the window's
-/// trust card.
 struct NotebookRestrictedLine: View {
     let editor: NotebookEditor
     @StateObject private var hovered = Local(false)
@@ -394,8 +372,6 @@ struct NotebookRestrictedLine: View {
     }
 }
 
-/// The kernel died or couldn't start (design §4d): the renderer's notice bar, a red point, one
-/// line and Restart.
 struct NotebookNotice: View {
     let message: String
     let editor: NotebookEditor

@@ -5,9 +5,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// Link 1.8: writing, making, renaming, trashing and finding a served folder's files, and
-/// watching its open folders. Only inside served folders, links never followed out, nothing
-/// deleted for good.
 @Suite("kore-host file edits", .serialized)
 @MainActor
 struct FilesEditTests {
@@ -49,15 +46,12 @@ struct FilesEditTests {
         #expect(rig.text(path) == "hi\n")
         #expect(written.size == 3)
         #expect((try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int) == 0o755)
-        // The old base is stale now: changed on the box since.
         let stale = rig.files.write(id: "2", path: path, bytes: Data("mine\n".utf8), base: base)
         #expect(stale.code == .conflict)
         #expect(rig.text(path) == "hi\n")
         let fresh = rig.files.write(id: "3", path: path, bytes: Data("mine\n".utf8), base: FileStamp(size: written.size ?? 0, mtime: written.mtime ?? 0))
         #expect(fresh.ok)
-        // Gone since it was read.
         #expect(rig.files.write(id: "4", path: rig.work + "/gone.txt", bytes: Data(), base: base).code == .conflict)
-        // New, with no base.
         #expect(rig.files.write(id: "5", path: rig.work + "/new.txt", bytes: Data("n".utf8), base: nil).ok)
         #expect(!FileManager.default.fileExists(atPath: rig.work + "/.a.txt.kore"))
     }
@@ -66,7 +60,6 @@ struct FilesEditTests {
         let rig = try Rig()
         defer { rig.finish() }
         let bytes = Data("x".utf8)
-        // The home is listed, never written.
         #expect(rig.files.write(id: "1", path: rig.home + "/notes/n.txt", bytes: bytes, base: nil).code == .deniedPath)
         #expect(rig.files.create(id: "2", path: rig.home + "/n.txt", dir: false).code == .deniedPath)
         #expect(rig.files.write(id: "3", path: rig.work + "/../../secret/key.txt", bytes: bytes, base: nil).code == .deniedPath)
@@ -78,7 +71,6 @@ struct FilesEditTests {
         #expect(rig.files.delete(id: "9", path: rig.home + "/notes", trash: .mac(rig.home + "/.Trash")).code == .deniedPath)
         #expect(rig.files.delete(id: "10", path: rig.work + "/escape/key.txt", trash: .mac(rig.home + "/.Trash")).code == .deniedPath)
         #expect(rig.text(rig.outside + "/key.txt") == "secret\n")
-        // The served folder itself stays.
         #expect(rig.files.delete(id: "11", path: rig.work, trash: .mac(rig.home + "/.Trash")).code == .invalid)
         #expect(rig.files.rename(id: "12", from: rig.work, to: rig.work + "2").code != nil)
     }
@@ -94,7 +86,6 @@ struct FilesEditTests {
         #expect(rig.files.rename(id: "5", from: rig.work + "/new.txt", to: rig.work + "/lib/moved.txt").ok)
         #expect(FileManager.default.fileExists(atPath: rig.work + "/lib/moved.txt"))
         #expect(rig.files.rename(id: "6", from: rig.work + "/src", to: rig.work + "/src/inner").code == .invalid)
-        // A link moves as itself.
         #expect(rig.files.rename(id: "7", from: rig.work + "/key", to: rig.work + "/key2").ok)
         #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: rig.work + "/key2")) == rig.outside + "/key.txt")
     }
@@ -112,10 +103,8 @@ struct FilesEditTests {
         #expect(rig.files.delete(id: "2", path: rig.work + "/a.txt", trash: .freedesktop(trash)).ok)
         #expect(rig.text(trash + "/files/a.2.txt") == "again\n")
         #expect(FileManager.default.fileExists(atPath: trash + "/info/a.2.txt.trashinfo"))
-        // A folder, and the Mac's way.
         #expect(rig.files.delete(id: "3", path: rig.work + "/src", trash: .mac(rig.home + "/.Trash")).ok)
         #expect(rig.text(rig.home + "/.Trash/src/a.swift") == "let a = 1\n")
-        // A link goes as itself; what it leads to stays.
         #expect(rig.files.delete(id: "4", path: rig.work + "/key", trash: .mac(rig.home + "/.Trash")).ok)
         #expect(rig.text(rig.outside + "/key.txt") == "secret\n")
         #expect(rig.files.delete(id: "5", path: rig.work + "/nope", trash: .mac(rig.home + "/.Trash")).code == .goneFile)
@@ -134,7 +123,6 @@ struct FilesEditTests {
         #expect(fuzzy.hits?.map(\.path) == [rig.work + "/src/a.swift"])
         let lines = rig.files.search(id: "3", root: rig.work, query: "HELLO", text: true, max: nil, rg: nil)
         #expect(lines.hits == [FileHit(path: rig.work + "/a.txt", line: 1, text: "hello")])
-        // Never through the link out, never what .gitignore names.
         #expect(rig.files.search(id: "4", root: rig.work, query: "secret", text: true, max: nil, rg: nil).hits == [])
         for i in 0..<30 { try Data("hello \(i)\n".utf8).write(to: URL(fileURLWithPath: rig.work + "/f\(i).txt")) }
         let capped = rig.files.search(id: "5", root: rig.work, query: "hello", text: true, max: 10, rg: nil)
@@ -185,8 +173,6 @@ struct FilesEditTests {
         #expect(watches.set([(rig.work, real)]))
         try await Task.sleep(for: .milliseconds(200))
         try Data("x".utf8).write(to: URL(fileURLWithPath: rig.work + "/fresh.txt"))
-        // The change that names the new file (a busy Mac can first report the folder's own setup
-        // separately, in an earlier batch without it).
         try await until { got.value.contains { $0.names?[rig.work]?.contains("fresh.txt") == true } }
         let change = got.value.first { $0.names?[rig.work]?.contains("fresh.txt") == true }
         #expect(change?.folders == [rig.work])
@@ -228,9 +214,6 @@ struct FilesEditTests {
         owner.socket.close()
     }
 
-    /// A full grant with two folders watched, then left alone: the process's idle wakeups over
-    /// 10 s, by `top` (set `KORE_IDLE_MEASURE`). Daemon, client and test runner are one process
-    /// here, so this is an upper bound for the box's own.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["KORE_IDLE_MEASURE"] != nil))
     func anIdleWatchWakesNothing() async throws {
         let rig = try HostRig()
@@ -266,7 +249,6 @@ struct FilesEditTests {
     }
 }
 
-/// A value a closure can change.
 final class Box<T>: @unchecked Sendable {
     var value: T
     init(_ value: T) { self.value = value }

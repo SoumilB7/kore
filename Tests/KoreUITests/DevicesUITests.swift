@@ -6,9 +6,6 @@ import Testing
 
 @testable import KoreUI
 
-/// What Devices does with each press, over scripted sides: the switch, the Add device window,
-/// sign-in to Kore's own tailnet (and its one nudge), ⋯ on a phone and a box, the join sheet,
-/// and the card's words. No tailnet, no browser, no window.
 @MainActor
 @Suite("devices actions", .serialized)
 struct DevicesUITests {
@@ -23,7 +20,6 @@ struct DevicesUITests {
         init(_ net: ScriptedNet) { self.net = net }
     }
 
-    /// A Devices of its own over `sides`.
     func devices(_ sides: Sides) -> Devices {
         let devices = Devices(defaults: sides.defaults)
         devices.net = sides.net
@@ -46,7 +42,6 @@ struct DevicesUITests {
         #expect(devices.picture().addOpen(at: Date()) && sides.phones.log == ["add"])
         devices.closeAddWindow()
         #expect(!devices.picture().addOpen(at: Date()))
-        // Off closes the window too.
         devices.openAddWindow()
         devices.setOn(false)
         #expect(sides.phones.addUntil == nil && devices.picture().net == .off)
@@ -65,22 +60,17 @@ struct DevicesUITests {
         #expect(devices.nudge && !sides.net.held.contains("signin") && devices.picture().nudge)
         devices.nudgeSeen()
         #expect(!devices.picture().nudge)
-        // Once only.
         sides.net.set(state: .sidecar, status: needsLogin)
         devices.signIn()
         sides.net.set(state: .sidecar, status: ScriptedNet.running)
         await Observed.until { !devices.signingIn }
         #expect(!devices.nudge)
-        // Cancel stops waiting.
         sides.net.set(state: .sidecar, status: needsLogin)
         devices.signIn()
         devices.cancelSignIn()
         #expect(!devices.signingIn && !sides.net.held.contains("signin"))
     }
 
-    /// The owner's one sign-in after Tailscale's app went: the line says why, a page that comes a
-    /// moment after the press opens when it comes, and a second press (or a fresh page from the
-    /// node) opens nothing more: one browser tab, never a loop.
     @Test func signInOpensOnePageEvenWhenItComesLate() async {
         let waiting = TailnetStatus(backendState: .needsLogin, selfNode: nil)
         let sides = Sides(ScriptedNet(on: true, state: .sidecar, status: waiting, authURL: nil))
@@ -108,7 +98,6 @@ struct DevicesUITests {
         devices.openTailscale()
         devices.renew()
         #expect(sides.apps == 2 && sides.opened.isEmpty)
-        // Kore's own tailnet renews in the browser.
         sides.net.set(state: .sidecar, status: ScriptedNet.running)
         sides.net.authURL = "https://login.tailscale.com/a/renew"
         devices.renew()
@@ -137,7 +126,6 @@ struct DevicesUITests {
         let waiting = PendingDevice(nodeKey: "k", device: UUID(), name: "Pixel 9", kind: .phone, identityKey: Data([1]), userId: 7, tags: [], fqdn: "pixel-9", login: "me", at: Date())
         DeviceCardPanel.refusedInTests = []
         devices.ask(PendingRow(device: waiting, box: "mybox", at: "mybox"))
-        // Its card, asked of the panel: in a test, never on the screen, denied at once.
         #expect(sides.phones.log.first == "ask Pixel 9" && DeviceCardPanel.refusedInTests == ["Pixel 9 wants to join"] && !DeviceCardPanel.isOpen, "\(sides.phones.log) \(DeviceCardPanel.refusedInTests)")
         DeviceCardPanel.refusedInTests = []
     }
@@ -150,20 +138,16 @@ struct DevicesUITests {
         devices.join("mybox")
         let join = devices.joining
         #expect(join?.name == "mybox" && runner.log == ["start"])
-        // Asking again while it runs keeps the one sheet.
         devices.join("mybox")
         #expect(devices.joining === join && runner.log == ["start"])
         devices.endJoin()
         #expect(devices.joining == nil && runner.log == ["start", "cancel"])
-        // No runner for the box: the sheet still opens, saying why (never a silent no-op).
         devices.joinRunner = { _ in nil }
         devices.join("gone")
         #expect(devices.joining?.ending == .failed("KoreNet isn't ready on this Mac yet.") && devices.joining?.fix == .tryAgain)
         devices.endJoin()
     }
 
-    /// Join KoreNet with no box window: an upgrade under way (started by itself) is the one the
-    /// sheet shows; nothing starts beside it; once it ends, Join starts a new one.
     @Test func joinShowsTheUpgradeUnderWay() {
         let sides = Sides(ScriptedNet(on: true, state: .installed, status: ScriptedNet.running))
         let devices = devices(sides)
@@ -188,7 +172,6 @@ struct DevicesUITests {
         let devices = devices(sides)
         #expect(Devices.unavailable("kore-tailnet: exited 1") == .tryAgain)
         devices.unavailableAction("kore-tailnet: exited 1")
-        // Off and on again: the switch chose afresh.
         #expect(sides.net.facts.on && sides.net.facts.state == .installed && sides.opened.isEmpty)
     }
 
@@ -230,7 +213,6 @@ struct DevicesUITests {
             claim: true)
         #expect(box.code == "7F3A 91C2" && box.kind == .box && box.title == "box-2 wants to join" && box.asksCode)
         #expect(box.note.hasPrefix("Check the key matches what kore-host join printed on box-2, and type its claim code."))
-        // A box waiting at a box only reads there.
         let reader = DeviceCardInfo.box(name: "box-3", node: "box-3", address: "a", login: "me", firstSeen: Date(), device: nil)
         #expect(!reader.asksCode && reader.note.hasSuffix("It could then read the chats on your boxes, nothing more."))
         let phone = DeviceCardInfo(title: "Pixel 9 wants to join", note: "n", node: "pixel-9", address: "a", login: "l", firstSeen: Date())
@@ -246,7 +228,6 @@ struct DevicesUITests {
     }
 }
 
-/// The node keys a scripted Tailnet Lock signed.
 final class SignLog: @unchecked Sendable {
     var keys: [String] = []
 }

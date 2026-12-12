@@ -4,19 +4,11 @@ import Darwin
 import Foundation
 import KoreUI
 
-// Decompression bombs (file audit H5): a 389 KB PNG that says 20000 × 20000. Opened in an image
-// tab, zoomed in, and shown in a Markdown preview, with the process's peak footprint sampled
-// throughout; then the cost of what must not get slower: opening an image tab and scrolling a
-// Markdown file full of pictures. Nothing here names the new decoding, so the same steps measure
-// the code it replaced. The numbers go to `ImageBomb.nav.notes`.
-
 enum ImageBombFixture {
     static let bomb = "pics/bomb.png"
     static let bombSide = 20000
     static let photos = (1...12).map { "pics/photo\($0).png" }
 
-    /// A grey PNG of `side` × `side` zero pixels: each row a filter byte and zeros, deflated as a
-    /// stream (so writing it never holds the pixels), in one IDAT.
     static func bombPNG(side: Int) throws -> Data {
         var png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
         var header = Data()
@@ -50,7 +42,6 @@ enum ImageBombFixture {
                 } while stream.pointee.src_size > 0 || (last && stream.pointee.dst_size == 0)
             }
         }
-        // Adler-32 of all-zero rows: a stays 1, b counts the bytes.
         let total = UInt64(side) * UInt64(side + 1)
         deflated.append(be32(UInt32(total % 65521) << 16 | 1))
         png.append(chunk("IDAT", deflated))
@@ -58,7 +49,6 @@ enum ImageBombFixture {
         return png
     }
 
-    /// A 2400 × 1600 picture with some detail, as a PNG: what a README's screenshots weigh.
     static func photo(_ n: Int) -> Data {
         let size = NSSize(width: 2400, height: 1600)
         let rep = NSBitmapImageRep(
@@ -95,8 +85,6 @@ enum ImageBombFixture {
     }
 }
 
-/// The process's footprint (what Activity Monitor shows as Memory), sampled every 2 ms on its
-/// own thread while something runs: its peak.
 final class FootprintPeak: @unchecked Sendable {
     private let lock = NSLock()
     private var peak: UInt64 = 0
@@ -147,7 +135,6 @@ final class ImageBomb: FilesStoryline {
 
     private static func notes(_ story: StoryContext) -> Notes { story.stash(Notes.self) { Notes() } }
 
-    /// Starts sampling before `label`'s steps.
     private static func begin(_ label: String) -> any Step {
         Do("Sample the footprint: \(label)") { story in
             let notes = notes(story)
@@ -156,7 +143,6 @@ final class ImageBomb: FilesStoryline {
         }
     }
 
-    /// Ends it, `settle` later, and notes the peak over where it started.
     private static func end(_ label: String, settle: Duration = .seconds(3)) -> any Step {
         Later("Note the footprint: \(label)") { story in
             try await Task.sleep(for: settle)
@@ -180,7 +166,6 @@ final class ImageBomb: FilesStoryline {
         }, at: 1)
         steps += [
             WaitIdle(),
-            // Opening a picture in a tab: the time until it's drawn, three times.
             Later("Open three pictures in tabs, timed") { story in
                 guard let workspace = story.app.workspace else { throw StoryFailure.modelMissing("the workspace") }
                 var times: [String] = []
@@ -231,7 +216,6 @@ final class ImageBomb: FilesStoryline {
     }
 }
 
-/// `Do`, for a body that waits.
 private struct Later: Step {
     let label: String
     let body: @MainActor (StoryContext) async throws -> Void

@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// The Explorer button's glyph (phase 09 look §2, explorer-icon.svg): VS Code's two documents,
-/// with rounded sheets, a rounded fold tab on the front one, and the back sheet cut out 1.5
-/// around the front one. Filled outlines, so it's one shape in one colour.
 struct ExplorerGlyph: Shape {
     func path(in rect: CGRect) -> Path {
         let stroke = StrokeStyle(lineWidth: Chrome.explorerStroke, lineCap: .round, lineJoin: .round)

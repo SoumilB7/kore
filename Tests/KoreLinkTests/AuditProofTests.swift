@@ -17,9 +17,6 @@ private func footprintPeak() -> UInt64 {
     return result == KERN_SUCCESS ? UInt64(info.ledger_phys_footprint_peak) : 0
 }
 
-/// The file audit's own inputs (`KORE_AUDIT_POC`: its scratch folder) through Kore's code, each
-/// with its time and the rise of the peak footprint: the proof that its findings are fixed. Skipped
-/// without the folder.
 @MainActor @Suite("the file audit's proofs, fixed", .serialized, .enabled(if: ProcessInfo.processInfo.environment["KORE_AUDIT_POC"] != nil))
 struct AuditProofTests {
     let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KORE_AUDIT_POC"] ?? "/")
@@ -43,7 +40,6 @@ struct AuditProofTests {
         }
     }
 
-    /// H6: Open Anyway on the 1 GB big.log, and the same log as a Codex text attachment.
     @Test func h6OpenAnywayAndCodexNote() async throws {
         let log = proj.appendingPathComponent("big.log")
         let document = FileDocument(url: log, autoSave: FileAutoSave(defaults: nil, pause: { _ in }))
@@ -52,7 +48,6 @@ struct AuditProofTests {
         #expect(document.file.content == .tooLarge(1 << 30))
         let (_, openHeld, opened) = await measure("H6 Open Anyway big.log (main-thread part)") { document.openAnyway() }
         try await until { document.isText }
-        // big.log is all NULs: binary from its first byte, so nothing of it is laid out as text.
         print("AUDIT H6 Open Anyway shows \(document.storage.length) bytes of 1 GB of NULs, read-only \(document.readOnly)")
         #expect(document.storage.length == 0 && document.readOnly)
         #expect(held < .milliseconds(15) && openHeld < .milliseconds(15) && opened < 200 << 20)
@@ -61,7 +56,6 @@ struct AuditProofTests {
         #expect(note.hasSuffix("(attached: open it with your tools)") && rise < 50 << 20)
     }
 
-    /// M5: 24 FIFOs resolved as tabs, then an unrelated detached task still runs at once.
     @Test func m5FIFOsDoNotStarveThePool() async throws {
         let fifos = try FileManager.default.contentsOfDirectory(at: proj.appendingPathComponent("fifos"), includingPropertiesForKeys: nil)
         let renderings = fifos.map { _ in FileRendering() }
@@ -79,7 +73,6 @@ struct AuditProofTests {
         }
     }
 
-    /// M6: main5mb's 5 MB CRLF file loaded in the editor: the main actor's share.
     @Test func m6LoadingFiveMegabytesOffMain() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("kore-audit-5mb-\(UUID().uuidString).txt")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -92,7 +85,6 @@ struct AuditProofTests {
         document.closeAutoSave()
     }
 
-    /// M7, M8: a thumb of the 30000² bomb and of the 1 GB log, on a Mac and on a box.
     @Test func m7m8Thumbs() async throws {
         let bomb = root.appendingPathComponent("poc-A/files/bomb-30000.png")
         let (mac, took, rise) = await measure("M7 Mac thumb of bomb-30000.png") { LinkFiles.load(url: bomb, data: nil, image: true, variant: .thumb) }
@@ -107,7 +99,6 @@ struct AuditProofTests {
         #expect(took < .milliseconds(100) && boxTook < .milliseconds(100) && rise < 30 << 20 && boxRise < 30 << 20 && bigRise < 30 << 20)
     }
 
-    /// M11: small-looking.png, a link to the 1 GB log, under the 12 MB and 32 MB caps.
     @Test func m11LinksDoNotPassTheCaps() async throws {
         let link = proj.appendingPathComponent("small-looking.png")
         let (reads, _, rise) = await measure("M11 small-looking.png under 12 MB and 32 MB") {
@@ -116,7 +107,6 @@ struct AuditProofTests {
         #expect(reads.0 == .failure(.tooLarge(1 << 30)) && reads.1.files.first?.image == nil && rise < 30 << 20)
     }
 
-    /// M12: the 1 GB log attached to a Claude chat, and hashed for file history.
     @Test func m12AttachmentsAndHistory() async throws {
         let log = proj.appendingPathComponent("big.log")
         let (content, _, rise) = await measure("M12 Claude content with big.log") {

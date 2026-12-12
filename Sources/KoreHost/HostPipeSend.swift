@@ -5,14 +5,7 @@ import KoreTrust
 import LinkProtocol
 import Tailnet
 
-/// Box to box over a pipe (phase 18 §1 "Box↔box direct", link 1.16 `pipe.send`): the owner Mac
-/// has given the other box a ticket to expect (`pipe.expect`); this box runs rsync from `from`
-/// to the other's `to`, its remote shell `kore-host pipe`, which asks this daemon (a broker of
-/// its own) for a pipe session to that box: dialled over the tailnet as this box, the ticket and
-/// the command on it, its descriptor handed over. The answer, once rsync ends, carries its status
-/// (0: copied). The Mac's staged route stays its fallback.
 extension HostDaemon {
-    /// The rsync options a box-to-box copy may ask for, beside the ones it always has.
     static let sendOptions: Set<String> = ["--delete", "--relative", "--mkpath", "--checksum", "--compress", "--whole-file"]
 
     func pipeSend(_ args: ControlArgs, id: String, from client: LinkClient) {
@@ -23,7 +16,6 @@ extension HostDaemon {
         guard let to = args.device.flatMap(UUID.init(uuidString:)), let ticket = args.ticket.flatMap({ Data(base64Encoded: $0) }),
               let from = args.from, let dest = args.to
         else { return refuse(.invalid, "Name the ticket, the box and both paths.") }
-        // A name rsync would read as an option never becomes its argument.
         guard let record = try? devices.book.record(to), record.kind == .box, !record.name.hasPrefix("-") else { return refuse(.goneFile, "This box doesn't know that one.") }
         guard case .success = HostFiles(home: HostPaths.home().path, served: config.folders).place(from, .homeOrServed) else {
             return refuse(.deniedPath, "Outside your home and the folders this box serves.")
@@ -60,7 +52,6 @@ extension HostDaemon {
         }
     }
 
-    /// The other box's node as the tailnet has it now: online, one of its known keys.
     nonisolated static func dial(_ record: DeviceRecord, tailnet: any Tailnet) throws(PipeHandshake.Failure) -> (Int32, NetPeerFacts) {
         do {
             let status = try tailnet.status()
@@ -82,11 +73,9 @@ extension HostDaemon {
     }
 }
 
-/// A process run to its end without holding a thread: its status and its stderr's last words.
 enum HostPipeProcess {
     static func run(_ argv: [String]) async -> (Int32, String) {
         let process = Process()
-        // Through kore-host itself (`Disclaim`): its signals at their defaults, so a stop ends it.
         let started = Disclaim.wrap(argv[0], Array(argv.dropFirst()))
         process.executableURL = URL(fileURLWithPath: started.executable)
         process.arguments = started.arguments
@@ -113,7 +102,6 @@ enum HostPipeProcess {
     }
 }
 
-/// The last words a process said on stderr, kept small however much it says.
 final class SaidTail: @unchecked Sendable {
     private let lock = NSLock()
     private var data = Data()

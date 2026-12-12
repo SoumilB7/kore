@@ -1,11 +1,6 @@
 import AppKit
 import SwiftUI
 
-// The local link's two views: the card a ring shows (Allow for this session / Deny), and the
-// title row's mark while a companion is linked. Neither exists until a ring arrives.
-
-/// The title row's mark, shown only while a companion is connected: a lit link glyph. The hover
-/// is its one line; a click opens the popup with the recent actions and Disconnect.
 struct LinkMarkButton: View {
     let mark: LinkMark
     let size: CGFloat
@@ -32,7 +27,6 @@ struct LinkMarkButton: View {
     }
 }
 
-/// The mark's popup: the companion and its state, the last actions it took, and Disconnect.
 struct LinkMarkPopup: View {
     let mark: LinkMark
     let close: () -> Void
@@ -66,12 +60,8 @@ struct LinkMarkPopup: View {
     }
 }
 
-/// The card's answer: Deny, Allow (follow and act under Kore's rules), or Allow with full control
-/// (also arrange chats, tabs, boards, windows and history, for this run only).
 package enum LinkCardChoice: Sendable { case deny, allow, allowFull }
 
-/// What a ring asks: "<name> wants to connect". Deny is the default (Return and Esc); the Allows
-/// take a moment to enable, so a key already on its way can't press them.
 struct LinkCardView: View {
     let name: String
     let answer: (LinkCardChoice) -> Void
@@ -115,16 +105,12 @@ struct LinkCardView: View {
     }
 }
 
-/// A borderless floating panel for the card and the mark's popup: Kore's own popup look, outside
-/// any one window (a ring can come while Kore is in the background).
 @MainActor
 package enum LinkPanel {
     private static var card: NSPanel?
     private static var popup: NSPanel?
-    /// The window whose title row holds the mark the popup opens under.
     static weak var anchorWindow: NSWindow?
 
-    /// Shows the card over the front window (or the screen's middle), and brings Kore forward.
     package static func showCard(name: String, answer: @escaping (LinkCardChoice) -> Void) {
         closeCard()
         var answered = false
@@ -138,7 +124,6 @@ package enum LinkPanel {
         let base = NSApp.keyWindow?.frame ?? NSApp.mainWindow?.frame ?? NSScreen.main?.visibleFrame ?? .zero
         panel.setFrameOrigin(NSPoint(x: base.midX - size.width / 2, y: base.midY - size.height / 2))
         card = panel
-        // Brought forward for the user; never under a storyline host, which runs out of sight.
         if !StoryHost.installed { NSApp.activate() }
         panel.makeKeyAndOrderFront(nil)
     }
@@ -149,23 +134,18 @@ package enum LinkPanel {
         allowsReady = false
     }
 
-    /// Shows a device card (frame B, `DeviceCardPanel`), answered once.
     package static func showDeviceCard(_ info: DeviceCardInfo, answer: @escaping (Bool) -> Void) {
         DeviceCardPanel.show(info, answer: answer)
     }
 
-    package static func closeDeviceCard() { DeviceCardPanel.close() }
+    static func closeDeviceCard() { DeviceCardPanel.close() }
 
-    /// The device stopped waiting before an answer: the card says so, then closes.
     package static func deviceStoppedWaiting() { DeviceCardPanel.stopWaiting() }
 
-    /// A device card is up.
-    package static var deviceCardOpen: Bool { DeviceCardPanel.isOpen }
+    static var deviceCardOpen: Bool { DeviceCardPanel.isOpen }
 
-    /// The open card's Allows take a press: its moment has passed since the card was drawn.
     package fileprivate(set) static var allowsReady = false
 
-    /// The card is up.
     package static var cardOpen: Bool { card != nil }
 
     static func toggleMarkPopup(_ mark: LinkMark, under rect: CGRect) {
@@ -175,7 +155,6 @@ package enum LinkPanel {
         }
         let panel = makePanel(LinkMarkPopup(mark: mark) { closePopup() }, closesOnResign: true)
         if let window = anchorWindow {
-            // `rect` is in the window's content, top-left origin.
             let top = window.frame.maxY - (window.frame.height - window.contentLayoutRect.height) - rect.maxY
             let point = NSPoint(x: window.frame.minX + rect.maxX - panel.frame.width, y: window.frame.minY + top - panel.frame.height)
             panel.setFrameOrigin(NSPoint(x: point.x, y: min(point.y, window.frame.maxY - panel.frame.height)))
@@ -198,17 +177,12 @@ package enum LinkPanel {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.level = .floating
-        // A panel hides while its app isn't frontmost by default: the card stays up until it's
-        // answered, so a click elsewhere can't leave a ring waiting unseen (and a storyline host
-        // that isn't frontmost still finds it). The popup closes on losing keys anyway.
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.contentView = host
         return panel
     }
 
-    /// A borderless panel that takes keys (the card's Return and Esc), and the popup's that
-    /// closes when it loses them.
     private final class KeyPanel: NSPanel {
         var closesOnResign = false
         override var canBecomeKey: Bool { true }

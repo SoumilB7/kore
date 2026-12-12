@@ -25,8 +25,6 @@ struct TerminalTests {
     private func send(_ text: String, to shell: TerminalShell) {
         shell.view.process.send(data: Array(text.utf8)[...])
     }
-    /// As soon as `check` holds; the bound only ends a wait that never would (5 s ran out on a
-    /// busy Mac).
     private func until(_ check: () -> Bool, seconds: Double = 30) async -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
@@ -44,7 +42,6 @@ struct TerminalTests {
         defer { shell.close(immediately: true) }
         shell.start()
         #expect(shell.child?.alive == true)
-        // Receipts avoid matching paths through a terminal's soft-wrapped screen rows.
         send("pwd -P > cwd; test -t 0 && printf yes > tty-result\n", to: shell)
         #expect(await until {
             guard let cwd = try? String(contentsOf: folder.appendingPathComponent("cwd"), encoding: .utf8) else { return false }
@@ -69,9 +66,6 @@ struct TerminalTests {
         shell.start()
         defer { shell.close(immediately: true) }
         send("sleep 30\n", to: shell)
-        // The job owns the terminal (its group is the foreground one): a ⌃C sent sooner, while
-        // zsh had put the line editor away but not yet handed the terminal over, reached zsh
-        // itself on a busy Mac, and `sleep` ran on.
         #expect(await until {
             shell.child?.hasForegroundWork(terminal: shell.view.process.childfd) == true && (shell.child?.descendants().count ?? 0) > 0
         })
@@ -96,7 +90,6 @@ struct TerminalTests {
         #expect(await until { text(shell).contains("second line") && text(shell).contains("ready>") })
         #expect(!FileManager.default.fileExists(atPath: marker.path))
         #expect(!FileManager.default.fileExists(atPath: control.path))
-        // The installed draft contains real newline(s) yet neither line ran at startup.
         send("\r", to: shell)
         #expect(await until { FileManager.default.fileExists(atPath: marker.path) })
         #expect(try String(contentsOf: marker, encoding: .utf8) == "safe")
@@ -223,8 +216,6 @@ struct TerminalTests {
         panel.shutdown()
     }
 
-    /// A command's whole output, opened while it runs: every line so far, then only new lines
-    /// appended (never cleared and fed again), its end line once it ends.
     @Test(arguments: [false, true])
     func aRunningCommandShowsAllItsOutputAndOnlyAppends(stream: Bool) async throws {
         let folder = try temporary()
@@ -252,7 +243,7 @@ struct TerminalTests {
         for start in stride(from: 250, to: 500, by: 50) {
             try write(lines[start..<(start + 50)])
             await entry.refreshOutput()
-            await entry.refreshOutput()  // nothing new: nothing drawn again
+            await entry.refreshOutput()
         }
         chat.commands.apply(.commandEnded(id: "big", .completed, at: .now))
         await entry.refreshOutput()
@@ -263,8 +254,6 @@ struct TerminalTests {
         #expect(!entry.waiting)
     }
 
-    /// A running command gone quiet: its one-second ticks (300 here, 3,600 an hour) redraw
-    /// nothing, feed nothing, tell no view anything, and cost well under a millisecond each.
     @Test(arguments: [false, true])
     func aQuietTailForAnHourCostsAlmostNothing(stream: Bool) async throws {
         let folder = try temporary()
@@ -285,17 +274,18 @@ struct TerminalTests {
         let before = String(decoding: entry.view.getBufferAsData(kind: .normal), as: UTF8.self)
         let told = Told()
         withObservationTracking { _ = (entry.waiting, entry.truncated, entry.outputAvailable) } onChange: { told.set() }
-        let cpu = { () -> Double in
-            var usage = rusage()
-            getrusage(RUSAGE_SELF, &usage)
-            return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
-        }
-        let start = cpu()
         for _ in 0..<300 { await entry.refreshOutput() }
-        let perTick = (cpu() - start) / 300
-        print("quiet tail (\(stream ? "stream" : "file")): \(String(format: "%.1f", perTick * 1e6)) µs CPU per 1 s tick")
         #expect(entry.resets == 1 && !told.value)
         #expect(String(decoding: entry.view.getBufferAsData(kind: .normal), as: UTF8.self) == before)
+        var follower = OutputFollower(maxBytes: Layout.Terminal.historyBytes)
+        func step() -> OutputFollower.Step? { stream ? chat.commands.followStream("q", &follower) : follower.read(file) }
+        _ = step()
+        var quiet = true
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        for _ in 0..<300 where step() != OutputFollower.Step.none { quiet = false }
+        let perTick = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9 / 300
+        print("quiet tail (\(stream ? "stream" : "file")): \(String(format: "%.1f", perTick * 1e6)) µs CPU per 1 s tick")
+        #expect(quiet)
         #expect(perTick < 0.001)
     }
 
@@ -400,7 +390,6 @@ struct TerminalTests {
         #expect(Layout.Terminal.fitting(240, available: 400, maximized: true) == 280)
     }
 
-    /// A shell somewhere else (a box's): the panel names, shows and closes it as its own.
     @MainActor private final class Elsewhere: NSObject, TerminalSession {
         let id = UUID()
         var title = "bash"
@@ -446,9 +435,6 @@ struct TerminalTests {
         #expect(box.boxPath(URL(fileURLWithPath: "/Users/someone/elsewhere")) == "/home/me/app")
     }
 
-    /// A terminal's shell never holds an agent credential (Edge Cases, 2026-12-04): Kore opened
-    /// from a chat's shell inherits that chat's pass, and the shell (or an npm script in it)
-    /// would pass as the chat's agent at its Arsenal tier.
     @Test func aTerminalsShellHoldsNoAgentCredential() {
         let folder = FileManager.default.temporaryDirectory
         var inherited = environment(folder)
@@ -462,7 +448,6 @@ struct TerminalTests {
     }
 }
 
-/// Set once an observed value says it changed.
 private final class Told: @unchecked Sendable {
     private let lock = NSLock()
     private var told = false

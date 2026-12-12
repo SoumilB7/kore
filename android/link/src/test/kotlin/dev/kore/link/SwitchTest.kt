@@ -20,10 +20,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
-/**
- * Starts and stops in turn, on real threads: a blocking stop that lands after a newer start must
- * not leave the tailnet off while the app thinks it's on. Latches, not sleeps.
- */
 class SwitchTest {
     private val pool = Executors.newFixedThreadPool(4)
     private val io = pool.asCoroutineDispatcher()
@@ -32,7 +28,6 @@ class SwitchTest {
 
     private companion object { const val WAIT = 60L }
 
-    /** A tailnet whose stop blocks until [release]; it records what ran, in order. */
     private class Slow : Tailnet {
         val log: MutableList<String> = Collections.synchronizedList(mutableListOf())
         @Volatile var on = false
@@ -61,8 +56,6 @@ class SwitchTest {
         override fun logout() { on = false; log += "logout" }
     }
 
-    // Latches open as soon as the other thread gets there; the bound only ends a test that hangs,
-    // so it's generous: a gate's busy machine can keep a pool thread waiting for seconds.
     private fun CountDownLatch.sure() = check(await(WAIT, TimeUnit.SECONDS)) { "timed out" }
 
     @Test fun aStopThatLandsAfterANewerStartIsUndone() = runBlocking {
@@ -71,7 +64,6 @@ class SwitchTest {
         sw.set(true)
         val stop = launch(io) { sw.set(false) }
         t.stopping.sure()
-        // Back on screen while the stop still blocks: wanted up.
         val again = async(io, CoroutineStart.UNDISPATCHED) { sw.set(true) }
         t.release.countDown()
         stop.join()
@@ -87,12 +79,10 @@ class SwitchTest {
         repeat(50) { i ->
             val jobs = (0 until 8).map { k -> launch(io) { sw.set((i + k) % 2 == 0) } }
             jobs.forEach { it.join() }
-            // Whatever order they ran in, the switch's idea matches the tailnet's.
             assertEquals("round $i", t.on, sw.up)
             sw.set(i % 2 == 1)
             assertEquals("round $i", i % 2 == 1, t.on)
         }
-        // Never two starts or two stops in a row: each ran in turn.
         val runs = t.log.filter { it != "stopped" }
         assertTrue(runs.zipWithNext().none { (a, b) -> a == b })
     }

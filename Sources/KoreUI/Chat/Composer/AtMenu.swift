@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// The @ menu: what matches the typed "@word", grouped by kind, the slash menu's look and keys
-/// (↑↓ move, Return/Tab accept, handled by the composer). One highlight: the pointer moves the
-/// selection, as in a menu.
 struct AtMenu: View {
     let items: [AtItem]
     let selected: Int
@@ -19,7 +16,6 @@ struct AtMenu: View {
                                 .font(TextStyle.caption)
                                 .foregroundStyle(Theme.tertiary)
                                 .padding(.horizontal, Space.md)
-                                // The first a card's top inset (Space.md, with the list's own).
                                 .padding(.top, index == 0 ? Space.xs : Space.sm)
                         }
                         Button { accept(item) } label: { row(item, lit: index == selected) }
@@ -37,7 +33,6 @@ struct AtMenu: View {
         .fixedSize(horizontal: false, vertical: true)
         .panel(.panel)
         .cornerMarks(Theme.cornerOption)
-        // As wide as the composer's other popups, at its leading edge (the composer aligns it).
         .frame(maxWidth: Size.usagePopupMax)
     }
 

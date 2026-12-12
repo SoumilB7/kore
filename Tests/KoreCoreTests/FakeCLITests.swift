@@ -3,11 +3,8 @@ import Testing
 
 @testable import KoreCore
 
-/// Sessions run end to end against `kore-fake-cli` playing recorded cassettes
-/// (`Tests/Fixtures/cassettes`): no model, no network.
 @Suite("the fake CLI plays recorded sessions", .serialized)
 struct FakeCLITests {
-    /// `kore-fake-cli`, built beside the test bundle (a test dependency).
     private static let fake: URL? = {
         let url = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appendingPathComponent("kore-fake-cli")
         return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
@@ -18,7 +15,6 @@ struct FakeCLITests {
     private static let cassettes = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("Fixtures/cassettes")
 
-    /// A scratch folder to run in, and `kore-fake-cli` standing in for `cli` with `cassette`.
     private func standIn(_ cli: String, _ cassette: String) throws -> URL {
         let fake = try #require(Self.fake, "kore-fake-cli isn't built beside the tests")
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("fake-cli-\(UUID().uuidString)")
@@ -64,8 +60,6 @@ struct FakeCLITests {
     @Test func playsAClaudeToolTurn() async throws {
         let work = try standIn("claude", "claude-bash-turn.jsonl")
         defer { done(work) }
-        // Kore's `initialize` request id is new each run: the reply only arrives if the player
-        // put this run's id in place of the recorded one.
         let session = try await ClaudeSession.start(.init(cwd: work, model: "haiku"))
         try await session.send("Run the shell command echo hi with the Bash tool, then reply with just: done.")
         var kinds: [String] = []
@@ -91,16 +85,13 @@ struct FakeCLITests {
         #expect(kinds == ["sessionStarted cwd", "tool Bash", "result hi false", "text done", "turnCompleted"])
     }
 
-    /// A thread opened on a model the account can't use, moved to the fallback (`setModel`, as
-    /// the chat does) with no turn since: the compaction runs on the fallback. Codex only takes a
-    /// model with a turn, or as the thread loads, so it's unloaded and resumed on it first.
+    // Codex applies a thread's model only with a turn or as the thread loads; unload and resume to switch.
     @Test func compactsOnTheModelTheChatMovedTo() async throws {
         let work = try standIn("codex", "codex-compact-fallback.jsonl")
         defer { done(work) }
         let session = try await CodexSession.start(.init(cwd: work, model: "gpt-6.1-sol"))
         #expect(await session.threadModel == "gpt-6.1-sol")
         await session.setModel("gpt-6-luna")
-        // Before its first turn, a thread is in memory only: unloading it would lose it.
         await #expect(throws: CodexAppServer.Failure.self) { try await session.compact() }
         let rollout = try #require(await session.rolloutPath)
         FileManager.default.createFile(atPath: rollout, contents: Data())

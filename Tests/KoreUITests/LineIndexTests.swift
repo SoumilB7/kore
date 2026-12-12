@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// The editor's line starts, updated per edit, must equal a full scan after any edit:
-/// `\r\n` joined or split at an edit's edges, U+2028 / U+2029 breaks.
 @Suite("Line index")
 struct LineIndexTests {
     private static let pieces = ["a", "bc", "\n", "\r", "\r\n", "\u{2028}", "\u{2029}", "xyz", "é", "🙂"]
@@ -42,7 +40,6 @@ struct LineIndexTests {
         #expect(lines.line(at: 5) == 1)
     }
 
-    /// Typing `\n` after a `\r` joins them into one break; deleting the `\n` splits them again.
     @Test func crlfJoinsAndSplitsAtTheEdge() {
         let string = NSMutableString(string: "a\rb")
         let lines = LineIndex()

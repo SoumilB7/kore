@@ -3,17 +3,13 @@ import Testing
 
 @testable import KoreNet
 
-/// What a pipe may run on a box (phase 18 §1 "Bulk"): rsync's `--server` in the forms both
-/// clients send (spike 0f), every refusal the plan names, and words a shell would expand.
 @Suite("Pipe argv")
 struct PipeArgvTests {
-    /// As openrsync sends them (spike 0c's argv.log), paths quoted as `SyncBox.spec` quotes them.
     @Test(arguments: [
         ["rsync", "--server", "-g", "-l", "-o", "-p", "-D", "-r", "-t", "--dirs", ".", "'/home/u/small/'"],
         ["rsync", "--server", "--sender", "-g", "-l", "-o", "-p", "-D", "-r", "-t", "--dirs", ".", "/home/u/r/"],
         ["rsync", "--server", "--sender", "-g", "-l", "-o", "-p", "-D", "-t", "--relative", "--dirs", "--files-from=-", "--from0", ".", "/home/u/r/"],
         ["rsync", "--server", "--delete-before", "-c", "-l", "--partial", "-p", "-r", "-t", "-z", "--dirs", ".", "/home/u/small/"],
-        // rsync 3: one cluster, its capability letters after `e.` (an `s` there is not -s).
         ["rsync", "--server", "-logDtpre.iLsfxCIvu", "--timeout=60", "--partial", ".", "/home/u/My\\ Code/"],
         ["rsync", "--server", "--sender", "-logDtprze.iLsfxCIvu", ".", "'/home/u/it'\\''s/'"],
     ])
@@ -30,7 +26,6 @@ struct PipeArgvTests {
         #expect(try PipeArgv.parse(["rsync", "--server", "-r", ".", "'/home/u/it'\\''s'"]).paths == ["/home/u/it's"])
     }
 
-    /// Each refused, and why.
     @Test(arguments: [
         (["sh", "-c", "id"], PipeArgv.Refusal.notRsync),
         (["rsync", "-r", ".", "/home/u"], .notServer),
@@ -67,8 +62,6 @@ struct PipeArgvTests {
         #expect(throws: why) { try PipeArgv.parse(words) }
     }
 
-    /// The far end's command: the client's options, then the forced ones (rsync takes the last
-    /// word), a timeout of its own unless the client gave one, `.`, the resolved paths.
     @Test func theCommandRunsWithTheForcedOptions() throws {
         let argv = try PipeArgv.parse(["rsync", "--server", "--sender", "-r", ".", "/x"])
         #expect(argv.command(rsync: "/usr/bin/rsync", paths: ["/home/u/x"]) == [

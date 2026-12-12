@@ -6,10 +6,7 @@ import Testing
 
 @testable import KoreLink
 
-/// In `MacNetTests`' suite: its rigs share `NetAudit.watch`, so they run one at a time.
 extension MacNetTests {
-    /// Takes the challenge on a fresh connection from `address` as node `key`, then sends its
-    /// first byte after the window. Whether it was admitted, as the listener would.
     private func slow(_ rig: MacRig, _ address: String, key: String) async throws -> Bool {
         guard rig.net.limiter.admit(address) else { return false }
         let (raw, mac) = try Sockets.pair()
@@ -38,7 +35,6 @@ extension MacNetTests {
         return true
     }
 
-    /// Whether the Mac sent `fd` its challenge (else closed it unread).
     private func challenged(_ fd: Int32) async -> Bool {
         Sockets.setNonBlocking(fd)
         let end = ContinuousClock.now + .seconds(5)
@@ -55,18 +51,12 @@ extension MacNetTests {
         return false
     }
 
-    /// The Mac's listener: a phone proven spends none of its address's three pre-auth
-    /// connections a minute (a phone on mobile data reconnects at each network change), and its
-    /// own node too slow for the window gets that back once a minute: three slow tries, then it
-    /// gets in. Once only: a fourth timeout spends its slot. A node the book doesn't hold gets
-    /// nothing back.
     @Test func aSlowPhoneGetsInWithinItsMinute() async throws {
         let rig = try MacRig()
         defer { rig.finish() }
         let pixel = Phone()
         try rig.allow(pixel)
         for i in 0..<5 {
-            // As the listener admits it.
             #expect(rig.net.limiter.admit(pixel.address), "link \(i + 1) turned away")
             let phone = try rig.dial(pixel)
             await phone.next("snapshot")
@@ -84,7 +74,6 @@ extension MacNetTests {
         #expect(admitted == 3)
     }
 
-    /// A paused phone gets nothing back: its timeouts spend its three.
     @Test func aPausedPhoneGetsNothingBack() async throws {
         let rig = try MacRig()
         defer { rig.finish() }
@@ -95,9 +84,6 @@ extension MacNetTests {
         #expect(admitted == 3)
     }
 
-    /// One phone the book holds (stolen, not yet removed) holds at most two handshakes open at
-    /// once, from an address or its node: it can't fill the Mac's sixteen, and every other device
-    /// gets in (Edge Cases NG-1, 2026-12-06).
     @Test func oneKnownPhoneCantHoldEveryHandshake() async throws {
         let rig = try MacRig()
         defer { rig.finish() }
@@ -107,7 +93,6 @@ extension MacNetTests {
         try rig.allow(other)
         var silent: [Int32] = []
         defer { for fd in silent { Sockets.closeFD(fd) } }
-        /// A connection from `address` as `pixel`'s node that never speaks: whether it was challenged.
         func hold(_ address: String) async throws -> Bool {
             let (raw, mac) = try Sockets.pair()
             silent.append(raw)
@@ -118,9 +103,7 @@ extension MacNetTests {
         for _ in 0..<4 { if try await hold(pixel.address) { held += 1 } }
         #expect(held == PreAuthLimiter.atOnce)
         #expect(rig.net.handshaking == PreAuthLimiter.atOnce)
-        // Its node from its other address: held to the same two.
         #expect(try await hold("fd7a:115c:a1e0::9") == false)
-        // Another phone, while those two are held: in.
         let phone = try rig.dial(other)
         await phone.next("snapshot")
         phone.close("quit")

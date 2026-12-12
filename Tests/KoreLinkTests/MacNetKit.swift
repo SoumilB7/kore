@@ -10,7 +10,6 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// A tailnet that answers from what a test set: no LocalAPI, no sockets, no network.
 final class StubTailnet: Tailnet {
     let state = Mutex<(status: TailnetStatus, whois: [String: TailnetWhoIs], listens: Int)>((StubTailnet.status(), [:], 0))
 
@@ -25,7 +24,6 @@ final class StubTailnet: Tailnet {
         return who
     }
     func events() -> AsyncStream<TailnetEvent> { AsyncStream { $0.finish() } }
-    /// Counted; nothing bound (a test hands connections to `MacNet.greet` itself).
     func listen(port: UInt16) throws -> [TailnetListenSocket] {
         state.withLock { $0.listens += 1 }
         return []
@@ -45,7 +43,6 @@ final class StubTailnet: Tailnet {
     }
 }
 
-/// KoreNet on a test Mac: its book in a scratch folder, its identity in memory.
 @MainActor
 final class StubMacHost: MacNetHost {
     var tailnet: (any Tailnet)?
@@ -55,7 +52,6 @@ final class StubMacHost: MacNetHost {
     nonisolated let key = SoftwareIdentity()
     let suite = "macnet-\(UUID().uuidString)"
     let directory: NodeDirectory
-    /// The IPN bus holds asked for, by key.
     var holds: [String: Bool] = [:]
 
     init(folder: URL, tailnet: (any Tailnet)?) {
@@ -74,7 +70,6 @@ final class StubMacHost: MacNetHost {
     }
 }
 
-/// A phone's keys.
 struct Phone {
     var id = UUID()
     var name = "Pixel 9"
@@ -84,7 +79,6 @@ struct Phone {
     var address = "100.64.0.9"
 }
 
-/// Timers a test fires by hand.
 @MainActor
 final class HandTimers {
     private var due: [(at: TimeInterval, work: @MainActor () -> Void, live: Bool)] = []
@@ -99,7 +93,6 @@ final class HandTimers {
         }
     }
 
-    /// Moves time on, running what came due.
     func advance(_ seconds: TimeInterval) {
         now += seconds
         for index in due.indices where due[index].live && due[index].at <= now {
@@ -109,14 +102,13 @@ final class HandTimers {
     }
 }
 
-/// A Mac serving phones over socketpairs: `MacNet` with a stub tailnet, its own feed, cards
-/// answered by hand, timers turned by hand, audit lines kept.
 @MainActor
 final class MacRig {
     let folder: URL
     let tailnet = StubTailnet()
     let host: StubMacHost
-    let feed = LinkFeed(source: CountingSource(), taps: false)
+    let source: CountingSource
+    let feed: LinkFeed
     let asks = DeviceAsks()
     let net: MacNet
     let clock = TurnedClock()
@@ -125,7 +117,6 @@ final class MacRig {
     var pushed: [[DeviceRecord]] = []
     var audits: [String] = []
     private var auditWatch: UUID?
-    /// Cards as they're shown, cards taken away, audit lines, and the net's changes.
     let cards = Feed<String>()
     let dismissed = Feed<Int>()
     let audited = Feed<String>()
@@ -133,6 +124,9 @@ final class MacRig {
 
     init() throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("macnet-\(UUID().uuidString)", isDirectory: true)
+        let source = CountingSource()
+        self.source = source
+        feed = LinkFeed(source: source, taps: false)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         host = StubMacHost(folder: folder, tailnet: tailnet)
         asks.schedule = timers.schedule
@@ -163,21 +157,17 @@ final class MacRig {
 
     func audits(_ event: String) -> [String] { audits.filter { $0.hasPrefix(event + " ") || $0 == event } }
 
-    /// The next audit line of `event`.
     @discardableResult
     func audit(_ event: String) async -> String { await audited.next { $0.hasPrefix(event + " ") || $0 == event } }
 
-    /// The next change of the net named `what`.
     func change(_ what: String) async { await changes.next { $0 == what } }
 
-    /// The Mac as a phone pins it.
     var macRecord: DeviceRecord {
         DeviceRecord(
             id: host.device, name: "MacBook", kind: .mac, abilities: [.read, .ask, .run], owner: true, identityKey: host.key.publicKey,
             nodeKeys: ["nodekey:mac"], userId: 7, fqdn: "macbook.tail.ts.net.", added: Date(timeIntervalSince1970: 0))
     }
 
-    /// The phone's record as an Allow would keep it.
     func record(_ phone: Phone, paused: Bool = false) -> DeviceRecord {
         var record = DeviceRecord(
             id: phone.id, name: phone.name, kind: .phone, abilities: [.read, .ask], identityKey: phone.key.publicKey, nodeKeys: [phone.nodeKey],
@@ -191,9 +181,7 @@ final class MacRig {
         try host.book.update { $0.append(made) }
     }
 
-    /// The phone dials: the Mac's half goes to `MacNet.greet` as an accepted connection would;
-    /// the phone's half runs on its own queue, fed by its socket.
-    func dial(_ phone: Phone, whois: TailnetWhoIs? = nil, enroll: Bool = false, resume: NetControl.Resume? = nil) throws -> LiveEnd {
+    func dial(_ phone: Phone, whois: TailnetWhoIs? = nil, enroll: Bool = false, resume: NetControl.Resume? = nil, linkCaps: [String]? = nil) throws -> LiveEnd {
         let (a, b) = try Sockets.pair()
         let book = DeviceBook(url: folder.appendingPathComponent("phone-\(phone.id.uuidString)-\(UUID().uuidString)/devices.json"))
         try book.update { $0 = [macRecord] }
@@ -202,6 +190,7 @@ final class MacRig {
             local: local, route: .tailnet, peer: NetPeerFacts(nodeKey: "nodekey:mac", userId: 7), book: book, server: host.device, service: "link",
             resume: resume)
         if enroll { setup.enroll = .init(name: phone.name, model: phone.name, kind: .phone, identityKey: phone.key.publicKey, raiseKey: phone.raise.publicKey) }
+        setup.linkCaps = linkCaps
         let end = LiveEnd(NetSession(fd: a, role: .client(setup), clock: clock.function))
         net.greet(b, remote: phone.address, whois: whois ?? StubTailnet.who(key: phone.nodeKey))
         return end

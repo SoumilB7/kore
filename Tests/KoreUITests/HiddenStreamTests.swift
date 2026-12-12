@@ -1,13 +1,11 @@
 import AppKit
 import Foundation
 @testable import src
+import KoreModel
 import Testing
 
 @testable import KoreUI
 
-/// A chat nobody sees builds no rows while it streams; what other views read of it (its agents)
-/// still follows, and as it shows again its rows are built once, the same as if it had shown all
-/// along.
 @MainActor
 @Suite("Transcript: an unseen chat builds its rows as it shows")
 struct HiddenStreamTests {
@@ -15,12 +13,10 @@ struct HiddenStreamTests {
         store.sections.map { .init(id: $0.id, header: $0.header, headerOpen: $0.headerOpen, items: $0.items) }
     }
 
-    /// Every section built from scratch: what showing it all along would have built.
     private func fromScratch(_ store: TranscriptStore) -> [TranscriptStore.Section] {
         store.sectionsFromScratch().map { .init(id: $0.id, header: $0.header, headerOpen: $0.headerOpen, items: $0.items) }
     }
 
-    /// Whether a scheduled draw built any rows.
     private func drawBuilds(_ store: TranscriptStore) -> Bool {
         let before = store.sections.map(ObjectIdentifier.init)
         let tail = store.tail
@@ -94,8 +90,6 @@ struct HiddenStreamTests {
         #expect(shown(store) == fromScratch(store))
     }
 
-    /// One window switches away from a chat another window (or a split, or a tile) still shows:
-    /// marked hidden by the first, it still draws for the second.
     @Test func hiddenByOneWindowItStillDrawsForTheOneShowingIt() throws {
         let events = try Recorded.events(Recorded.codex[0])
         let store = TranscriptStore()
@@ -107,8 +101,6 @@ struct HiddenStreamTests {
         #expect(shown(store) == fromScratch(store))
     }
 
-    /// Its view left it "seen" in a window that is off screen (one never ordered in here): the
-    /// view's flags aren't trusted, the window's own state is, and a window showing it wins.
     @Test func shownInAWindowOffScreenItBuildsNoRows() throws {
         let events = try Recorded.events(Recorded.claude[0])
         let store = TranscriptStore()

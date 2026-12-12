@@ -3,14 +3,10 @@ import HostClient
 import LinkProtocol
 import Testing
 
-/// The Boxes view's side of running a box: why a link failed, setting a box up over (stand-in)
-/// ssh, the version check, and removing a box.
 @MainActor
 @Suite(.serialized)
 struct BoxOpsTests {
     private func defaults() throws -> UserDefaults { try #require(UserDefaults(suiteName: "boxops-\(UUID().uuidString)")) }
-
-    // MARK: Why a box didn't link
 
     @Test func eachEndOfALinkNamesItsCause() {
         func status(_ reason: String?, _ phase: HostConnection.Phase = .offline) -> BoxList.Status {
@@ -27,7 +23,6 @@ struct BoxOpsTests {
         #expect(status(nil, .refused(.auth)) == .noGrant)
         #expect(status(nil, .refused(.version)) == .stale)
         #expect(status(nil, .refused(.replaced)) == .unreachable("Another Kore here holds mybox", nil))
-        // Without ssh's status (a transport that doesn't say), its words.
         #expect(status("zsh: command not found: kore-host") == .notSetUp)
         #expect(status(nil) == .unreachable("Can't reach mybox", .tryAgain))
         #expect(SSHTransport.exit(of: "exit 3: kore-host isn't running")?.status == 3)
@@ -64,11 +59,8 @@ struct BoxOpsTests {
         #expect(HostWire.older(welcome(now, "0.2.2"), mine: "0.2.3"))
         #expect(HostWire.older(welcome(now, "0.1"), mine: "0.2.3"))
         #expect(!HostWire.older(welcome(now, "0.3.0"), mine: "0.2.3"))
-        // A dev build has no version: the link alone.
         #expect(!HostWire.older(welcome(now, "0.0.1"), mine: nil))
     }
-
-    // MARK: Setting a box up
 
     @Test func setUpChecksCopiesProvesInstallsAndGrantsOverSSH() async throws {
         let fake = try FakeSSH()
@@ -89,7 +81,6 @@ struct BoxOpsTests {
         ])
         #expect(done.machine.koreHost == "kore-host 0.2.3 (link 1.4)")
         #expect(done.warning == nil)
-        // The unpacked binary was a temp file: gone.
         #expect(!FileManager.default.fileExists(atPath: fake.root.appendingPathComponent("kore-host-linux-x86_64").path))
     }
 
@@ -103,7 +94,6 @@ struct BoxOpsTests {
             try await BoxSetup(alias: "b", grant: "mac", shell: fake.shell, binary: fake.binary()).run(allow: false) { steps.add($0) }
             #expect(try String(contentsOf: fake.box.appendingPathComponent("copied"), encoding: .utf8) == "binary for \(platform)")
             #expect(steps.all.contains("Starting kore-host (\(service))…"))
-            // Update grants nothing.
             #expect(!fake.calls.contains { $0.contains(" allow ") })
         }
     }
@@ -120,7 +110,6 @@ struct BoxOpsTests {
     @Test func aBinaryThatDoesntRunThereIsRemovedAndTheOldOneKept() async throws {
         let fake = try FakeSSH()
         defer { fake.finish() }
-        // The copied binary's check prints nothing (an exec format error says so on stderr).
         try Data("#!/bin/sh\nexit 0\n".utf8).write(to: fake.root.appendingPathComponent("noop"))
         let shell = BoxShell(ssh: fake.shell.ssh, scp: fake.shell.scp)
         let setup = BoxSetup(alias: "mybox", grant: "mac", shell: shell) { _ in
@@ -128,7 +117,6 @@ struct BoxOpsTests {
             try Data("x".utf8).write(to: file)
             return (file, false)
         }
-        // A check that answers but isn't kore-host.
         let script = try String(contentsOf: fake.root.appendingPathComponent("ssh"), encoding: .utf8)
             .replacingOccurrences(of: "echo 'kore-host 0.2.3 (link 1.4)'", with: "echo 'cannot execute binary file: Exec format error'")
         try Data(script.utf8).write(to: fake.root.appendingPathComponent("ssh"))
@@ -150,7 +138,6 @@ struct BoxOpsTests {
         await #expect(throws: BoxSetup.Failure(message: "me@10.0.0.5:2222 needs a key · ssh-copy-id -p 2222 me@10.0.0.5", fix: .copy("ssh-copy-id -p 2222 me@10.0.0.5"))) {
             try await BoxSetup(alias: "me@10.0.0.5:2222", grant: "mac", shell: key.shell, binary: key.binary()).detect()
         }
-        // A typed destination: the user and port as options, the host one word after `--`.
         #expect(key.calls == ["ssh -o User=me -o Port=2222 10.0.0.5 sh -s: # kore: detect"])
         let changed = BoxSetup.sshFailure("mybox", "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.")
         #expect(changed == BoxSetup.Failure(message: "This could be an attack: mybox's host key changed, so Kore won't trust it · check with the box, then ssh-keygen -R mybox", fix: .copy("ssh-keygen -R mybox")))
@@ -185,13 +172,10 @@ struct BoxOpsTests {
         #expect(grants.last == BoxSetup.macGrantName())
         #expect(BoxSetup.macGrantName() != "laptop")
         #expect(fake.calls.contains("ssh mybox .local/bin/kore-host allow '\(BoxSetup.macGrantName())' --control full"))
-        // The machine is kept for the next run.
         #expect(BoxMachine.cached("mybox", root: fake.root.appendingPathComponent("cache"))?.platform == "linux-x86_64")
         #expect(BoxList(defaults: defaults, hosts: { [] }, cacheRoot: fake.root.appendingPathComponent("cache")).box("mybox")?.machine?.system == .linux)
     }
 
-    /// A probe while set-up runs its steps (the Welcome showing the box, Devices opening) leaves
-    /// the step's line as it is: no "Connecting…" between steps. Open Folder… waits for Ready.
     @Test func aProbeDuringSetUpLeavesTheStepsLineAlone() async throws {
         @MainActor final class Seen {
             var list: BoxList?
@@ -240,10 +224,8 @@ struct BoxOpsTests {
         #expect(BoxBinary.arch(uname: "Darwin arm64") == nil)
         #expect(BoxBinary.arch(uname: "Linux riscv64") == nil)
         #expect(BoxBinary.here.hasPrefix("macos-"))
-        // `xz` made this; Kore reads it without the xz command.
         let packed = try #require(Data(base64Encoded: "/Td6WFoAAATm1rRGBMATDyEBFgAAAAAAAAAAAG75/+kBAA5rb3JlLWhvc3QgdGVzdAoAAD0k29I+59IvAAEvD9eQJaIftvN9AQAAAAAEWVo="))
         #expect(String(decoding: try BoxBinary.unxz(packed), as: UTF8.self) == "kore-host test\n")
-        // A development build named by the default.
         let defaults = try defaults()
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("boxbin-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -256,10 +238,6 @@ struct BoxOpsTests {
         #expect(try String(contentsOf: local.url, encoding: .utf8) == "kore-host test\n")
     }
 
-    // MARK: A real box, on purpose only
-
-    /// `KORE_BOX_PROBE=<alias>` (and `KORE_BOX_COMMAND=<kore-host's path there>`): what each failure
-    /// reads as against a real box, through real ssh. Grants and installs nothing there.
     nonisolated static let realBox = ProcessInfo.processInfo.environment["KORE_BOX_PROBE"]
 
     @Test(.enabled(if: realBox != nil)) func aRealBoxsFailuresAreToldApart() async throws {
@@ -280,13 +258,10 @@ struct BoxOpsTests {
         #expect(try await probe("kore-ops-no-such-host.invalid", command) == .unreachable("Can't find kore-ops-no-such-host.invalid · check the name", .tryAgain))
     }
 
-    // MARK: The list
-
     @Test func removingABoxForgetsItHereOnly() throws {
         let defaults = try defaults()
         let root = Fixture.scratch()
         defer { try? FileManager.default.removeItem(at: root) }
-        // Boxes listed before this Mac named its grant keep the one they were set up with.
         defaults.set(["removedbox"], forKey: "boxHosts")
         let list = BoxList(defaults: defaults, hosts: { [] }, cacheRoot: root)
         #expect(BoxSetup.grant(for: "removedbox", defaults: defaults) == "laptop")
@@ -307,7 +282,6 @@ struct BoxOpsTests {
     }
 }
 
-/// Lines gathered as they're said.
 @MainActor
 final class Steps {
     private(set) var all: [String] = []

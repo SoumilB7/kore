@@ -4,20 +4,14 @@ import Synchronization
 import Tailnet
 import Testing
 
-/// Kore's own `kore-tailnet` ended by itself while KoreNet was on (2026-12-04: a SIGTERM; Kore
-/// 0.3.11 never started it again, so no phone reached the Mac and a box's link went SSH →
-/// KoreNet → SSH every 30 s). Started again on a virtual clock, said in Devices when it keeps
-/// stopping, and no link moves to KoreNet while it's gone.
 @MainActor
 @Suite("korenet: Kore's own helper ends by itself", .serialized, .timeLimit(.minutes(1)))
 struct HelperRelaunchTests {
-    /// The switch's waits as asked, run when the test says.
     @MainActor
     final class Waits {
         var asked: [(seconds: TimeInterval, work: @MainActor () -> Void)] = []
         var last: TimeInterval? { asked.last?.seconds }
 
-        /// Runs the last wait of `seconds` asked for.
         func run(_ seconds: TimeInterval) {
             guard let at = asked.lastIndex(where: { $0.seconds == seconds }) else {
                 Issue.record("no wait of \(seconds)s")
@@ -63,8 +57,6 @@ struct HelperRelaunchTests {
         return Rig(net: net, settled: settled, exits: exits, calls: calls, waits: waits, root: root, own: own)
     }
 
-    /// Waits for `condition`, which no observation tells (yielding; the bound ends only a wait
-    /// that never would).
     func soon(_ what: String, _ condition: () -> Bool) async {
         let end = ContinuousClock.now + .seconds(20)
         while !condition(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(2)) }
@@ -87,12 +79,10 @@ struct HelperRelaunchTests {
             await rig.settled.next { $0 == "chose" }
             #expect(rig.net.state == .sidecar && sidecars(rig.calls) == end + 2)
         }
-        // Said in Devices: one line, with Restart.
         #expect(rig.net.facts.helperStops)
         let picture = DevicesPicture.make(
             net: rig.net.facts, macName: "MacBook", boxes: [], phones: [], addUntil: nil, refusals: [], signingIn: false, nudge: false, now: Date())
         #expect(picture.helperStops)
-        // Up a minute: its ends start over, and the line goes.
         rig.waits.run(KoreNetSwitch.helperSteady)
         #expect(!rig.net.helperKeepsStopping)
         rig.exits.fire("exit 1")
@@ -102,7 +92,6 @@ struct HelperRelaunchTests {
         #expect(rig.net.state == .off)
     }
 
-    /// The steps stop at 30 s: it's started again for as long as KoreNet is on.
     @Test func theWaitsStopGrowingAt30Seconds() async throws {
         let rig = await rig()
         defer { try? FileManager.default.removeItem(at: rig.root) }
@@ -119,7 +108,6 @@ struct HelperRelaunchTests {
         rig.net.set(false)
     }
 
-    /// Restart starts it now, its steps from the first, and the line goes.
     @Test func restartStartsItNow() async throws {
         let rig = await rig()
         defer { try? FileManager.default.removeItem(at: rig.root) }
@@ -140,8 +128,6 @@ struct HelperRelaunchTests {
         rig.net.set(false)
     }
 
-    /// A box's window opening (owner 2026-12-05): a helper waiting to start again starts now, its
-    /// steps kept; with none waiting it's nothing.
     @Test func aWindowOpeningStartsAWaitingHelperNow() async throws {
         let rig = await rig()
         defer { try? FileManager.default.removeItem(at: rig.root) }
@@ -164,7 +150,6 @@ struct HelperRelaunchTests {
         rig.net.set(false)
     }
 
-    /// Off, an end is nothing: no start, no wait.
     @Test func offAnEndStartsNothing() async throws {
         let rig = await rig()
         defer { try? FileManager.default.removeItem(at: rig.root) }
@@ -174,8 +159,6 @@ struct HelperRelaunchTests {
         #expect(rig.waits.asked.isEmpty && rig.net.state == .off && sidecars(rig.calls) == 1)
     }
 
-    /// No box link leaves SSH for KoreNet while the helper is gone, nor while the tailnet doesn't
-    /// answer; it can once it's back.
     @Test func noLinkMovesToKoreNetWhileTheHelperIsGone() async throws {
         let defaults = suite()
         let directory = NodeDirectory(defaults: defaults)
@@ -193,7 +176,6 @@ struct HelperRelaunchTests {
         let connection = HostConnection(alias: "gone-box", cache: HostCache(alias: "gone-box", root: rig.root)) { FakeHost.pair().client }
         await Observed.until { rig.net.status?.backendState == .running }
         #expect(rig.net.canDial(connection))
-        // The helper killed: nothing to move to.
         rig.exits.fire("signal 15")
         await rig.settled.next { $0 == "helper ended" }
         #expect(!rig.net.canDial(connection) && rig.net.transport(for: connection) == nil)
@@ -201,7 +183,6 @@ struct HelperRelaunchTests {
         await rig.settled.next { $0 == "chose" }
         await Observed.until { rig.net.status?.backendState == .running }
         #expect(rig.net.canDial(connection))
-        // Not answering (its socket gone, no end heard): a read says so, and links stay on SSH.
         rig.own.gone.withLock { $0 = true }
         rig.net.readStatus()
         await soon("links held on SSH") { !rig.net.canDial(connection) }
@@ -212,7 +193,6 @@ struct HelperRelaunchTests {
     }
 }
 
-/// A tailnet whose helper can be gone: its questions fail as a closed socket's do.
 final class GoneTailnet: Tailnet {
     let fake: FakeTailnet
     let gone = Mutex(false)
@@ -227,7 +207,6 @@ final class GoneTailnet: Tailnet {
     func dial(_ address: String, port: UInt16) throws -> Int32 { try check(); return try fake.dial(address, port: port) }
 }
 
-/// The helper's end as the system says it: told unless the end was ours.
 @Suite("kore-tailnet's end")
 struct HelperEndTests {
     func ended(_ script: String, planned: Bool = false) async throws -> String? {

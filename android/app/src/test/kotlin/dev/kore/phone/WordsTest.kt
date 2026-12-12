@@ -21,9 +21,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The one-line words screens show for a device's state and a refused command. */
 class WordsTest {
-    /** Allow on a risky card refused by a box that still wants the fingerprint the phone no longer gives. */
     @Test fun anAnswerRefusedForAFingerprintSaysWhereToAllowIt() {
         assertEquals("Allow this on mybox, or update kore-host there.", answerWords("denied.raiseMode", "Allowing this takes your fingerprint.", "mybox", box = true))
         assertEquals("Allow this on MacBook, or update Kore there.", answerWords("denied.raiseMode", null, "MacBook", box = false))
@@ -51,7 +49,6 @@ class WordsTest {
         assertEquals("● Signed out", stateWords(State.SignedOut).first)
     }
 
-    /** 0.3.12 (N3-1): a box no owner Mac reached for 3 days lets the phone read, and says why. */
     @Test fun aStaleBoxSaysReadOnly() {
         fun welcome(vararg caps: String) = JsonObject(mapOf("caps" to JsonArray(caps.map { JsonPrimitive(it) })))
         assertEquals(true, readOnly(welcome("tx", "box", "stale")))
@@ -98,23 +95,19 @@ class WordsTest {
         assertEquals("Not done (weird).", refusalWords("weird"))
     }
 
-    /** A device's own words win: every `invalid` used to read "Kore there doesn't take that yet". */
     @Test fun refusalsSayTheDevicesOwnWordsWhenItGivesThem() {
         assertEquals("A box doesn't do that.", refusalWords("invalid", "A box doesn't do that."))
         assertEquals("Leaving plan raises the mode; do it in Kore.", refusalWords("denied.raiseMode", "Leaving plan raises the mode; do it in Kore."))
         assertEquals("That chat isn't on the box any more.", refusalWords("gone.chat", "  That chat isn't on the box any more. "))
-        // None, or only blanks: the code's line.
         assertEquals("Kore there doesn't take that yet.", refusalWords("invalid", null))
         assertEquals("Kore there doesn't take that yet.", refusalWords("invalid", "  "))
         assertEquals("Too fast. Try again in a moment.", refusalWords("rateLimited", ""))
         assertEquals("That wasn't done.", refusalWords(null, null))
-        // An older Mac's or box's terse words: the code's line reads better.
         assertEquals("Kore there doesn't take that yet.", refusalWords("invalid", "Not taken here."))
         assertEquals("Kore there doesn't take that yet.", refusalWords("invalid", "Unknown command."))
         assertEquals("The box's kore-host needs an update for that.", refusalWords("invalid", "The box's kore-host needs an update for that."))
     }
 
-    /** The live bug's words: a box is never "asleep"; each surface tells one story. */
     @Test fun aBoxIsNeverAsleepAndEverySurfaceSaysTheSame() {
         val now = 10_000_000_000L
         val seen = now - 2 * 60_000
@@ -125,20 +118,17 @@ class WordsTest {
         assertEquals("asleep · last seen 2 min ago", awayFact(NodeMachine.AwayWhy.ASLEEP, "MacBook", "MacBook", seen, now))
     }
 
-    /** A5: taken offline names the Mac that did it, and offers nothing only the Mac can do. */
     @Test fun takenOfflineNamesTheMac() {
         assertEquals("taken offline on Mac mini", awayFact(NodeMachine.AwayWhy.OFF, "gpu", "Mac mini", null))
         assertEquals("Mac mini took this phone offline · Bring it online in Devices there" to false, awayLine(NodeMachine.AwayWhy.OFF, "gpu", "Mac mini", null))
     }
 
-    /** B1: the seconds the tailnet takes on opening read as connecting, never "off". */
     @Test fun idleWithKoreNetOnReadsAsConnecting() {
         assertEquals(State.Connecting, shownState(State.Idle, networkOn = true))
         assertEquals(State.Idle, shownState(State.Idle, networkOn = false))
         assertEquals(State.Up, shownState(State.Up, networkOn = true))
     }
 
-    /** The Arsenal mark's tier colours are the Mac's, Full included. */
     @Test fun arsenalTiersMatchTheMac() {
         assertEquals(0xFFA3C3DC.toInt(), arsenalTint("watch"))
         assertEquals(0xFF6AB1E7.toInt(), arsenalTint("own"))

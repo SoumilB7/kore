@@ -1,15 +1,8 @@
 import Foundation
 import SwiftUI
 
-/// Math in a notebook's Markdown, as Jupyter and VS Code read it: `$…$` in a line, `$$…$$` and
-/// `\begin{…}…\end{…}` as a block. Before the Markdown is parsed each formula is taken out and a
-/// token left in its place (so `_` and `*` inside it aren't emphasis); the views put the typeset
-/// formula where its token is (`MathTypeset`). Code spans and fences keep their `$`, and `\$` is
-/// a dollar.
 enum MarkdownMath {
-    /// A formula in a line: `inline`, its number, `close`.
     static let inline: Character = "\u{E000}"
-    /// A formula as its own block.
     static let display: Character = "\u{E002}"
     static let close: Character = "\u{E001}"
 
@@ -29,7 +22,6 @@ enum MarkdownMath {
         return cache
     }()
 
-    /// Whether `text` has a `$` that isn't `\$`.
     static func hasDollar(_ text: String) -> Bool {
         var escaped = false
         for c in text {
@@ -39,7 +31,6 @@ enum MarkdownMath {
         return false
     }
 
-    /// `source` with its formulas taken out (kept: a cell's text is read again on every redraw).
     static func extract(_ source: String) -> Extracted {
         guard hasDollar(source) || source.contains("\\begin{") else { return Extracted(text: source, formulas: []) }
         if let found = kept.object(forKey: source as NSString) { return found.extracted }
@@ -70,7 +61,6 @@ enum MarkdownMath {
             var k = at
             while k + needle.count <= chars.count {
                 if Array(chars[k..<(k + needle.count)]) == needle { return k }
-                // An escaped letter (`\$`) is never the start of what's looked for.
                 k += chars[k] == "\\" ? 2 : 1
             }
             return nil
@@ -81,7 +71,6 @@ enum MarkdownMath {
             if lineStart {
                 let text = line(from: i)
                 let bare = text.trimmingCharacters(in: .whitespaces)
-                // A fence's lines are copied as they are.
                 if let open = fence {
                     if bare.hasPrefix(open) { fence = nil }
                     out += text
@@ -96,7 +85,6 @@ enum MarkdownMath {
                     lineStart = false
                     continue
                 }
-                // An environment that starts a line runs to its \end.
                 if bare.hasPrefix("\\begin{"), let nameEnd = bare.firstIndex(of: "}") {
                     let name = String(bare[bare.index(bare.startIndex, offsetBy: 7)..<nameEnd])
                     let end = Array("\\end{\(name)}")
@@ -116,7 +104,6 @@ enum MarkdownMath {
                 lineStart = chars[i + 1] == "\n"
                 i += 2
             case "`":
-                // A code span: its own run of backticks closes it.
                 var run = 0
                 while i + run < chars.count, chars[i + run] == "`" { run += 1 }
                 let ticks = Array(repeating: Character("`"), count: run)
@@ -153,9 +140,6 @@ enum MarkdownMath {
         return Extracted(text: out, formulas: formulas)
     }
 
-    /// The `$` that closes one at `open`, in the same paragraph: the opening one has a letter right
-    /// after it, the closing one a letter right before it and no digit after (so "$5 and $10" is
-    /// money, not math).
     private static func closingDollar(_ chars: [Character], after open: Int) -> Int? {
         guard open + 1 < chars.count, !chars[open + 1].isWhitespace, chars[open + 1] != "$" else { return nil }
         var k = open + 1
@@ -174,14 +158,12 @@ enum MarkdownMath {
         return nil
     }
 
-    /// The formula a block is, when its whole text is a display token.
     static func displayed(_ text: String, in formulas: [String]) -> String? {
         let bare = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard bare.first == display, bare.last == close, let n = Int(bare.dropFirst().dropLast()), formulas.indices.contains(n) else { return nil }
         return formulas[n]
     }
 
-    /// A line's text cut at its tokens: text, then a formula, and so on.
     enum Piece {
         case text(AttributedString)
         case formula(String)
@@ -209,14 +191,12 @@ private struct MarkdownFormulasKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// The formulas a notebook's Markdown took out (`MarkdownMath`); nil outside notebooks.
     var markdownFormulas: [String]? {
         get { self[MarkdownFormulasKey.self] }
         set { self[MarkdownFormulasKey.self] = newValue }
     }
 }
 
-/// A line of Markdown with formulas in it: its text, and each formula typeset on its baseline.
 struct MathRunText: View {
     let text: AttributedString
     let formulas: [String]

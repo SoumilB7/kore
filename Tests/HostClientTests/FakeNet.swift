@@ -7,8 +7,6 @@ import Synchronization
 import Tailnet
 import src
 
-/// Things that happen, awaited as they happen: each `next` takes the first one that matches,
-/// already here or still to come. No polling, no wall clock; a suite's time limit bounds a hang.
 final class Feed<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [T] = []
@@ -44,7 +42,6 @@ final class Feed<T: Sendable>: @unchecked Sendable {
     }
 }
 
-/// A decoded message, handed across queues.
 struct Got: @unchecked Sendable {
     var session: Int
     var object: [String: Any]
@@ -53,8 +50,6 @@ struct Got: @unchecked Sendable {
     var id: String? { object["id"] as? String }
 }
 
-/// A tailnet answering from what a test set: status, WhoIs, the bus (pushed by hand, its
-/// subscribers counted) and dials that reach a `FakeNetBox`. No LocalAPI, no sockets of its own.
 final class FakeTailnet: Tailnet {
     struct Held {
         var status: TailnetStatus
@@ -73,7 +68,6 @@ final class FakeTailnet: Tailnet {
     }
 
     var buses: Int { held.withLock { $0.buses.count } }
-    /// Each bus subscription as it ends.
     let busEnded = Feed<Int>()
     var statusReads: Int { held.withLock { $0.statusReads } }
 
@@ -112,7 +106,6 @@ final class FakeTailnet: Tailnet {
         return try dial(address)
     }
 
-    /// The box at 100.64.0.2 with node key `key`, its WhoIs this Mac's own user's.
     func addBox(key: String = "nodekey:box", online: Bool = true) {
         let json = #"{"PublicKey":"\#(key)","TailscaleIPs":["100.64.0.2"],"Online":\#(online),"UserID":7}"#
         let peer = try! JSONDecoder().decode(TailnetStatus.Peer.self, from: Data(json.utf8))
@@ -124,9 +117,6 @@ final class FakeTailnet: Tailnet {
     }
 }
 
-/// A box's end of KoreNet sessions over socketpairs: its identity, its book of devices, and per
-/// session a scripted link (the welcome and snapshot, then what the test sends). Pumped on its own
-/// queue by the socket, as kore-host is.
 final class FakeNetBox: @unchecked Sendable {
     let device = UUID()
     let identity = SoftwareIdentity()
@@ -136,37 +126,21 @@ final class FakeNetBox: @unchecked Sendable {
     private let lock = NSLock()
     private var sessions: [Session] = []
     private var got: [(session: Int, object: [String: Any])] = []
-    /// Who connected, by route, in order.
     private(set) var dialled: [Binding.Route] = []
-    /// Each session's index as it's accepted, and what the Mac sent on any.
     let accepted = Feed<Int>()
     let received = Feed<Got>()
-    /// Answers each session's link with a welcome and snapshot (false: never, a silent box).
     var welcomes = true
-    /// What its welcome offers; a kore-host that takes key handovers lists `device.rekey`.
     var caps = ["tx", "control", "stream"]
+    var catchUp: ((_ since: Int) -> LinkMessage?)?
     var minor = 12
-    /// An SSH-route stranger with an enroll is taken (the grant upgrade).
     var takesEnroll = true
-    /// Unclaimed, as `kore-host join` leaves it: a Mac's enroll over the tailnet is answered
-    /// `bye claim` while the window is open (true), `bye unknown` once closed (false); its
-    /// `enroll.claim` is taken while open. Nil: no claims here.
     var claimWindow: Bool?
-    /// 0.3.12: the code `kore-host join` printed; a claim takes only with it (nil: an older box,
-    /// which ignores it).
     var joinCode: String?
-    /// 0.3.13: the CLIs its snapshot carries (nil: none), left out as kore-host leaves them when
-    /// the Mac's hello holds their hash. `hashesClis` false: a box from before, which sends them
-    /// whole every time with no hash.
     var clis: [CLIState]?
     var hashesClis = true
-    /// 0.3.13: the chats its snapshot carries (none by default), each "/" list once per link and
-    /// named by hash after, as kore-host does for a Mac that says which it holds. `namesLists`
-    /// false: a box from before, every meta whole.
     var chats: [ChatMeta] = []
     var namesLists = true
     private var snapshots: [(bytes: Int, heard: String?, lists: [String]?)] = []
-    /// Each session's snapshot frame size, and the CLIs' hash and the lists its hello said it held.
     var snapshotBytes: [Int] { lock.withLock { snapshots.map(\.bytes) } }
     var heardClisHashes: [String?] { lock.withLock { snapshots.map(\.heard) } }
     var heardLists: [[String]?] { lock.withLock { snapshots.map(\.lists) } }
@@ -184,7 +158,6 @@ final class FakeNetBox: @unchecked Sendable {
         self.nodeKey = nodeKey
     }
 
-    /// The box as the Mac's book pins it over SSH.
     var pinned: DeviceRecord {
         DeviceRecord(
             id: device, name: "box-1", kind: .box, abilities: [.read, .ask, .run], identityKey: identity.publicKey, nodeKeys: [Binding.Route.sshNodeKey],
@@ -201,7 +174,8 @@ final class FakeNetBox: @unchecked Sendable {
         }
     }
 
-    /// A connected socket to a new session on this box over `route`.
+    func hello(_ index: Int) -> NetControl.Hello? { queue.sync { sessions.indices.contains(index) ? sessions[index].session.hello : nil } }
+
     func accept(_ route: Binding.Route) throws -> Int32 {
         let (mac, box) = try Sockets.pair()
         let facts = route == .ssh ? NetPeerFacts.ssh : NetPeerFacts(nodeKey: "nodekey:mac", userId: 7)
@@ -279,9 +253,13 @@ final class FakeNetBox: @unchecked Sendable {
                     return meta
                 }
             }
-            let snapshot = (try? LinkMessage.snapshot(rev: 1, windows: [], chats: metas, extras: extras).encoded()) ?? Data()
-            lock.withLock { snapshots.append((snapshot.count, heard, lists)) }
-            send(index, data: snapshot)
+            if let since = s.session.hello?.linkRev, s.session.hello?.linkEpoch == "e1", let catchUp = catchUp?(since) {
+                send(index, data: (try? catchUp.encoded()) ?? Data())
+            } else {
+                let snapshot = (try? LinkMessage.snapshot(rev: 1, windows: [], chats: metas, extras: extras).encoded()) ?? Data()
+                lock.withLock { snapshots.append((snapshot.count, heard, lists)) }
+                send(index, data: snapshot)
+            }
         }
         if case .closed = s.session.state {
             s.source?.cancel()
@@ -293,8 +271,6 @@ final class FakeNetBox: @unchecked Sendable {
         }
     }
 
-    /// `device.rekey` as kore-host takes it: checked, swapped in the book, answered, and the
-    /// link ended `bye rekeyed`.
     private func rekey(_ index: Int, _ ask: RekeyWire.Ask, proven: UUID) {
         do {
             let verdict = try RekeyWire.check(ask, proven: proven, records: book.read().devices, now: Date())
@@ -318,13 +294,10 @@ final class FakeNetBox: @unchecked Sendable {
     private func send(_ index: Int, data: Data) {
         let s = sessions[index]
         try? s.session.send(data, queue: .interactive, stream: 1)
-        // Socketpairs take small writes at once; what's left goes on the next pump.
         _ = s.session.pump()
         drain(index)
     }
 
-    /// A frame the socket didn't take whole (a snapshot with chats) goes on as the socket says
-    /// it's writable, as kore-host's writer does; one waiting for credit goes on the next read.
     private func drain(_ index: Int) {
         let s = sessions[index]
         guard s.session.canWrite, s.writer == nil else { return }
@@ -342,15 +315,12 @@ final class FakeNetBox: @unchecked Sendable {
         writer.resume()
     }
 
-    /// Ends a session as the network would (no `bye`).
     func cut(_ index: Int) { queue.sync { Sockets.shutdownBoth(sessions[index].session.descriptor) } }
 
-    /// What the Mac sent on a session, of a type, in order.
     func sent(_ type: String, session index: Int? = nil) -> [[String: Any]] {
         lock.withLock { got.filter { ($0.object["t"] as? String) == type && (index == nil || $0.session == index) }.map(\.object) }
     }
 
-    /// The Mac's `cmd`s of a kind (`folders.list`), in order.
     func commands(_ type: String) -> [[String: Any]] { sent("cmd").filter { ($0["cmd"] as? [String: Any])?["type"] as? String == type } }
 
     var count: Int { queue.sync { sessions.count } }
@@ -364,14 +334,14 @@ final class FakeNetBox: @unchecked Sendable {
 
     func run(_ body: @escaping @Sendable () -> Void) { queue.async(execute: body) }
 
+    func reply(_ index: Int, data: Data) { queue.async { self.send(index, data: data) } }
+
     func reply(_ index: Int, json: [String: Any]) {
         let data = (try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])) ?? Data()
         queue.async { self.send(index, data: data) }
     }
 }
 
-/// A clock a test moves: `sleep` waits until `advance` passes its end, so a backoff, a probe's
-/// wait or a handshake limit is a step, never a real wait.
 final class VirtualClock: Sendable {
     private struct Sleeper {
         var id: Int
@@ -381,18 +351,13 @@ final class VirtualClock: Sendable {
     }
 
     private let held = Mutex<(now: Duration, next: Int, sleepers: [Sleeper], asked: [Duration])>((.zero, 0, [], []))
-    /// Each wait as it starts, and each one ended early (its task cancelled), by its duration.
     private let started = Feed<Duration>()
     private let cancelled = Feed<Duration>()
 
-    /// Returns true once a wait of `duration` has started (one already waiting counts); false
-    /// when none starts within 30 s, or the test is cancelled (its time limit): a wait that never
-    /// comes fails the test, never hangs the run.
     @discardableResult
     func pending(_ duration: Duration) async -> Bool {
         let done = Feed<Bool>()
         let waiter = Task {
-            // A start seen earlier may have ended since: each one wakes a look at who waits now.
             while !held.withLock({ $0.sleepers.contains { $0.duration == duration } }) {
                 await started.next { $0 == duration }
                 if Task.isCancelled { return }
@@ -406,17 +371,14 @@ final class VirtualClock: Sendable {
         let came = await withTaskCancellationHandler { await done.next() } onCancel: { done.send(false) }
         bound.cancel()
         if !came {
-            // The waiter let go: woken by a start that isn't one (every wake looks at who waits).
             waiter.cancel()
             started.send(duration)
         }
         return came
     }
 
-    /// Returns once a wait of `duration` was given up (an answer came first).
     func gaveUp(_ duration: Duration) async { await cancelled.next { $0 == duration } }
 
-    /// Every wait asked for, in order.
     var asked: [Duration] { held.withLock { $0.asked } }
     var waiting: Int { held.withLock { $0.sleepers.count } }
 
@@ -451,7 +413,6 @@ final class VirtualClock: Sendable {
         }
     }
 
-    /// Moves time on: every wait ending by then returns.
     func advance(_ by: Duration) {
         let due = held.withLock { h -> [CheckedContinuation<Void, Never>] in
             h.now += by
@@ -463,7 +424,6 @@ final class VirtualClock: Sendable {
     }
 }
 
-/// A router a test drives: KoreNet transports from `make` while it gives them.
 @MainActor
 final class FakeRouter: NetRouter {
     var make: (@MainActor () -> (any HostTransport)?)?
@@ -480,19 +440,21 @@ final class FakeRouter: NetRouter {
     func said(_ node: NetNodeWire.Node, on connection: HostConnection) { nodes.append(node) }
 }
 
-/// A transport over KoreNet to `box`, as this Mac (`mac`) whose book pins the box.
-func netTransport(to box: FakeNetBox, mac: MacIdentity, book: DeviceBook, route: Binding.Route = .tailnet) -> NetTransport {
+func netTransport(
+    to box: FakeNetBox, mac: MacIdentity, book: DeviceBook, route: Binding.Route = .tailnet, linkCaps: [String]? = nil, at: LinkMessage.Cursor? = nil
+) -> NetTransport {
     NetTransport(route: route) {
         let fd = try box.accept(route)
         let local = NetLocal(device: mac.device, kind: .mac, nodeKey: route == .ssh ? Binding.Route.sshNodeKey : "nodekey:mac", signer: mac.signer)
         let peer = route == .ssh ? NetPeerFacts.ssh : NetPeerFacts(nodeKey: box.nodeKey, userId: 7)
         var setup = NetSession.Client(local: local, route: route, peer: peer, book: book, server: box.device, service: "link")
         setup.ownUser = 7
+        setup.linkCaps = linkCaps
+        (setup.linkEpoch, setup.linkRev) = (at?.epoch, at?.rev)
         return NetTransport.Opened(fd: fd, setup: setup)
     }
 }
 
-/// A Mac and a box that knows it, each with a book that pins the other.
 @MainActor
 func pairedBox(_ root: URL) throws -> (box: FakeNetBox, mac: MacIdentity, book: DeviceBook) {
     let box = FakeNetBox(root: root)
@@ -506,14 +468,12 @@ func pairedBox(_ root: URL) throws -> (box: FakeNetBox, mac: MacIdentity, book: 
     return (box, mac, book)
 }
 
-/// A scratch folder short enough for socket paths.
 func netScratch() -> URL {
     let url = URL(fileURLWithPath: "/tmp/kn-\(UUID().uuidString.prefix(8))")
     try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
 }
 
-/// A value tests change while closures read it.
 final class Box<T>: @unchecked Sendable {
     var value: T
     init(_ value: T) { self.value = value }

@@ -5,8 +5,6 @@ import KoreCore
 import SwiftUI
 import src
 
-/// Each output read once: what it shows, and its picture once decoded. Kept by cell and place,
-/// checked against the output itself (equal outputs share their strings, so the check is quick).
 @MainActor final class NotebookRichCache {
     private struct Entry {
         let output: NotebookOutput
@@ -28,8 +26,6 @@ import src
         return rich
     }
 
-    /// A cell's source in the editor's colours, kept per cell (SyntaxText's own cache is smaller
-    /// than a long notebook, so scrolling would colour cells again).
     private var colored: [String: (source: String, language: String, value: AttributedString)] = [:]
 
     func colored(_ cell: String, _ source: String, _ language: Language) -> AttributedString {
@@ -44,19 +40,14 @@ import src
     func forget(cell: String) { entries = entries.filter { !$0.key.hasPrefix(cell + "#") } }
 }
 
-/// A code cell's outputs (design §2): under its editor, on its left edge, with no frame; a
-/// toolbar on hover; folded to one line when the cell's outputs are hidden; input()'s field
-/// while the kernel waits.
 struct NotebookOutputs: View {
     let cell: NotebookCell
     let editor: NotebookEditor
-    /// The pointer is on them (their row tells: `NotebookRow`).
     let hovered: Bool
     let open: (URL) -> Void
 
     var body: some View {
         content
-            // The output toolbar, at the outputs' top right while the pointer is on them (design §2i).
             .overlay(alignment: .topTrailing) {
                 if hovered, !cell.outputs.isEmpty, !cell.outputsHidden, !running {
                     let id = cell.id
@@ -101,7 +92,6 @@ struct NotebookOutputs: View {
         .padding(.top, outputs.isEmpty ? 0 : Size.Notebook.outputTop)
     }
 
-    /// "1 image", "3 outputs".
     static func describe(_ outputs: [NotebookOutput]) -> String {
         let images = outputs.filter {
             if case .display(let d, _, _) = $0 { return d.items.keys.contains { $0.hasPrefix("image/") } }
@@ -113,7 +103,6 @@ struct NotebookOutputs: View {
     }
 }
 
-/// A folded input or output: a chevron, a line, and what it holds (design §2j).
 struct NotebookFolded: View {
     let title: String
     var mono = false
@@ -141,7 +130,6 @@ struct NotebookFolded: View {
     }
 }
 
-/// One output.
 private struct NotebookOutputItem: View {
     let cell: String
     let index: Int
@@ -203,8 +191,6 @@ private struct NotebookOutputItem: View {
     }
 }
 
-/// The output toolbar's Copy Output and Open in a Tab, for a cell's outputs: one output as it
-/// is (a plot as an image, a table as text), several as their text together.
 @MainActor enum NotebookOutputActions {
     static func copy(_ cell: NotebookCell, _ editor: NotebookEditor) {
         let board = StoryHost.pasteboard
@@ -213,7 +199,6 @@ private struct NotebookOutputItem: View {
         if outputs.count == 1, let only = outputs.first, case .image(let data) = rich(only, cell.id, 0, editor),
             let type = ImageDecode.source(data).flatMap(CGImageSourceGetType)
         {
-            // The picture's own bytes, never decoded whole (a kernel can send one that says any size).
             board.setData(data, forType: .init(type as String))
         } else if outputs.count == 1, let only = outputs.first, case .table(let table) = rich(only, cell.id, 0, editor) {
             board.setString(table.tsv, forType: .string)
@@ -248,7 +233,6 @@ private struct NotebookOutputItem: View {
 }
 
 extension NotebookCell {
-    /// A code cell holding just these outputs (to read their text).
     static func with(outputs: [NotebookOutput]) -> NotebookCell {
         var cell = NotebookCell.new(.code)
         cell.outputs = outputs
@@ -256,7 +240,6 @@ extension NotebookCell {
     }
 }
 
-/// Where an output opened in a tab is written: a private folder of Kore's, emptied at launch.
 enum NotebookScratch {
     static let folder: URL = {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Kore Notebook Outputs", isDirectory: true)
@@ -273,11 +256,6 @@ enum NotebookScratch {
     }
 }
 
-// MARK: - Text
-
-/// Monospaced output text: stdout, a result, stderr in its band. A long one shows its first
-/// lines and one quiet line: "Scroll inside" (a fixed height, its own scroller) or "Open in a
-/// tab" (design §2f). Find's matches are marked in it.
 struct NotebookText: View {
     enum Tone { case plain, result, stderr }
 
@@ -317,7 +295,6 @@ struct NotebookText: View {
             .background(tone == .stderr ? Theme.Notebook.errorFill : Color.clear, in: RoundedRectangle(cornerRadius: Radius.chip))
     }
 
-    /// A plain string unless Find marks something in it (the lighter text to lay out).
     private func text(_ shown: String) -> Text {
         editor.find.ranges(cell, .output(index)).all.isEmpty ? Text(verbatim: shown) : Text(attributed(shown))
     }
@@ -352,9 +329,7 @@ struct NotebookText: View {
     }
 }
 
-/// The line spacing that puts 12 pt mono on Kore's 18 pt line.
 @MainActor enum NotebookMetrics {
-    /// Measured once per zoom.
     private static var spacing: (zoom: CGFloat, value: CGFloat)?
 
     static var lineSpacing: CGFloat {
@@ -367,9 +342,6 @@ struct NotebookText: View {
     }
 }
 
-// MARK: - Errors
-
-/// A traceback with its terminal colours mapped to Kore's (design §2e), in the error band.
 private struct NotebookTraceback: View {
     let cell: String
     let index: Int
@@ -384,7 +356,6 @@ private struct NotebookTraceback: View {
             .font(TextStyle.Notebook.source)
             .lineSpacing(NotebookMetrics.lineSpacing)
             .foregroundStyle(Theme.Notebook.errorText)
-            // "Cell In[8], line 1" goes to that cell and line (design §2e), in its own green.
             .tint(Theme.Notebook.ansiGreen)
             .environment(\.openURL, OpenURLAction { url in
                 editor.jump(to: url)
@@ -410,7 +381,6 @@ private struct NotebookTraceback: View {
             out += piece
         }
         let plain = String(out.characters) as NSString
-        // Each "Cell In[n], line k" links to that cell's line.
         if let pattern = try? NSRegularExpression(pattern: "Cell In ?\\[([0-9]+)\\], line ([0-9]+)") {
             for match in pattern.matches(in: plain as String, range: NSRange(location: 0, length: plain.length)) {
                 let count = plain.substring(with: match.range(at: 1)), line = plain.substring(with: match.range(at: 2))
@@ -442,13 +412,7 @@ private struct NotebookTraceback: View {
     }
 }
 
-// MARK: - Pictures
-
-/// A PNG, JPEG or SVG as the kernel drew it (a white figure stays white), fitted to the column,
-/// never scaled up; decoded off the main thread the first time it shows. A click opens it in
-/// Kore's picture viewer.
 private struct NotebookPicture: View {
-    /// A PNG's size from its header (no decoding); nil for other kinds.
     static func size(_ data: Data) -> CGSize? {
         guard data.count >= 24, data.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { return nil }
         func int(_ at: Int) -> CGFloat {
@@ -467,7 +431,6 @@ private struct NotebookPicture: View {
     var body: some View {
         Group {
             if let bitmap = image.value ?? cache.image(key) {
-                // Drawn at its own size in points (a figure's pixels; an SVG's points), never scaled up.
                 let size = CGSize(width: CGFloat(bitmap.image.width) / bitmap.scale, height: CGFloat(bitmap.image.height) / bitmap.scale)
                 Image(decorative: bitmap.image, scale: bitmap.scale)
                     .resizable()
@@ -478,7 +441,6 @@ private struct NotebookPicture: View {
                     .padding(.horizontal, Size.Notebook.outputInset.leading)
                     .padding(.vertical, Size.Notebook.outputInset.top)
             } else if let size = NotebookPicture.size(data) {
-                // Its room kept while it decodes, so what's below doesn't move.
                 Color.clear
                     .aspectRatio(size.width / max(size.height, 1), contentMode: .fit)
                     .frame(maxWidth: size.width, alignment: .leading)
@@ -492,8 +454,7 @@ private struct NotebookPicture: View {
             guard image.value == nil, cache.image(key) == nil else { return }
             let data = data
             let side = ImageDecode.screenSide
-            // Decoded once, off the main actor, to a bitmap that draws as is: a screen's width at
-            // most, as a kernel can send a picture that says any size.
+            // Downsample to at most a screen's width: a kernel can send an image claiming any size.
             let decoded = await Task.detached(priority: .userInitiated) { NotebookPicture.decode(data, side: side) }.value
             if let decoded {
                 cache.keep(decoded, key)
@@ -502,16 +463,12 @@ private struct NotebookPicture: View {
         }
     }
 
-    /// PNG, JPEG, GIF through ImageIO, decoded now; SVG through NSImage, drawn once to a bitmap
-    /// at twice its size (sharp on Retina).
     nonisolated static func decode(_ data: Data, side: Int) -> NotebookBitmap? {
         if let source = ImageDecode.source(data), let pixels = ImageDecode.pixels(source),
             let image = ImageDecode.decode(source, pixels: pixels, side: side)
         {
-            // Fewer pixels than it says: drawn at the size it says all the same.
             return NotebookBitmap(image: image, scale: CGFloat(image.width) / pixels.width)
         }
-        // An SVG drawn at 2× its size, or less when that would pass `side` or `ImageDecode.maxPixels`.
         guard let svg = NSImage(data: data), svg.size.width > 0, svg.size.height > 0 else { return nil }
         let scale = min(2, CGFloat(side) / max(svg.size.width, svg.size.height),
                         (CGFloat(ImageDecode.maxPixels) / (svg.size.width * svg.size.height)).squareRoot())
@@ -527,16 +484,11 @@ private struct NotebookPicture: View {
     }
 }
 
-/// A decoded picture and the pixels it has per point.
 struct NotebookBitmap: @unchecked Sendable {
     let image: CGImage
     let scale: CGFloat
 }
 
-// MARK: - Tables
-
-/// A DataFrame as pandas sends it (design §2b): header rows, the index in bold on the left,
-/// numbers right-aligned, a faint stripe, the "5 rows × 3 columns" note under it.
 struct NotebookTableView: View {
     let table: NotebookTable
 
@@ -574,7 +526,6 @@ struct NotebookTableView: View {
         .textSelection(.enabled)
     }
 
-    /// A cell filling its column, so a row's stripe and rule run unbroken across it.
     private func cellView(_ cell: NotebookTable.Cell, head: Bool, leading: Bool, stripe: Bool, rule: Color) -> some View {
         Text(cell.text)
             .font(head || cell.header ? TextStyle.Notebook.tableHead : TextStyle.Notebook.table)
@@ -587,10 +538,6 @@ struct NotebookTableView: View {
     }
 }
 
-// MARK: - Widgets (tqdm.auto)
-
-/// An ipywidget Kore draws: tqdm's bar (an HBox of HTML, a progress bar and HTML), a label;
-/// any other as one line.
 private struct NotebookWidget: View {
     let view: WidgetView
     let fallback: String?
@@ -627,10 +574,6 @@ private struct NotebookWidget: View {
     }
 }
 
-// MARK: - input()
-
-/// input() or getpass() waiting (design §2h): the prompt, a field, Return sends, Esc
-/// interrupts. getpass shows dots.
 private struct NotebookInput: View {
     let cell: String
     let prompt: String
@@ -683,15 +626,6 @@ private struct NotebookInput: View {
     }
 }
 
-// MARK: - HTML
-
-/// Non-table HTML (design §2): drawn by WebKit with Kore's offline rules (files, data and blobs
-/// only), sized to its content; the wheel goes on to the notebook. Its scripts stay off (the
-/// file audit, N1/N2: a notebook from anywhere ran them on open) until the owner clicks "Run
-/// scripts" under it, in a trusted folder (`NotebookEditor.scriptsAllowed`); where they run,
-/// WebRTC is taken out of every frame first (offline rules don't cover ICE, STUN or TURN).
-/// Nothing is kept between pages. What needs the network (a CDN's plotly, ipywidgets'
-/// JavaScript) can't load.
 struct NotebookHTML: View {
     let html: String
     let key: String
@@ -701,8 +635,6 @@ struct NotebookHTML: View {
 
     private var scripts: Bool { editor.scriptsAllowed(key) }
 
-    /// A storyline's listener for what a page's scripts say (`webkit.messageHandlers.poc`): the
-    /// file audit's proofs, run on this view. Nil outside them.
     static var pocLog: (@MainActor (String) -> Void)?
 
     var body: some View {
@@ -736,8 +668,6 @@ struct NotebookHTML: View {
         .padding(.bottom, Size.Notebook.outputInset.bottom)
     }
 
-    /// Whether the output has scripts to run: a script element, an event handler or a
-    /// `javascript:` URL.
     static func scripted(_ html: String) -> Bool {
         html.range(of: "<script", options: .caseInsensitive) != nil
             || html.range(of: "javascript:", options: .caseInsensitive) != nil
@@ -751,16 +681,12 @@ private struct NotebookWebView: NSViewRepresentable {
     let scripts: Bool
     let measured: @MainActor (CGFloat) -> Void
 
-    /// Set at document start in every frame where scripts run: no peer connections (the file
-    /// audit's WebRTC way out, N1).
     static let noWebRTC = """
         for (const n of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate', 'RTCSessionDescription']) {
           try { Object.defineProperty(window, n, {value: undefined, writable: false, configurable: false}); } catch (_) {}
         }
         """
 
-    /// The page's height as it lays out, and again whenever it changes: from Kore's own script
-    /// world, where the page's scripts can't post a height of their own.
     static let heightScript = """
         new ResizeObserver(() => window.webkit.messageHandlers.height.postMessage(document.documentElement.scrollHeight)).observe(document.documentElement);
         """
@@ -781,8 +707,6 @@ private struct NotebookWebView: NSViewRepresentable {
             }
         }
 
-        /// Only the output itself loads, its scripts on or off as the owner said; a link goes
-        /// nowhere (the notebook isn't a browser).
         func webView(
             _ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
             decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
@@ -831,7 +755,6 @@ private struct NotebookWebView: NSViewRepresentable {
     }
 }
 
-/// A web view that leaves the wheel to the notebook around it.
 final class PassWheelWebView: WKWebView {
     override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
 }

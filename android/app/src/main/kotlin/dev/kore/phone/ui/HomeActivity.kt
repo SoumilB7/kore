@@ -22,12 +22,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
-/**
- * Home (korenet-first-connect.html E8): the devices this phone reaches as flat rows, and one
- * "N need you" cue while something waits, leading to the first. The directory came with the Mac's
- * welcome, so every box the Mac knows is already listed. A redraw happens only when what Home shows
- * changed (a chat's words elsewhere don't redraw it), and unchanged rows keep their views.
- */
 class HomeActivity : Activity() {
     private lateinit var content: LinearLayout
     private var watch: Job? = null
@@ -35,15 +29,12 @@ class HomeActivity : Activity() {
     private var shown: Look? = null
     private var latest: List<Triple<NodeClient, NodeMachine.State, JsonObject?>> = emptyList()
 
-    /** Everything Home draws; equal looks draw nothing. */
     private data class Look(val cue: Cue?, val devices: List<Device>, val update: Update?, val offline: Boolean = false)
     private data class Cue(val count: Int, val title: String, val node: String, val nodeName: String, val chat: String?)
     private data class Device(
         val id: String, val name: String, val fact: String, val up: Boolean, val mac: Boolean, val dot: Int, val action: RowAction? = null,
-        /** A login on it is also on another device (a Mac's snapshot says so): an amber point by its name. */
         val alsoOn: Boolean = false,
     )
-    /** An update ready: from a Mac (one tap installs it) or from the release page (Settings). */
     private data class Update(val offer: Any, val mac: String?)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,14 +69,12 @@ class HomeActivity : Activity() {
         }
     }
 
-    /** Whether this phone has a network at all (none: Home says the phone is offline). */
     private fun phoneOnline(): Boolean {
         val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return true
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    /** Home draws again when the phone's network comes or goes. */
     private val netWatch = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: android.net.Network) = runOnUiThread { render() }
         override fun onLost(network: android.net.Network) = runOnUiThread { render() }
@@ -107,7 +96,6 @@ class HomeActivity : Activity() {
     }
 
     private fun render() {
-        // A Mac that's up may have a newer phone app (asked once per Mac per run, only while open).
         for ((n, s, _) in latest) if (s == NodeMachine.State.Up && n.device.value.kind == NodeKind.MAC) kore.scope.launch { Updates.checkMac(kore, n) }
         val look = look(latest)
         if (look == shown) return
@@ -119,10 +107,8 @@ class HomeActivity : Activity() {
             content.addView(grouped(look.devices.map { d -> rows.row(d) { deviceRow(d) } }), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(16), 0, dp(16), 0) })
         }
         if (look.devices.isEmpty()) content.addView(emptyState(R.drawable.i_laptop, "No devices yet", "On your Mac, open Kore's Devices and press +. This phone shows up there."))
-        // The phone itself offline (spec §6): its own state above the devices it can't reach.
         if (look.offline && look.devices.isNotEmpty()) content.addView(emptyState(R.drawable.i_wifi_off, "This phone is offline", "Your chats are where you left them. Kore goes on once you're back."), 0)
         (Updates.status.value as? Updates.Status.Available)?.let { st ->
-            // "Update" (spec §6): one grouped row; from a Mac, Install downloads, checks and installs it.
             val mac = look.update?.mac
             val install = label(if (mac != null) "Install" else "Open").apply {
                 type(Type.Label); setTextColor(Tone.accent); setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -136,17 +122,13 @@ class HomeActivity : Activity() {
     }
 
     private fun look(nodes: List<Triple<NodeClient, NodeMachine.State, JsonObject?>>): Look {
-        // Only a device that's up (or just reconnecting) still has chats waiting; a removed or denied
-        // Mac's last snapshot says nothing about now.
         val waiting = nodes.filter { (_, s, _) -> s == NodeMachine.State.Up || s == NodeMachine.State.Connecting }
             .flatMap { (n, _, snap) -> snap?.let(DeviceList::own)?.objs("chats").orEmpty().filter { it.str("state") == "needsYou" }.map { n to it } }
         val cue = waiting.firstOrNull()?.let { (n, chat) -> Cue(waiting.size, chat.str("title") ?: "a chat", n.id.toString(), n.name, chat.str("id")) }
-        // Devices holding a login also held on another device, as each Mac says (link 1.14).
         val doubled = nodes.flatMap { (_, _, snap) -> snap?.obj("mac")?.strs("alsoOn").orEmpty() }.map { it.lowercase() }.toSet()
         val devices = nodes.map { (n, state, snap) ->
             val s = shownState(state, kore.mesh.networkOn)
             val up = s == NodeMachine.State.Up
-            // Its own: a box's chats a Mac sent are counted under the box.
             val chats = snap?.let(DeviceList::own)?.objs("chats").orEmpty()
             val running = chats.count { it.str("state") == "working" }
             val mac = kore.mesh.macFor(n)
@@ -166,7 +148,6 @@ class HomeActivity : Activity() {
         return Look(cue, devices, update, offline = !phoneOnline())
     }
 
-    /** One cue (mockup E8 .need), amber as chats that need you are everywhere: how many wait, the first one's title and device; a tap opens it. */
     private fun needYou(cue: Cue): View = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -191,7 +172,6 @@ class HomeActivity : Activity() {
         pressFill(Tone.warnFill, Tone.warnPressed, Radius.row, Tone.warnEdge)
     }
 
-    /** A device in the grouped list: its icon, name, fact, a point in its state's colour, a chevron. */
     private fun deviceRow(d: Device): View = groupRow(
         icon = if (d.mac) R.drawable.i_laptop else R.drawable.i_server,
         title = d.name, second = d.fact,

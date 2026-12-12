@@ -2,9 +2,6 @@ import AppKit
 import KoreCore
 import SwiftUI
 
-/// CSV and TSV files as a grid (look §2): a sticky header and row-number gutter, columns that
-/// fit their content and resize, three-way sort, cell selection that copies as TSV. Only the
-/// visible cells are drawn.
 enum DelimitedRenderer: FileRenderer {
     static let id = "delimited"
     static let hasRaw = true
@@ -44,8 +41,6 @@ private struct DelimitedView: View {
         let tsv = file.ext != "csv"
         do {
             let table = try await Task.detached(priority: .userInitiated) {
-                // Mapped: the file's pages stay the file's, not the app's memory. Its size is
-                // looked at again: one that grew past the limit isn't parsed.
                 try DelimitedTable.parse(FileBytes.mapped(url, cap: Limit.csvBytes).get(), isTSV: tsv, limit: Limit.csvRows)
             }.value
             loaded.value = .ready(table)
@@ -92,22 +87,15 @@ private struct GridRepresentable: NSViewRepresentable {
 }
 
 
-// MARK: - The grid
-
-/// The grid's cells, as the scroll view's document (document coordinates throughout). Row i's
-/// top is `rowHeight * (i + 1)`: the first row's height is under the floating header; the
-/// gutter's width is under the floating row numbers.
 private final class GridCanvas: CanvasView {
     var onFacts: ([String]) -> Void = { _ in }
     private var table: DelimitedTable?
     private var zoom: CGFloat = 0
 
-    /// Display row i shows table row `order[i]` (1-based), or i + 1 in the file's order.
     private var order: [Int32]?
     private var sort: (column: Int, ascending: Bool)?
     private var sorting = 0
     private var widths: [CGFloat] = []
-    /// Each column's left edge from the gutter's right edge; one more for the last right edge.
     private var lefts: [CGFloat] = [0]
     fileprivate private(set) var gutter: CGFloat = 0
     fileprivate private(set) var rowHeight: CGFloat = 0
@@ -122,14 +110,11 @@ private final class GridCanvas: CanvasView {
     private var hoverRow: Int?
     private var resizing: (column: Int, startX: CGFloat, width: CGFloat)?
 
-    /// The rules between rows and columns, as plain layers over the visible cells: lines drawn
-    /// into the cells would make them keep a full bitmap.
     private let rules = GridRules()
     private let header = GridPart(.header)
     private let rowNumbers = GridPart(.rowNumbers)
     private let corner = GridPart(.corner)
 
-    // Drawing state, made once per zoom.
     private var font = NSFont.systemFont(ofSize: 12)
     private var textAttributes: [NSAttributedString.Key: Any] = [:]
     private var numberAttributes: [NSAttributedString.Key: Any] = [:]
@@ -137,17 +122,13 @@ private final class GridCanvas: CanvasView {
     private var gutterAttributes: [NSAttributedString.Key: Any] = [:]
     private var noteAttributes: [NSAttributedString.Key: Any] = [:]
 
-    /// Its header, row numbers and rules sit over the scroll view, outside the magnified clip.
     override var pinches: Bool { false }
 
     private var rows: Int { table?.rows ?? 0 }
     private var columns: Int { table?.columns ?? 0 }
-    /// The note row under the last row when the file was cut short.
     private var noteRows: Int { table?.capped == true ? 1 : 0 }
     private var contentWidth: CGFloat { gutter + (lefts.last ?? 0) }
 
-    /// The header, row numbers and corner sit over the scrolled cells, the size of what's
-    /// visible, and redraw as it scrolls: strips that small cost little to keep or redraw.
     func installParts(in scroll: CanvasScrollView) {
         scroll.addSubview(rules, positioned: .above, relativeTo: scroll.contentView)
         for part in [rowNumbers, header, corner] {
@@ -167,7 +148,6 @@ private final class GridCanvas: CanvasView {
         placeRules()
     }
 
-    /// One layer a visible rule, placed for the current scroll.
     private func placeRules() {
         guard let scroller, rowHeight > 0 else { return }
         let visible = scroller.visible
@@ -238,7 +218,6 @@ private final class GridCanvas: CanvasView {
         noteAttributes = [.font: font, .foregroundColor: NSColor(Theme.tertiary), .paragraphStyle: left]
     }
 
-    /// Columns fit the header and the first rows, between the min and max width.
     private func measure() {
         guard let table else { return }
         let sample = min(table.rows, Size.Grid.measuredRows, max(1, 20_000 / max(table.columns, 1)))
@@ -278,8 +257,6 @@ private final class GridCanvas: CanvasView {
         placeRules()
     }
 
-    // MARK: Geometry
-
     private func tableRow(_ display: Int) -> Int { order.map { Int($0[display]) } ?? display + 1 }
 
     private func rowTop(_ display: Int) -> CGFloat { rowHeight * CGFloat(display + 1) }
@@ -312,7 +289,6 @@ private final class GridCanvas: CanvasView {
         return y >= rowHeight && row < rows ? row : nil
     }
 
-    /// A column's right edge under the pointer, in the header.
     fileprivate func edge(atX x: CGFloat) -> Int? {
         let hit = Size.Grid.edgeHit / 2
         guard let column = column(atX: x - hit) ?? column(atX: x + hit) else { return nil }
@@ -334,8 +310,6 @@ private final class GridCanvas: CanvasView {
         let last = column(atX: rect.maxX) ?? (columns - 1)
         return first <= last ? first...last : nil
     }
-
-    // MARK: Drawing the cells
 
     override func draw(_ dirty: NSRect) {
         guard let table, rowHeight > 0 else { return }
@@ -380,8 +354,6 @@ private final class GridCanvas: CanvasView {
                  attributes: noteAttributes)
         }
     }
-
-    // MARK: Drawing the floating parts (each in its own coordinates)
 
     fileprivate func drawHeader(_ dirty: NSRect) {
         NSColor(Theme.Grid.header).setFill()
@@ -445,13 +417,10 @@ private final class GridCanvas: CanvasView {
         let inner = NSRect(
             x: rect.minX + padding, y: rect.minY + (rect.height - line) / 2,
             width: max(0, rect.width - 2 * padding), height: line)
-        // Line breaks inside a quoted cell show as spaces.
         let flat = text.contains(where: \.isNewline)
             ? text.replacingOccurrences(of: "\r\n", with: " ").replacingOccurrences(of: "\n", with: " ") : text
         (flat as NSString).draw(with: inner, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
     }
-
-    // MARK: Selection
 
     private var selectedRange: (rows: ClosedRange<Int>, columns: ClosedRange<Int>)? {
         guard let anchor, let head else { return nil }
@@ -516,9 +485,6 @@ private final class GridCanvas: CanvasView {
         reportFacts()
     }
 
-    // MARK: Sorting
-
-    /// Ascending, then descending, then the file's order.
     private func cycleSort(_ column: Int) {
         if let sort, sort.column == column {
             if sort.ascending {
@@ -549,8 +515,6 @@ private final class GridCanvas: CanvasView {
         }
     }
 
-    // MARK: Mouse and keys
-
     private var tracking: NSTrackingArea?
 
     override func updateTrackingAreas() {
@@ -572,7 +536,6 @@ private final class GridCanvas: CanvasView {
         let p = point(event)
         let hovered = row(atY: p.y)
         setHover(hovered)
-        // The full text of a cut-off cell.
         var tip: String?
         if let hovered, let column = column(atX: p.x), let table {
             let text = table.text(row: tableRow(hovered), column: column)
@@ -602,7 +565,6 @@ private final class GridCanvas: CanvasView {
         select(Cell(row: row, column: column), extend: true)
     }
 
-    /// The header's clicks: sort by a column, or drag (double-click to fit) its edge.
     fileprivate func headerDown(_ event: NSEvent, x: CGFloat) {
         window?.makeFirstResponder(self)
         if let edge = edge(atX: x) {
@@ -625,7 +587,6 @@ private final class GridCanvas: CanvasView {
 
     fileprivate func headerUp() { resizing = nil }
 
-    /// Double-clicking a column's edge fits it to everything in it (up to the max).
     private func fit(_ column: Int) {
         guard let table else { return }
         var width = (table.text(row: 0, column: column) as NSString).size(withAttributes: headerAttributes).width
@@ -670,7 +631,6 @@ private final class GridCanvas: CanvasView {
     }
 }
 
-/// The grid's header, row numbers or corner: drawn and clicked through the grid.
 private final class GridPart: NSView {
     enum Kind { case header, rowNumbers, corner }
 
@@ -689,7 +649,6 @@ private final class GridPart: NSView {
     override var isOpaque: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// Where this part's points sit in the grid's document.
     private var shift: NSPoint {
         guard let origin = grid?.visible.origin else { return .zero }
         switch kind {
@@ -728,7 +687,6 @@ private final class GridPart: NSView {
 
     private func x(_ event: NSEvent) -> CGFloat { convert(event.locationInWindow, from: nil).x + shift.x }
 
-    /// Scrolling over a part scrolls the grid.
     override func scrollWheel(with event: NSEvent) { grid?.scroller?.scrollWheel(with: event) }
 
     override func mouseMoved(with event: NSEvent) {
@@ -741,7 +699,6 @@ private final class GridPart: NSView {
     override func mouseUp(with event: NSEvent) { if kind == .header { grid?.headerUp() } }
 }
 
-/// Lines as plain filled layers: no bitmap behind them, however much of the grid they cross.
 private final class GridRules: NSView {
     private var lines: [CALayer] = []
     private let color = NSColor(Theme.Grid.rule).cgColor
@@ -749,7 +706,6 @@ private final class GridRules: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         let host = CALayer()
-        // Top-left origin, like the grid.
         host.isGeometryFlipped = true
         layer = host
         wantsLayer = true
@@ -782,24 +738,18 @@ private final class GridRules: NSView {
     }
 }
 
-// MARK: - Storylines
-
 extension Workspace {
-    /// Where a click lands in the active grid: a little into the first column, on a row (display
-    /// order, 0-based, while the grid is scrolled to its top) or, `row` nil, on its header.
     package func storyGridPoint(row: Int?) -> (NSWindow, CGPoint)? {
         guard let grid = storyView(GridCanvas.self), let window = grid.window, grid.rowHeight > 0 else { return nil }
         let y = row.map { grid.rowHeight * CGFloat($0 + 1) } ?? grid.visible.minY
         return (window, grid.convert(NSPoint(x: grid.gutter + grid.rowHeight / 2, y: y + grid.rowHeight / 2), to: nil))
     }
 
-    /// The middle of the grid's row numbers, in its window.
     package var storyGridGutterPoint: (NSWindow, CGPoint)? {
         guard let grid = storyView(GridCanvas.self), let window = grid.window, grid.gutter > 0 else { return nil }
         let visible = grid.visible
         return (window, grid.convert(NSPoint(x: visible.minX + grid.gutter / 2, y: visible.midY), to: nil))
     }
 
-    /// How far down the grid is scrolled.
     package var storyGridTop: CGFloat? { storyView(GridCanvas.self)?.visible.minY }
 }

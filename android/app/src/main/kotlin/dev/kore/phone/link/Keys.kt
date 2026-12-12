@@ -27,7 +27,6 @@ private fun ecKey(alias: String, biometric: Boolean): PrivateKey {
     val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
         .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
         .setDigests(KeyProperties.DIGEST_SHA256)
-    // Never setUnlockedDeviceRequired: OnePlus refused it.
     if (biometric) {
         spec.setUserAuthenticationRequired(true)
             .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
@@ -36,13 +35,8 @@ private fun ecKey(alias: String, biometric: Boolean): PrivateKey {
     return KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply { initialize(spec.build()) }.generateKeyPair().private
 }
 
-/**
- * The phone's identity key (phase 18 §1): P-256 in the Keystore, never exported, no fingerprint —
- * it signs every handshake's B, also while the phone is locked (background links).
- */
 object IdentityKey : IdentitySigner {
     private const val ALIAS = "kore_identity"
-    // Read from the Keystore each time: Leave KoreNet deletes it, the next join makes a new one.
     private val key: PrivateKey get() = ecKey(ALIAS, biometric = false)
 
     override val publicKey: ByteArray get() = key.let { keyStore().getCertificate(ALIAS).publicKey.encoded }
@@ -56,25 +50,17 @@ object IdentityKey : IdentitySigner {
     fun forget() = runCatching { keyStore().deleteEntry(ALIAS) }
 }
 
-/**
- * `kore_raise`, the one biometric key: a strong fingerprint per signature (a CryptoObject), for
- * raising a chat's mode or Arsenal tier from the phone. A new fingerprint enrolled on the phone
- * invalidates it; it's made again and its public half goes to each Mac (`raise.key`), taken once
- * the owner Allows it there.
- */
 class RaiseKey(private val front: () -> Activity?, private val renewed: (ByteArray) -> Unit = {}) : RaiseSigner {
     val publicKey: ByteArray get() = key().let { keyStore().getCertificate(ALIAS).publicKey.encoded }
 
     private fun key(): PrivateKey = ecKey(ALIAS, biometric = true)
 
-    /** The signature, or null: no screen to ask on, cancelled, or the key was invalidated. */
     override suspend fun sign(digest: ByteArray): ByteArray? = withContext(Dispatchers.Main) {
         val activity = front() ?: return@withContext null
         val signature = Signature.getInstance("SHA256withECDSA")
         try {
             signature.initSign(key())
         } catch (e: KeyPermanentlyInvalidatedException) {
-            // A fingerprint was enrolled: a new key, whose public half each Mac takes on its owner's Allow.
             runCatching { keyStore().deleteEntry(ALIAS) }
             runCatching { publicKey }.onSuccess(renewed)
             return@withContext null

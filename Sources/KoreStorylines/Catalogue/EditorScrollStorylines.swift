@@ -2,19 +2,11 @@ import AppKit
 import Foundation
 import KoreUI
 
-// The editor's scroll is the owner's (owner, 0.3.10: "I cannot scroll to the right and keep it
-// there, it reverts to this just before I stop"): a flick sideways stays where it ends, and a
-// wait, a reload from disk, a save or a resize never moves it; a flick back to the left edge
-// stays there too.
-
-/// What the editor was scrolled to.
 @MainActor
 private final class KeptScroll {
     var x: CGFloat = 0
 }
 
-/// A Markdown file of long lines (no wrap), its caret at the top left; flicked right, then put
-/// through what used to move it.
 final class EditorKeepsSideways: FilesStoryline {
     override class var tags: Set<Tag> { [.editor, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -28,7 +20,6 @@ final class EditorKeepsSideways: FilesStoryline {
 
     private static func x(_ story: StoryContext) -> CGFloat? { story.app.workspace?.storyEditorScroll?.x }
 
-    /// Still where the flick left it (half a point either way: a pixel's rounding).
     private static func kept(_ what: String) -> Expect {
         Expect("the editor still \(what)", found: { story in x(story).map { "x \($0), was \(story.stash(KeptScroll.self) { KeptScroll() }.x)" } }) { story in
             guard let x = x(story) else { return false }
@@ -47,7 +38,6 @@ final class EditorKeepsSideways: FilesStoryline {
             Click(.editor),
             WaitForFocus(.editor),
             Key(KeyChord(.up, .command)),
-            // No wrap, as the owner has it (⌥Z): long lines run off the right edge.
             Key(KeyChord(.character("z"), .option)),
             Expect("wrap off") { story in story.app.workspace?.storyEditorWraps == false },
             Expect("the editor at its left edge") { story in Self.x(story).map { abs($0) <= 0.5 } ?? false },
@@ -58,7 +48,6 @@ final class EditorKeepsSideways: FilesStoryline {
             Do("Note where it stopped") { story in story.stash(KeptScroll.self) { KeptScroll() }.x = Self.x(story) ?? 0 },
             WaitIdle(),
             Self.kept("there once the scroll is over"),
-            // The trackpad gesture ending as a pinch would, nothing magnified.
             Do("A stray pinch over the editor as the scroll ends") { story in
                 guard story.app.workspace?.storyStrayPinchOverEditor() == true else { throw StoryFailure.other("the pinch didn't reach the editor") }
             },
@@ -71,7 +60,6 @@ final class EditorKeepsSideways: FilesStoryline {
             WaitIdle(),
             Self.kept("there after the tab came back"),
             Snapshot("editor-sideways-kept"),
-            // A chat writes the file: it's read again.
             WriteFiles([(Self.path, Self.files[0].text + "81. " + Self.line + "\n")]),
             Expect("the change read in") { story in story.app.workspace?.storyEditor?.text.contains("81. ") == true },
             WaitIdle(),

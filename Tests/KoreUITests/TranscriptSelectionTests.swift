@@ -5,17 +5,9 @@ import Testing
 
 @testable import KoreUI
 
-/// The transcript's selection: a text laid out again with TextKit 2 lands where SwiftUI drew it,
-/// and a selection copies what it shows inside one text, Markdown across blocks, tagged by who said
-/// it when it spans messages.
 @MainActor
 @Suite("Transcript selection")
 struct TranscriptSelectionTests {
-    // MARK: Laid out again where SwiftUI drew it
-
-    /// Each style's text in SwiftUI and in TextKit, at a width that wraps: the same lines, the
-    /// same baselines, the same first glyph on each line (within a point: a small heading with
-    /// larger inline code in it lands half a point apart).
     @Test(arguments: [
         SelectionStyle.body, .running, .toolHeader, .heading(1), .heading(2), .heading(3), .heading(4), .heading(5), .code, .codeSmall, .cell(header: true),
         .cell(header: false),
@@ -34,8 +26,6 @@ struct TranscriptSelectionTests {
     private static func text(_ style: SelectionStyle) -> AttributedString {
         switch style {
         case .heading:
-            // Headings as answers write them: words, maybe inline code. (An emoji in a large
-            // heading makes SwiftUI's line a point taller than TextKit's.)
             let heading = AttributedString("Plan for one selection across the rows and the turns of a chat, ")
             var code = AttributedString("Text.Layout")
             code.inlinePresentationIntent = .code
@@ -59,7 +49,6 @@ struct TranscriptSelectionTests {
         }
     }
 
-    /// SwiftUI's own layout of the text as the transcript sets it.
     private static func swiftUILines(_ text: AttributedString, _ style: SelectionStyle, width: CGFloat) throws -> (lines: [CGPoint], size: CGSize) {
         try swiftUILines(styled(Text(text), style), width: width)
     }
@@ -114,10 +103,6 @@ struct TranscriptSelectionTests {
         }
     }
 
-    /// A bullet whose second line, after a break, is a long file path in inline code, at zooms
-    /// where Menlo's size isn't a whole point: the code wraps as SwiftUI drew it, and selecting
-    /// the path fills its glyphs on its lines and nothing past them (a stray rect once sat on an
-    /// empty line under it).
     @Test(arguments: [0.8, 0.9, 1.1, 1.2])
     func codeLineInABulletSelectsOnItsGlyphs(_ zoom: Double) throws {
         let zoom = CGFloat(zoom)
@@ -143,8 +128,6 @@ struct TranscriptSelectionTests {
             }
         }
     }
-
-    // MARK: Copy
 
     private static let reply = """
         # Title
@@ -176,7 +159,6 @@ struct TranscriptSelectionTests {
     private let id = UUID()
     private func at(_ path: [Int], _ offset: Int) -> TextPoint { TextPoint(entry: id, path: path, offset: offset) }
 
-    /// The owner's case: a numbered point that starts in bold, with a command in inline code.
     private static let steps = """
         1. **Install the CLI**: run `curl -fsSL https://example.com/install.sh | bash` once.
         2. Then sign in.
@@ -202,7 +184,6 @@ struct TranscriptSelectionTests {
     }
 
     @Test func partOfABoldPhraseIsTheBareText() {
-        // "A paragraph with bold, code and a link."
         #expect(copy(from: at([1], 18), to: at([1], 20)) == "ol")
         #expect(copy(from: at([1], 12), to: at([1], 33)) == "with bold, code and a")
         #expect(copy(from: at([1], 0), to: at([1], .max)) == "A paragraph with bold, code and a link.")
@@ -228,7 +209,6 @@ struct TranscriptSelectionTests {
     @Test func partOfACodeBlockIsTheBareCode() {
         #expect(copy(from: at([5], 4), to: at([5], 9)) == "fence")
         #expect(copy(from: at([5], 0), to: at([5], .max)) == "let fence = \"```\"")
-        // Across blocks, part of it is still its lines; all of it is fenced.
         #expect(copy(from: at([5], 4), to: nil) == "fence = \"```\"")
         #expect(copy(from: at([4, 2, 1], 0), to: at([5], 3)).hasSuffix("|  | two |\n\nlet"))
         #expect(copy(from: at([4, 2, 1], 0), to: nil).hasSuffix("\n\n```swift\nlet fence = \"```\"\n```"))
@@ -247,8 +227,6 @@ struct TranscriptSelectionTests {
             == "| Key | `code` | Link |\n|---|---|---|\n|  | *it* | site |")
     }
 
-    /// A table's Copy is tabbed rows; a drag across all of it is its Markdown as written. Links
-    /// are their text in both.
     @Test func aWholeTableWithALinkCopiesItsText() throws {
         let blocks = MarkdownParser.parse(Self.linked[...], base: 0, zoom: 1)
         guard case .table(let table) = blocks[1].kind else { Issue.record("no table"); return }
@@ -277,7 +255,6 @@ struct TranscriptSelectionTests {
         #expect(!clip.covers([3]) && !clip.covers([0]) && !clip.covers([4]))
     }
 
-    /// What floats over the rows (a pinned message) takes presses from the text under it.
     @Test func aPinnedMessageBlocksPressesUnderIt() {
         let selection = TranscriptSelection(store: nil)
         selection.blocker("message", CGRect(x: 0, y: 100, width: 400, height: 60))
@@ -287,7 +264,6 @@ struct TranscriptSelectionTests {
         #expect(!selection.isBlocked(CGPoint(x: 10, y: 120)))
     }
 
-    /// A normal shell call keeps its invocation in the header and has only an OUT block.
     private func openCommand() throws -> (Script, TranscriptStore.Entry, TranscriptStore.Entry) {
         let script = Script()
         script.send("first")
@@ -339,9 +315,6 @@ struct TranscriptSelectionTests {
         #expect(one == "bold")
     }
 
-    /// A second view of a text laid out once at no width far down (SwiftUI, as a row comes on
-    /// screen) and gone a pass later: the text is where the view that stayed put it, and hits
-    /// find it there. A view that was the only one keeps its report when it goes.
     @Test func aViewOfATextGoneLeavesTheOneThatStayed() {
         let selection = TranscriptSelection(store: nil)
         let (entry, path) = (UUID(), [2, 1, 1, 0])
@@ -353,7 +326,6 @@ struct TranscriptSelectionTests {
         selection.textLeft(entry, path, by: ghost)
         #expect(selection.slots[entry]?[path]?.frame.minY == 1035)
         #expect(selection.text(at: CGPoint(x: 100, y: 1060))?.path == path)
-        // The newest report of those left wins; the last one never goes.
         selection.textMoved(entry, path, slot(900, 824), by: later)
         selection.textMoved(entry, path, slot(7000, 0), by: ghost)
         selection.textLeft(entry, path, by: ghost)
@@ -363,8 +335,6 @@ struct TranscriptSelectionTests {
         #expect(selection.slots[entry]?[path]?.frame.minY == 1035)
     }
 
-    /// A row's view gone off screen and built again: the new view's report is the text's, and
-    /// stays when that one goes too (an older view's never comes back over it).
     @Test func aTextBuiltAgainKeepsItsNewestPlace() {
         let selection = TranscriptSelection(store: nil)
         let (entry, path) = (UUID(), [0])
@@ -376,13 +346,10 @@ struct TranscriptSelectionTests {
         selection.textMoved(entry, path, slot(700), by: again)
         selection.textLeft(entry, path, by: again)
         #expect(selection.slots[entry]?[path]?.frame.minY == 700)
-        // Shown again without a layout: still where it last was.
         selection.textAppeared(entry, path, by: again)
         #expect(selection.slots[entry]?[path]?.frame.minY == 700)
     }
 
-    /// The same second view, never said to go: off its row's frame, its report gives way to the
-    /// one on the row. A row moved reports after its texts and settles it then.
     @Test func aTextOffItsRowGivesWayToOneOnIt() {
         let selection = TranscriptSelection(store: nil)
         let (entry, path) = (UUID(), [0])
@@ -393,7 +360,6 @@ struct TranscriptSelectionTests {
         selection.textMoved(entry, path, slot(926, 878), by: real)
         selection.textMoved(entry, path, slot(4577, 58), by: ghost)
         #expect(selection.slots[entry]?[path]?.frame.minY == 926)
-        // The row and its text moved down: the text first (off the row as last reported), then the row.
         selection.textMoved(entry, path, slot(1226, 878), by: real)
         selection.rowMoved(entry, CGRect(x: 0, y: 1218, width: 912, height: 489))
         #expect(selection.slots[entry]?[path]?.frame.minY == 1226)

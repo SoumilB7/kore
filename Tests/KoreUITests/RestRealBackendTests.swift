@@ -6,12 +6,9 @@ import Testing
 @testable import KoreCore
 @testable import KoreUI
 
-/// Resting with the real Claude and Codex backends, over a scripted CLI (no model, no login): a
-/// call that starts the CLI itself wakes the chat, which rests again; the rest start none.
 extension HostOverrideTests {
 @MainActor @Suite("a resting chat's real backend", .serialized)
 struct RestRealBackendTests {
-    /// Answers every request, as either CLI. Each launch logs its pid; each Codex tier it's told.
     private static let script = #"""
         #!/usr/bin/python3
         import json, os, sys
@@ -53,7 +50,6 @@ struct RestRealBackendTests {
             return text.split(separator: "\n").map(String.init)
         }
         var launches: Int { lines("pids").count }
-        /// Its newest CLI's process is gone.
         var down: Bool { lines("pids").last.flatMap { pid_t($0) }.map { kill($0, 0) != 0 } ?? false }
     }
 
@@ -92,8 +88,6 @@ struct RestRealBackendTests {
         try await until("rested after launch \(launches)") { rig.launches == launches && rig.chat.resting && rig.down }
     }
 
-    /// Asked of the backend itself, behind the chat. Unless the chat learned its CLI is up, it
-    /// would take itself for resting and the second process would stay.
     @Test(arguments: ["claude", "codex"])
     func aCLIItsBackendStartedRestsAgain(_ provider: String) async throws {
         let rig = try make(provider)
@@ -109,7 +103,6 @@ struct RestRealBackendTests {
         try await rested(rig, launches: 4)
     }
 
-    /// A chat opened from history takes it once: waking replays nothing (its rows are still there).
     @Test(arguments: ["claude", "codex"])
     func aWakeReplaysNoHistory(_ provider: String) async throws {
         let rig = try make(provider)
@@ -131,13 +124,11 @@ struct RestRealBackendTests {
         #expect(await backend.rest())
         try await backend.start()
         #expect(rig.launches == 2)
-        // A replay comes before its start's controls.
         try await until("the second start's controls") { controls == 2 }
         #expect(replays == 1)
         await backend.close()
     }
 
-    /// Claude's forks and rollbacks read the session's file: they start nothing, found or not.
     @Test func aClaudeForkOrRollbackStartsNoCLI() async throws {
         let rig = try make("claude")
         defer { done(rig) }
@@ -149,7 +140,6 @@ struct RestRealBackendTests {
         #expect(rig.launches == 1 && rig.chat.resting)
     }
 
-    /// A reset spends a credit: a resting chat starts no CLI for it, and says what to do.
     @Test func aResetOnARestingCodexChatAsksForAMessage() async throws {
         let rig = try make("codex")
         defer { done(rig) }
@@ -161,8 +151,6 @@ struct RestRealBackendTests {
         #expect(rig.launches == 1 && rig.chat.resting && rig.down)
     }
 
-    /// A thread fast by Codex's own settings, moved while resting to a model without the tier:
-    /// cleared as it wakes, and fast again on a model that has it, as when its CLI was up.
     @Test func aModelPickedWhileRestingKeepsFastModeForTheNext() async throws {
         let rig = try make("codex")
         defer { done(rig) }

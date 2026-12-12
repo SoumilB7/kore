@@ -1,0 +1,24 @@
+#!/bin/zsh
+cd "${0:A:h}/../.." || exit 2
+base= plain=0 paths=()
+while (( $# )); do
+  case $1 in
+    --base) base=$2; shift ;;
+    --plain) plain=1 ;;
+    -h|--help) print -u2 "usage: scripts/impact/query [--base <ref>] [--plain] [file ...]
+  files given: what those files reach; none: what this branch changed since <ref> (default: merge-base with origin/main)"; exit 2 ;;
+    *) paths+=$1 ;;
+  esac
+  shift
+done
+tmp=$(mktemp -d); trap 'rm -rf $tmp' EXIT
+if (( ${#paths} )); then
+  print -l $paths > $tmp/changed
+  for f in $paths; do [[ -f $f ]] && git diff --no-index -U0 /dev/null $f; done > $tmp/diff 2>/dev/null
+else
+  [[ -n $base ]] || base=$(git merge-base HEAD origin/main 2>/dev/null) || base=HEAD
+  { git diff --name-only $base; git ls-files --others --exclude-standard -- ':!.build*' } | sort -u > $tmp/changed
+  { git diff -U0 $base; for f in ${(f)"$(git ls-files --others --exclude-standard -- ':!.build*')"}; do git diff --no-index -U0 /dev/null $f; done } > $tmp/diff 2>/dev/null
+fi
+swift package dump-package > $tmp/package.json 2>/dev/null || print '{"targets":[]}' > $tmp/package.json
+python3 -I scripts/impact/radius.py $tmp/changed $tmp/diff $tmp/package.json $plain

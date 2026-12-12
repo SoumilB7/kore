@@ -1,7 +1,5 @@
 import Foundation
 
-/// `kore remind`: a chat's one reminder, set or cleared (this chat's unless one is named), or every
-/// open chat's listed.
 enum Remind {
     typealias Object = AgentTools.Object
 

@@ -21,11 +21,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * One image, full screen (the composer's attachment or a sent one): pinch or double-tap to zoom,
- * drag to look around, × or Back to close. Decoded once at the screen's size, never larger; a
- * sent image shows its thumbnail at once, then its full picture from the Mac or box. No library.
- */
 class ImageActivity : Activity(), dev.kore.phone.ChatContent {
     private lateinit var image: ZoomImage
     private var loading: Job? = null
@@ -84,13 +79,11 @@ class ImageActivity : Activity(), dev.kore.phone.ChatContent {
         const val REF = "ref"
         const val NAME = "name"
 
-        /** Decoded to fit [side] on its longer edge (never up), for the screen only. */
         fun decode(source: ImageDecoder.Source, side: Int): Bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             val (w, h) = fit(info.size.width, info.size.height, side)
             decoder.setTargetSize(w, h)
         }
 
-        /** [w] × [h] scaled down so the longer edge is at most [side]; as it is when it already fits. */
         fun fit(w: Int, h: Int, side: Int): Pair<Int, Int> {
             val longer = maxOf(w, h)
             if (longer <= side || longer <= 0) return w to h
@@ -98,20 +91,14 @@ class ImageActivity : Activity(), dev.kore.phone.ChatContent {
             return maxOf(1, (w * scale).toInt()) to maxOf(1, (h * scale).toInt())
         }
 
-        /** Opens a local image (a content URI this app may read). */
         fun open(a: Activity, uri: Uri, name: String?) = a.startActivity(Intent(a, ImageActivity::class.java)
             .putExtra(URI, uri.toString()).putExtra(NAME, name).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
 
-        /** Opens a sent image: a chat's attachment on the device the activity shows. */
         fun open(a: Activity, chatId: String, ref: String, name: String?) = a.startActivity(Intent(a, ImageActivity::class.java)
             .putExtra(CHAT, chatId).putExtra(REF, ref).putExtra(NAME, name).putExtra("node", a.intent?.getStringExtra("node")))
     }
 }
 
-/**
- * An image that fits the screen and zooms 1–5×: pinch, double-tap (2.5× there, back to fit), drag
- * while zoomed. Only its matrix changes; nothing is decoded again.
- */
 class ZoomImage(context: Context) : ImageView(context) {
     private val m = Matrix()
     private var scale = 1f
@@ -160,12 +147,10 @@ class ZoomImage(context: Context) : ImageView(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         pinch.onTouchEvent(event)
         if (!pinch.isInProgress) gestures.onTouchEvent(event)
-        // Zoomed, a drag is the image's, not a swipe of anything around it.
         parent?.requestDisallowInterceptTouchEvent(scale > 1f)
         return true
     }
 
-    /** Centred, as large as fits. */
     private fun fit() {
         val d = drawable ?: return
         if (width == 0 || height == 0 || d.intrinsicWidth <= 0) return
@@ -176,7 +161,6 @@ class ZoomImage(context: Context) : ImageView(context) {
         imageMatrix = m
     }
 
-    /** Keeps the picture on screen: centred on an axis it doesn't fill, its edges at the view's on one it does. */
     private fun settle() {
         val d = drawable ?: return
         bounds.set(0f, 0f, d.intrinsicWidth.toFloat(), d.intrinsicHeight.toFloat())

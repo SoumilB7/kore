@@ -4,9 +4,8 @@ import KoreCore
 import os
 #endif
 
-/// A Codex chat: one `codex app-server` process (JSON-RPC), one thread.
 @MainActor
-package final class CodexBackend: ChatBackend {
+final class CodexBackend: ChatBackend {
     package let events: AsyncStream<ChatEvent>
     private let sink: AsyncStream<ChatEvent>.Continuation
     private var options: BackendOptions
@@ -17,62 +16,36 @@ package final class CodexBackend: ChatBackend {
     private var accountClosing: Task<Bool, Never>?
     private var accountBlocked = false
     private var pendingShutdown: PendingCLIShutdown?
-    /// Ownership outlives a watcher: an external agent can finish while its command still runs.
     private var observed: Set<String> = []
     private var pump: Task<Void, Never>?
     private var replayPending: Bool
     private var resumeId: String?
-    /// A fork not opened yet: its first launch forks `resumeId` through this turn.
     private var forkAt: String?
-    /// A thread Kore starts has no name until a client sets one. After its first turn Kore saves
-    /// the first prompt's `FallbackTitle` as its name (what the Codex extension saves when it
-    /// can't generate a title), unless a name came from anywhere first: Kore never replaces one.
     private var mayTitle: Bool
     private var titlePrompt: String?
-    /// The first message, whole, for the title.
     private var titlePromptText: String?
-    /// The model that writes the chat's title: the account's smallest offered, else the chat's.
     private var titleModel: String?
-    /// Where the turns before the ones shown start (`thread/turns/list`'s cursor), and the
-    /// rollout, read back as far as they need.
     private var earlierFrom: String?
     private var rollout: CodexRolloutReader?
-    /// Child threads another client runs, followed through their rollouts.
     private var follows: [String: Task<Void, Never>] = [:]
-    /// Turns per page: the newest when a chat opens, then each `earlier()`.
     private static let pageTurns = 10
-    /// How many times the app-server was started (a relaunch, or a send after it exited, starts it again).
     private var launches = 0
-    /// The signed-in login's key in the plan snapshot log, once its app-server said it.
     private var planAccount: String?
-    /// The thread was started here and hasn't completed a turn: Codex writes a thread's rollout
-    /// with its first turn, so until then there's nothing to resume, and a launch again starts a
-    /// fresh thread with the chat's settings (unless a failed turn left a rollout after all).
+    // Codex writes a thread's rollout only with its first turn; before that there is nothing to resume.
     private var unwritten = false
     private var rolloutPath: String?
-    /// Codex refused to resume the thread (its answer, not a crash): a launch again would be
-    /// refused the same way, so sends say so without starting the app-server, until the
-    /// account changes (`relaunch`).
     private var refused: (any Error)?
-    /// The user's name for the chat (`rename`): a fresh thread in place of an unwritten one takes it too.
     private var customName: String?
     private let log = SessionLog.shared
     #if canImport(os)
     private static let log = Logger(subsystem: "Kore", category: "codex")
     #endif
-    /// Reads the threads' background terminals while any outlived its turn (`pollTerminals`).
     private var terminalPoll: Task<Void, Never>?
-    /// Lists in a row that changed nothing: the next waits longer (`pollBackoff`).
     private var terminalPollStep = 0
     private var terminalPollRun = 0
-    /// Seconds between lists while nothing changes. A terminal's end comes as its item's event
-    /// anyway: a list only catches what no event said (a process's id, one that ended unheard).
-    package static let pollBackoff: [Int] = [10, 30, 60, 120]
-    /// A pane listing commands is open: they're read more often.
+    static let pollBackoff: [Int] = [10, 30, 60, 120]
     private var watching = false
-    /// Each model's fast service tier (`model/list`), for those that have one.
     private var fastTiers: [String: String] = [:]
-    /// Fast mode as last reported to the chat.
     private var fastReported: Bool?
 
     package var sessionId: String? { translator.threadId ?? resumeId }
@@ -104,13 +77,10 @@ package final class CodexBackend: ChatBackend {
         try Task.checkCancellation()
         launches += 1
         options.mode = ProviderDescriptor.codex.held(options.mode, under: options.modeCeiling, most: options.modeMost)
-        // A relaunch may be on another login (a switch): unknown until it says.
         planAccount = nil
-        // A thread with no rollout can't be resumed: a fresh one takes its place.
         let fresh = unwritten && forkAt == nil && !CodexSession.rolloutExists(rolloutPath)
         let resume = fresh ? nil : sessionId
         let kind = fresh ? "fresh" : launches > 1 ? "again" : forkAt != nil ? "fork" : sessionId != nil ? "resume" : "new"
-        // An imported chat's other-agent instructions (a CLAUDE.md), given each time it opens.
         var instructions: String?
         if let file = options.instructions { instructions = await Task.detached { HandoffWriters.instructionText(file) }.value }
         let session: CodexSession
@@ -122,18 +92,15 @@ package final class CodexBackend: ChatBackend {
                 plan: options.planMode, resume: resume, forkAt: forkAt, developerInstructions: instructions,
                 environment: (options.agentPass.map { KoreReach.variables(pass: $0, server: options.agentServer ?? KoreReach.mac) } ?? [:])
                     .merging(options.guardVariables) { $1 })
-            // A restricted folder's own Codex config stays off (`FolderTrust`).
             launch.untrusted = options.restricted?() ?? false
-            // Its auto-compact limit at the wheel's window, the model's effective one, when known.
             if let model = options.model { launch.compactWindow = await Task.detached { CodexModelWindow.window(for: model) }.value }
             if options.agentPass != nil {
-                // Kore's own tools for the agent (`KoreReach`).
                 let server = options.agentServer ?? KoreReach.mac
                 launch.serverArguments = KoreReach.codexArguments(server)
                 launch.pathFirst = server.pathFolder
                 launch.developerInstructions = KoreReach.instructions(with: instructions, server)
             }
-            // Not on a thread the last Kore's app-server may still be on.
+            // Wait for the previous Kore's app-server to exit before resuming: two processes on one thread corrupt it.
             let task = Task { [log] in
                 if let resume { log.waitedOut("codex", chat: resume, try await LastKore.shared.value.gone()) }
                 return try await CodexSession.launch(launch)
@@ -152,8 +119,6 @@ package final class CodexBackend: ChatBackend {
         log.started("codex", chat: sessionId ?? (thread.isEmpty ? nil : thread), pid: await session.process.id, launch: kind)
         let noted = thread.isEmpty ? sessionId : thread
         KoreSessions.shared.record(cli: "codex", session: noted, folder: options.folder, launch: kind)
-        // The login this thread runs on, for usage attribution: read from the app-server's own
-        // login (no plan request), beside the launch rather than before it.
         let launched = launches
         Task { [weak self, folder = options.folder] in
             let account = PlanSnapshot.account(email: await session.accountEmail())
@@ -163,7 +128,6 @@ package final class CodexBackend: ChatBackend {
         }
         let began = ContinuousClock.now
         if replayPending { log.replayStart("codex", chat: sessionId, read: "thread") }
-        // A resumed or forked thread's newest turns, read while Codex resumes it.
         let newest: (turns: [JSONValue], earlier: String?)?
         do {
             newest = try await open(session, page: replayPending ? Self.pageTurns : nil)
@@ -174,17 +138,14 @@ package final class CodexBackend: ChatBackend {
             throw error
         }
         rolloutPath = await session.rolloutPath
-        // Codex had no rollout to resume after all (`CodexSession.isMissingRollout`).
         let replaced = await session.startedFresh
         if replaced { log.relaunch("codex", chat: resume, reason: "no rollout to resume, new thread") }
         if resume == nil && forkAt == nil || replaced { unwritten = true }
         if fresh || replaced, let customName {
-            // The new thread takes the chat's name after its first turn, as a new chat does.
             mayTitle = true
             titlePrompt = customName
         }
         if forkAt != nil {
-            // The fork is its own thread from here on (a relaunch resumes it).
             forkAt = nil
             resumeId = await session.threadId
             if let title = options.forkTitle { try? await session.rename(title) }
@@ -194,16 +155,12 @@ package final class CodexBackend: ChatBackend {
             earlierFrom = newest?.earlier
             rollout = await session.rolloutPath.map(CodexRolloutReader.init)
             var replayed = await replay(newest?.turns ?? [], session)
-            // Under the chat's ceiling (`ModeCeilings`), and the replay's last word says so.
             var held: [ChatEvent] = []
-            // Above it: the mode it launched in, which is under it (`launch()`).
             if let ended = replayed.carried.mode, ProviderDescriptor.codex.held(ended, under: options.modeCeiling, most: options.modeMost) != ended, case let mode = options.mode {
                 replayed.carried.mode = mode
                 held = [.modeChanged(ModeChange(mode: mode, previous: ended, source: .session, at: .now))]
             }
             translator.adopt(replayed.carried)
-            // It carries on with the settings its history ended with (the pill shows them), not
-            // the ones it launched with.
             if let mode = replayed.carried.mode, let permissions = CodexSession.Permissions(rawValue: mode) {
                 options.mode = mode
                 await session.setPermissions(permissions)
@@ -228,7 +185,6 @@ package final class CodexBackend: ChatBackend {
         opening = nil
         pump = Task {
             for await event in session.events {
-                // A new sub-agent's nickname, before the event that makes its card.
                 let unseen = self.translator.unseenAgents(in: event)
                 if !unseen.isEmpty { self.translator.agentThreads.merge(await session.agentThreads(unseen)) { _, new in new } }
                 self.handle(event)
@@ -238,21 +194,17 @@ package final class CodexBackend: ChatBackend {
         fastReported = nil
         yield(.controlsLoaded(controls))
         await settleFastMode(session, model: controls.model)
-        // Remote control stays on across a launch again.
         remoteUp = false
         if remoteWanted { linkRemote(session) }
     }
 
     private func fastTier(_ model: String?) -> String? { model.flatMap { fastTiers[$0] } }
 
-    /// The thread on the user's choice, when they made one in this chat (a launch again, a
-    /// fork), and the chat told what it runs on.
     private func settleFastMode(_ session: CodexSession, model: String?) async {
         var tier = await session.serviceTier
         if options.fastMode != nil || isFast(tier) {
             let wanted = options.fastMode ?? true
             let want = wanted ? fastTier(model) : nil
-            // A resumed/forked chat may choose a model without a fast tier.
             if tier != want {
                 do {
                     try await session.setServiceTier(want)
@@ -274,16 +226,9 @@ package final class CodexBackend: ChatBackend {
         yield(.fastModeChanged(FastModeReport(on: on, offered: true)))
     }
 
-    // MARK: - Remote control
-
-    /// Remote control is on for this chat: made again by each launch.
     private var remoteWanted = false
-    /// This app-server's link has come up: a "disabled" after it means it was turned off elsewhere
-    /// (before it, it's the app-server's state from before Kore asked).
     private var remoteUp = false
-    /// The name the codex CLI's remote clients see this Mac by.
     private var remotePlace: String?
-    /// A short code pairing a new remote client, while it's valid.
     private var remoteCode: String?
 
     package func setRemoteControl(_ on: Bool) async throws {
@@ -323,11 +268,9 @@ package final class CodexBackend: ChatBackend {
         remoteOff()
         yield(.notice(remoteEndedForAccount))
         log.remote("codex", chat: sessionId, on: false)
-        // The old login's link ends with its app-server anyway; this ends it at once.
         if let session { Task { _ = try? await session.setRemoteControl(false) } }
     }
 
-    /// Makes the link again after a launch; a refusal ends it, with the CLI's reason.
     private func linkRemote(_ session: CodexSession) {
         translator.remoteActive = true
         yield(.remoteControl(RemoteControl(state: .connecting, place: remotePlace)))
@@ -343,7 +286,6 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
-    /// `remoteControl/status/changed`, or an answer carrying the same.
     private func remoteStatus(_ status: String, serverName: String?) {
         guard remoteWanted else { return }
         if let serverName, !serverName.isEmpty { remotePlace = serverName }
@@ -356,14 +298,12 @@ package final class CodexBackend: ChatBackend {
         case "errored":
             yield(.remoteControl(RemoteControl(state: .failed("the link failed"), place: remotePlace)))
         case "disabled":
-            // Turned off elsewhere (the CLI's own command), once it was up.
             if remoteUp { remoteOff() }
         default:
             yield(.remoteControl(RemoteControl(state: .connecting, place: remotePlace)))
         }
     }
 
-    /// A short code for pairing a new remote client, shown on the mark until it expires.
     private func pairRemote() {
         guard let session else { return }
         Task {
@@ -380,7 +320,6 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
-    /// Through the chat's app-server; once it has exited, or before it starts, a short-lived one.
     package func usage() async throws -> PlanReading {
         if let session, let reading = try? await session.planUsage() { return reading }
         return try await PlanUsage.codex()
@@ -390,9 +329,6 @@ package final class CodexBackend: ChatBackend {
         await Task.detached(priority: .utility) { await KoreUsage.shared.shares(for: reading, cli: "codex") }.value
     }
 
-    /// A confirmed reset stays on this server's account. If it dies during an account switch,
-    /// fail and let the user retry after a fresh reading; a new server could use another login.
-    /// A resting chat starts none for it: the user sends a message first.
     package func useReset(credit: String?, attempt: UUID) async throws -> PlanResetOutcome {
         guard let session else {
             if accountBlocked || accountClosing != nil { throw CodexAppServer.Failure.notRunning }
@@ -401,8 +337,6 @@ package final class CodexBackend: ChatBackend {
         return try await session.useReset(credit: credit, attempt: attempt)
     }
 
-    /// A page of turns as events, with their settings from the rollout, parsed off the main
-    /// thread on a translator of its own.
     private func replay(_ turns: [JSONValue], _ session: CodexSession) async -> CodexTranslator.Replayed {
         let wanted = turns.map { CodexRolloutReader.Turn(id: $0["id"]?.string ?? "", start: CodexTranslator.date($0["startedAt"])) }
         let reader = rollout
@@ -412,20 +346,16 @@ package final class CodexBackend: ChatBackend {
             return (settings, reader)
         }.value
         rollout = read
-        // Its sub-agents' nicknames and outcomes: metadata reads, about a millisecond each.
         let agents = await session.agentThreads(CodexTranslator.agents(in: turns))
         translator.agentThreads.merge(agents) { live, _ in live }
         return await CodexTranslator.replayed(turns, rollout: settings, folder: options.folder, agents: agents)
     }
 
-    /// Models (falling back to the account's default when the configured one isn't offered),
-    /// effort, and the `/` menu: Codex's own commands plus its skills.
     package func listModels() async -> [ModelOption]? {
         guard let session, let list = try? await session.models() else { return nil }
         return options(list)
     }
 
-    /// The listed models Codex doesn't hide, each fast tier noted.
     private func options(_ list: [JSONValue]) -> [ModelOption] {
         list.compactMap { json -> ModelOption? in
             guard let id = json["id"]?.string, json["hidden"]?.bool != true else { return nil }
@@ -438,9 +368,7 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
-    /// Codex's own "/" commands, before its skills. Its TUI's /clear starts another thread, which
-    /// the app-server has no request for: not listed.
-    package nonisolated static let builtinCommands = [
+    nonisolated static let builtinCommands = [
         SlashCommand(name: "plan", description: "Plan mode", hint: "", kind: .command),
         SlashCommand(name: "compact", description: "Summarize the thread to free up context", hint: "", kind: .command),
         SlashCommand(name: "goal", description: "Set a goal Codex keeps working toward until it is done", hint: "[objective|clear]", kind: .command),
@@ -449,14 +377,11 @@ package final class CodexBackend: ChatBackend {
         .rename,
     ]
 
-    /// A typed "/" command Codex runs itself rather than as a prompt.
     package enum Typed: Equatable {
         case plan, compact
         case rename(String)
         case goal(String), goalShow, goalClear
-        /// `review/start`'s target: the uncommitted changes, or the instructions given.
         case review(JSONValue)
-        /// Sent as this prompt instead (/init's, as Codex's TUI sends it).
         case prompt(String)
     }
 
@@ -476,15 +401,13 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
-    /// The thread's goal as one line, or how to set one.
-    package nonisolated static func goalLine(_ goal: JSONValue?) -> String {
+    nonisolated static func goalLine(_ goal: JSONValue?) -> String {
         guard let objective = goal?["objective"]?.string else { return "No goal set. Usage: /goal <objective>, or /goal clear" }
         let status = goal?["status"]?.string.map { " (\($0))" } ?? ""
         return "Goal: \(objective)\(status)"
     }
 
-    /// Codex's TUI's /init prompt (codex-cli 0.170.0), word for word.
-    package nonisolated static let initPrompt = """
+    nonisolated static let initPrompt = """
         Generate a file named AGENTS.md that serves as a contributor guide for this repository.
         Before writing, check whether AGENTS.md already exists in the current working directory. If it does, do not overwrite or modify it.
         Your goal is to produce a clear, concise, and well-structured document with descriptive headings and actionable explanations for each section.
@@ -550,17 +473,12 @@ package final class CodexBackend: ChatBackend {
                     name: name, description: json["shortDescription"]?.string ?? json["description"]?.string ?? "",
                     hint: "", kind: .skill)
             }
-        // What the thread runs at; the model's default only when Codex didn't say.
         let running = await session.reasoningEffort
         let effort = options.effort ?? running
             ?? current.flatMap { id in list.first { $0["id"]?.string == id } }?["defaultReasoningEffort"]?.string
         return ChatControls(models: models, model: current, effort: effort, commands: commands)
     }
 
-    // MARK: - Child threads another client runs
-
-    /// After a replay: the child threads it never saw end, as their rollouts say (read with the
-    /// replay's lookup). Those that ended end now; those still running are followed.
     private func settleUnfinished() {
         for thread in translator.unfinishedAgents() {
             guard let info = translator.agentThreads[thread], info.path != nil else { continue }
@@ -570,7 +488,7 @@ package final class CodexBackend: ChatBackend {
                 yield(.agentResumed(id: thread))
                 translator.log.resumed("codex", chat: sessionId, agent: thread, via: "replay, rollout still written")
                 follow(thread, info)
-            case .stopped:  // the replay stops it
+            case .stopped:
                 translator.log.status(
                     "codex", chat: sessionId, agent: thread, to: "stopped", source: Self.source(of: info), via: "replay")
             }
@@ -578,7 +496,6 @@ package final class CodexBackend: ChatBackend {
         flush()
     }
 
-    /// Why its rollout says it ended: its last turn aborted (a stop's mark), else it went quiet.
     private static func source(of info: CodexAgentThread) -> AgentLog.Source {
         switch info.lastEnd {
         case .completed?: .fileFinished
@@ -587,8 +504,6 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
-    /// Its rollout, looked at each second and read again (its last 64 KB) only when it grew,
-    /// until its turn ends there or it stays quiet past `AgentOutcome.quietLimit`.
     private func follow(_ thread: String, _ first: CodexAgentThread) {
         guard follows[thread] == nil, let path = first.path else { return }
         observed.insert(thread)
@@ -618,9 +533,6 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
-    // MARK: - Events
-
-    /// Calls Approve for me's reviewer refused: their cards (`CodexAutoStops`).
     private let stops = CodexAutoStops()
 
     private func reviewed(_ event: CodexEvent) {
@@ -641,8 +553,6 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
-    /// The plan once this login has gone quiet (`PlanQuietReads`): `account/rateLimits/read` on
-    /// this chat's own app-server, no model request; kept as the turn's readings are.
     private func quietRead() async {
         guard let session, let snapshot = await session.rateLimitsSnapshot(account: planAccount) else { return }
         PlanSnapshotLog.shared.append(snapshot)
@@ -652,8 +562,6 @@ package final class CodexBackend: ChatBackend {
     private func handle(_ event: CodexEvent) {
         reviewed(event)
         if case .raw("account/rateLimits/updated", let params) = event {
-            // The plan's windows as Codex pushed them during a turn: kept for usage attribution,
-            // and the usage mark.
             let snapshot = PlanSnapshot.codex(rateLimits: params, account: planAccount, source: "stream")
             PlanSnapshotLog.shared.append(snapshot)
             options.planWindows?(snapshot)
@@ -661,14 +569,12 @@ package final class CodexBackend: ChatBackend {
         }
         translator.translate(event)
         flush()
-        // As each turn starts: the tier it runs on.
         if case .raw("thread/settings/updated", let params) = event, let settings = params["threadSettings"] {
             reportFast(settings["serviceTier"]?.string)
         }
         if case .turnCompleted(let result) = event {
             KoreUsageRefresh.soon("codex")
             PlanQuietReads.shared.ended("codex", account: planAccount) { [weak self] in await self?.quietRead() }
-            // A turn that failed may have left no rollout: the next launch looks for it.
             if result.status == "completed" { unwritten = false }
             saveTitle()
         }
@@ -676,7 +582,6 @@ package final class CodexBackend: ChatBackend {
         if case .error(let message, false) = event { stderrTail.append("error: \(message)\n") }
         if case .remoteControl(let status, let serverName, _) = event { remoteStatus(status, serverName: serverName) }
         if case .exited(let status) = event {
-            // The link went with the app-server; the next launch makes it again.
             remoteUp = false
             if remoteWanted { yield(.remoteControl(RemoteControl(state: .failed(ClaudeBackend.remotePaused), place: remotePlace))) }
             if let ended = session { logExit(ended, reported: status) }
@@ -688,10 +593,8 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
-    /// What the running app-server wrote to stderr, for its exit line.
     private var stderrTail = StderrTail()
 
-    /// How the app-server ended, once it has (one Kore ended takes up to its close grace).
     private func logExit(_ session: CodexSession, reported: Int32? = nil) {
         let chat = sessionId
         let log = log
@@ -716,7 +619,6 @@ package final class CodexBackend: ChatBackend {
                 follows.removeValue(forKey: id)?.cancel()
             }
             switch event {
-            // A command's own news: the lists after it start again from the shortest wait.
             case .commandStarted, .commandChanged, .commandEnded: terminalPollStep = 0
             default: break
             }
@@ -728,7 +630,6 @@ package final class CodexBackend: ChatBackend {
             Task {
                 let changes = await task.value
                 if !changes.isEmpty { yield(.turnChanges(turn, changes)) }
-                // Kept for a resumed chat, by Codex's turn id: shell edits are in no item.
                 if !changes.isEmpty {
                     Task.detached(priority: .utility) { TurnChangeLog.record(changes, key: turn, folder: folder) }
                 }
@@ -746,7 +647,6 @@ package final class CodexBackend: ChatBackend {
         if case .agentSpawned(let agent) = event, agent.kind == nil { readKind(agent.id) }
     }
 
-    /// How a child started, from its thread's metadata (`forkedFromId`): one read, no turns.
     private func readKind(_ id: String) {
         guard let session else { return }
         Task { [weak self] in
@@ -755,13 +655,8 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
-    // MARK: - Actions
-
-    /// Kore's ids for the messages sent in this run → the turns they started: a row's id is
-    /// Kore's (`send`'s `id`), a turn's is Codex's.
     private var sentTurns: [String: String] = [:]
 
-    /// Arsenal's change, for the next message (`send`).
     private var turnNote: String?
 
     package func noteNextTurn(_ note: String) { turnNote = note }
@@ -769,21 +664,18 @@ package final class CodexBackend: ChatBackend {
     package func send(_ text: String, files: [Attachments.File], queued: String?, id: String?) async throws -> Bool {
         var text = text
         let typed = files.isEmpty ? Self.typed(text) : nil
-        // The Codex extension's /plan is a local toggle: nothing is sent.
         if typed == .plan {
             await setPlanMode(!options.planMode)
             return false
         }
         try await start()
         guard let session else { return false }
-        // Its own slash commands map to RPCs (as in t3code, and Codex's TUI); anything else is a prompt.
         switch typed {
         case .compact:
             translator.compactRequested = true
             try await session.compact()
             return true
         case .rename(let name):
-            // The Codex TUI's /rename: the thread's name, set as Kore's own rename sets it.
             guard !name.isEmpty else {
                 yield(.notice(SlashCommand.renameUsage))
                 return false
@@ -803,7 +695,6 @@ package final class CodexBackend: ChatBackend {
             yield(.notice(try await session.clearGoal() ? "Goal cleared" : "No goal to clear"))
             return false
         case .review(let target):
-            // A turn of its own on this thread; its findings come as the turn's answer.
             try await session.review(target)
             return true
         case .prompt(let prompt):
@@ -815,8 +706,6 @@ package final class CodexBackend: ChatBackend {
             titlePrompt = FallbackTitle.from(text)
             titlePromptText = text
         }
-        // Kore's note joins the thread's history as a developer message, seen from this turn and
-        // in no Codex view (`thread/inject_items`).
         if let note = turnNote {
             turnNote = nil
             try? await session.inject([["type": "message", "role": "developer", "content": [["type": "input_text", "text": .string(note)]]]])
@@ -824,10 +713,8 @@ package final class CodexBackend: ChatBackend {
         let input: JSONValue =
             files.isEmpty
             ? [["type": "text", "text": .string(text), "text_elements": []]]
-            // A text file goes whole (`fileNote`): read off the main actor, as Claude's are.
             : await Task.detached { Attachments.codexInput(text: text, files: files, media: await AttachedMedia.read(files)) }.value
         if let queued {
-            // While a turn runs, the message joins it (`turn/steer`); otherwise it's the next turn.
             if await session.activeTurnId != nil {
                 translator.queuedRequest(queued)
                 log.queue("send", "codex", chat: sessionId, id: queued, via: "steer")
@@ -837,15 +724,12 @@ package final class CodexBackend: ChatBackend {
                     flush()
                     return true
                 } catch {
-                    // The turn may have ended meanwhile. Keep this id waiting through fallback.
                 }
             }
             log.queue("send", "codex", chat: sessionId, id: queued, via: "start")
-            // An active turn can appear between the check above and turn/start. In that case
-            // Codex steers it without another turn/started; match its user-message receipt.
+            // A turn can start between this check and turn/start; Codex then steers it without another turn/started.
             translator.queuedRequest(queued, startsTurn: true)
         }
-        // Snapshot before Codex can edit anything; the turn itself opens on turn/started.
         let began = translator.files.begin()
         await translator.files.ready()
         translator.ownTurnSent = true
@@ -872,7 +756,6 @@ package final class CodexBackend: ChatBackend {
 
     package func respond(to approvalID: String, _ decision: Decision) async {
         if approvalID.hasPrefix(CodexAutoStops.idPrefix) {
-            // Run once: Codex's own one retry of the denied action; Deny: the card goes.
             guard let card = stops.take(approvalID), card.refusal == nil, case .allow = decision, let session else { return }
             do { try await session.approveDenied(card.event) } catch { yield(.notice("Couldn't let it run once: \(Chat.reason(error))")) }
             return
@@ -881,8 +764,6 @@ package final class CodexBackend: ChatBackend {
         try? await session.respond(to: request, Self.decision(decision, for: request))
     }
 
-    /// What an answer tells Codex. Always allow is Codex's own: its proposed prefix rule for a
-    /// command, else the session's.
     package static func decision(_ decision: Decision, for request: CodexApproval) -> CodexDecision {
         switch decision {
         case .allow, .approvePlan: .accept
@@ -892,14 +773,11 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
-    /// `thread/compact/start`: Codex runs it as a turn of its own (a `contextCompaction` item).
-    /// It takes no instructions.
     package func compact(instructions: String) async throws {
         try await start()
         guard let session else { return }
         translator.compactRequested = true
         try await session.compact()
-        // `thread/compact/start` takes no instructions: said, not dropped unseen.
         if !instructions.isEmpty { yield(.notice("Codex compacts without instructions, so yours weren't used")) }
     }
 
@@ -922,13 +800,10 @@ package final class CodexBackend: ChatBackend {
 
     package func setModel(_ id: String) async throws {
         if let session, isFast(await session.serviceTier) || options.fastMode == true {
-            // Clear an unsupported tier before selecting the model; on refusal keep the old
-            // model. The preference survives the standard-speed model for switching back.
             try await session.setServiceTier(fastTier(id))
             options.fastMode = true
             reportFast(await session.serviceTier)
         } else if session == nil, options.fastMode == nil, fastReported == true {
-            // Picked while its CLI rests: the preference survives as above, for the next launch.
             options.fastMode = true
         }
         options.model = id
@@ -940,12 +815,10 @@ package final class CodexBackend: ChatBackend {
     }
 
     package func setEffort(_ level: String) async {
-        // Kept for a launch again (a fresh thread starts on it too).
         options.effort = level
         await session?.setEffort(level)
     }
 
-    /// The thread's service tier, from the next turn; kept for a launch again.
     package func setFastMode(_ on: Bool) async throws {
         guard let session else { throw CodexAppServer.Failure.notRunning }
         let running = await session.model
@@ -966,7 +839,7 @@ package final class CodexBackend: ChatBackend {
         try await session?.rename(title)
     }
 
-    /// Once, with one retry (the extension's: a thread just started can say its rollout is empty).
+    // A just-started Codex thread can report its rollout empty; retry once.
     private func saveTitle() {
         guard mayTitle, let name = titlePrompt, let session else { return }
         mayTitle = false
@@ -983,19 +856,12 @@ package final class CodexBackend: ChatBackend {
                     #endif
                 }
             }
-            // Then a model's title in its place, as Claude's chats get, unless renamed meanwhile.
             guard let model, let title = await session.generateTitle(from: prompt, model: model), customName == nil else { return }
             try? await session.rename(title)
             yield(.titleChanged(title))
         }
     }
 
-    // MARK: - Commands
-
-    /// While a terminal that outlived its turn runs: each owning thread's list, at once, then
-    /// every 2 s while a pane shows them, else 10 s, 30 s, 60 s and at most 2 min apart while
-    /// nothing changes (a change, a command's event or the pane opening starts over at 10 s).
-    /// Nothing is read while nothing runs.
     private func pollTerminals(restart: Bool = false) {
         if restart {
             terminalPollStep = 0
@@ -1008,7 +874,6 @@ package final class CodexBackend: ChatBackend {
         terminalPoll = Task {
             while !Task.isCancelled, translator.commands.hasLive, let session {
                 for owner in translator.commands.liveOwners {
-                    // An older CLI without the experimental list leaves the rows to their items.
                     guard let terminals = try? await session.backgroundTerminals(of: owner.sub) else { continue }
                     translator.terminalsListed(terminals, owner: owner)
                 }
@@ -1032,7 +897,6 @@ package final class CodexBackend: ChatBackend {
             translator.stopRefused(id)
             throw error
         }
-        // Its `item/completed` follows; one that had already ended is done.
         if !terminated {
             translator.stopRefused(id)
             translator.commandGone(id)
@@ -1043,7 +907,6 @@ package final class CodexBackend: ChatBackend {
     package func watchCommands(_ closely: Bool) async {
         let opened = closely && !watching
         watching = closely
-        // A pane opening reads at once, whatever the wait was.
         pollTerminals(restart: opened)
     }
 
@@ -1056,32 +919,24 @@ package final class CodexBackend: ChatBackend {
         try? await start()
         guard let session, let turns = try? await session.readThread(id) else { return [] }
         let history = await CodexTranslator.agentHistory(turns, agent: id, folder: options.folder, agents: translator.agentThreads)
-        // Its own sub-agents and last words, as an older page's are: the live mode stays.
         translator.adopt(history.carried, history: true)
         return history.events
     }
 
-    /// The turns before the message's turn, forked by the new tab's own app-server when it opens
-    /// (`thread/fork` through the turn before; a thread forked here would stay this process's to
-    /// write); the message itself goes in the new tab's composer.
+    // Fork in the new tab's app-server: a thread forked here would stay this process's to write.
     package func fork(message id: String?, text: String) async throws -> ForkStart {
         try await start()
         guard let session, let thread = sessionId else { return .fresh }
         let found = try await locate(session, thread, id: id, text: text)
-        // The thread's first turn: nothing comes before it.
         return found.before.map { .pending(ForkPoint(from: thread, at: $0)) } ?? .fresh
     }
 
-    /// A message's turn, the one before it, and the turns after it.
     private struct Located {
         let turn: String
         let later: [String]
         var before: String?
     }
 
-    /// The turn holding a message: by its id (a turn's, or the one Kore sent it with), else by
-    /// its text where only one turn has it (of two "yes", the text can't say which was meant).
-    /// Read a page at a time from the end: a long thread's turns are never read whole for an id.
     private func locate(_ session: CodexSession, _ thread: String, id: String?, text: String) async throws -> Located {
         if let id = id.map({ sentTurns[$0] ?? $0 }),
             let found = try await scan(session, thread, view: .notLoaded, unique: false, at: { $0["id"]?.string == id })
@@ -1094,8 +949,6 @@ package final class CodexBackend: ChatBackend {
         return found
     }
 
-    /// The newest turn `match` accepts. `unique`: every turn is read, and a second one accepted
-    /// throws `ForkError.ambiguous`.
     private func scan(
         _ session: CodexSession, _ thread: String, view: CodexSession.TurnsView, unique: Bool, at match: (JSONValue) -> Bool
     ) async throws -> Located? {
@@ -1121,8 +974,7 @@ package final class CodexBackend: ChatBackend {
         return found
     }
 
-    /// Opens the thread. The app-server before this one can still hold it for a moment (a reload
-    /// right after a rollback): Codex says so, and a refusal that way isn't its last word.
+    // The previous app-server can hold the thread for a moment; a refusal for that reason isn't final.
     private func open(_ session: CodexSession, page: Int?) async throws -> (turns: [JSONValue], earlier: String?)? {
         for _ in 0..<10 {
             do {
@@ -1134,7 +986,6 @@ package final class CodexBackend: ChatBackend {
         return try await session.open(page: page)
     }
 
-    /// A turn holding this message as sent.
     private static func sent(_ text: String) -> (JSONValue) -> Bool {
         { turn in
             (turn["items"]?.array ?? []).contains { item in
@@ -1145,15 +996,10 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
-    /// Cut back in place (`thread/revert`): the same thread goes on from the turn before. What
-    /// the reverted turns started and still runs (terminals that outlived them, child threads)
-    /// stops first: it would go on into a history that no longer has it.
     package func rollback(message id: String?, text: String) async throws -> (events: [ChatEvent], more: Bool) {
-        // One at a time (two devices at once): each reverts the thread as the one before left it.
         try await rollbacks.run { [self] in try await revert(message: id, text: text) }
     }
 
-    /// Rollbacks in the order asked (`rollback`).
     private let rollbacks = OneAtATime()
 
     package func restorePlan() async -> FileRestorePlan? { await TurnFiles.plan(session: sessionId, folder: options.folder) }
@@ -1167,7 +1013,6 @@ package final class CodexBackend: ChatBackend {
         for terminal in work.terminals { _ = try? await session.terminate(process: terminal.process, in: terminal.owner.sub) }
         for child in work.children { try? await session.interrupt(thread: child.thread, turn: child.turn) }
         try await session.revert(thread, before: found.turn)
-        // The cut turns' files wait for a restore (`FileHistory`).
         FileHistory.of(thread).cut(key: found.turn)
         let page = try await session.turns(of: thread, limit: Self.pageTurns)
         earlierFrom = page.earlier
@@ -1177,8 +1022,6 @@ package final class CodexBackend: ChatBackend {
         return (replayed.events, page.earlier != nil)
     }
 
-    /// Through the thread's last turn (`thread/fork`'s `lastTurnId` keeps turns through it):
-    /// only the newest page is read, one turn without its items.
     package func forkAtEnd() async throws -> ForkStart {
         try await start()
         guard let session, let thread = sessionId else { return .fresh }
@@ -1187,17 +1030,13 @@ package final class CodexBackend: ChatBackend {
         return .pending(ForkPoint(from: thread, at: last))
     }
 
-    /// The ten turns before the ones shown.
     package func earlier() async -> (events: [ChatEvent], more: Bool)? { await earlier(turns: Self.pageTurns) }
 
-    /// Read a page at a time with only the messages in each turn (`summary`), no tool output.
     package func earlierMessages() async -> [EarlierMessage] {
         guard let cursor = earlierFrom else { return [] }
         return await earlierMessages(before: cursor)
     }
 
-    /// Only with its app-server up (no CLI is started for this): the page of turns from the
-    /// thread's end through the message's says where the turns before it go on.
     package func unloadPoint(message id: String?, text: String) async -> UnloadPoint? {
         guard let session, let thread = sessionId, let found = try? await locate(session, thread, id: id, text: text),
             let newest = try? await session.turns(of: thread, before: nil, limit: found.later.count + 1, view: .notLoaded),
@@ -1223,7 +1062,6 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
-    /// A page read as `earlier(turns:)` reads it, nothing adopted or moved.
     package func history(before cursor: String?, turns: Int) async -> HistoryPage? {
         guard let from = cursor ?? earlierFrom else { return nil }
         if session == nil { try? await start() }
@@ -1239,7 +1077,6 @@ package final class CodexBackend: ChatBackend {
             let older = try? await session.turns(of: thread, before: from, limit: turns)
         else { return nil }
         earlierFrom = older.earlier
-        // An older page is history only: it starts from no mode and leaves the live one alone.
         let replayed = await replay(older.turns, session)
         translator.adopt(replayed.carried, history: true)
         return (replayed.events, older.earlier != nil)
@@ -1247,8 +1084,6 @@ package final class CodexBackend: ChatBackend {
 
     package var observedAgents: Set<String> { observed }
 
-    /// Coalesced across rapid switches; cancellation of an obsolete chat task never skips
-    /// waiting for its old child, and external file observers keep their actual lifecycle.
     package func relaunchAfterAccountChange() async -> Bool {
         if let accountClosing { return await accountClosing.value }
         let task = Task { await stopForAccountChange() }
@@ -1297,10 +1132,8 @@ package final class CodexBackend: ChatBackend {
     }
 
     package func relaunch(reason: String) async {
-        // A new account may resume what the last one couldn't.
         refused = nil
         await end(reason: reason)
-        // A chat that's remotely controlled comes back at once, for its remote side.
         if remoteWanted { Task { try? await start() } }
     }
 
@@ -1310,17 +1143,14 @@ package final class CodexBackend: ChatBackend {
         return true
     }
 
-    /// The process ends, saying nothing to the chat: the next `start()` launches it again.
     private func end(reason: String) async {
         guard let session else { return }
         log.relaunch("codex", chat: sessionId, reason: reason)
-        // Its terminals, and the child threads it ran, end with its process.
         translator.relaunched()
         translator.cliExited(observed: observedAgents)
         flush()
         terminalPoll?.cancel()
         terminalPoll = nil
-        // Its exit isn't the chat's news: the pump goes first.
         pump?.cancel()
         pump = nil
         resumeId = sessionId

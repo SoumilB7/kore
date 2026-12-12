@@ -3,9 +3,6 @@ import KoreLink
 import KoreUI
 import src
 
-/// Arsenal's Own through the real `kore`: chosen in the tab's tiers popup, it changes the chat it
-/// runs in as the composer would (model, effort, name, compact, the mode only downwards), says so in
-/// the chat, and reaches no other chat. Back at Watch, none of it.
 final class ArsenalOwn: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript {
@@ -19,7 +16,6 @@ final class ArsenalOwn: ChatStoryline {
             turns: [CLIScript.reply("Ready.")])
     }
 
-    /// Opens `role`'s tiers from the titlebar's icon and picks the row titled `title`.
     private struct PickTier: Step {
         let role: String
         let title: String
@@ -69,12 +65,10 @@ final class ArsenalOwn: ChatStoryline {
             Do("a in Codex's Full access") { story in try AgentCast.of(story).chat("a").storySetMode("fullAccess") },
             chat("Full access") { $0.mode == "fullAccess" },
         ] : []) + [
-            // Read: reads, and changes nothing.
             Key(.cmdOption("k")),
             tier(.watch, "⌥⌘K"),
             KoreAs(["model", "verse"], a, "Read can't switch the model", status: 5, says: notCovered),
 
-            // Window, from the tiers popup: the chat's last tier from then on.
             PickTier(role: "a", title: "Window"),
             tier(.own, "picked in the popup"),
             KoreAs(["whoami"], a, "whoami says Window", expect: ["{a}", "· Window"]),
@@ -89,9 +83,7 @@ final class ArsenalOwn: ChatStoryline {
             chat("the tab has it") { $0.storyTitle == "Own test" },
             KoreAs(["compact"], a, "compact, idle", expect: ["Compacting."]),
 
-            // No name another open chat has; format characters dropped.
             CastChat("b"),
-            // Another chat in its window: Window's too (the owner, 2026-12-04).
             Expect("b on Haiku") { story in try AgentCast.of(story).chat("b").storyModel == "haiku" },
             KoreAs(["model", "{b}", "verse"], a, "another chat in its window", expect: ["Model Verse."]),
             Expect("b's composer has it") { story in try AgentCast.of(story).chat("b").storyModel == "verse" },
@@ -99,8 +91,6 @@ final class ArsenalOwn: ChatStoryline {
             KoreAs(["rename", "Own\u{202E} test 2"], a, "a bidi override dropped", expect: ["Renamed."]),
             chat("the name without it") { $0.storyTitle == "Own test 2" },
 
-            // "Allow commands in Plan" on: Plan allows commands on Auto's rails, so it ranks like Auto:
-            // above Manual (the user's to give), under Codex's Full access (a lowering).
             Do("the user turns on Allow commands in Plan for a") { story in try AgentCast.of(story).chat("a").storySetPlanAllow(true) },
         ] + (codex ? [
             KoreAs(["mode", "plan"], a, "to Plan from Full access, though it allows commands", expect: ["Plan"]),
@@ -113,26 +103,22 @@ final class ArsenalOwn: ChatStoryline {
             Do("and off again") { story in try AgentCast.of(story).chat("a").storySetPlanAllow(false) },
             KoreAs(["show", "{b}"], a, "still reads it") { status, _, _ in status == 0 },
 
-            // Back to Read: Window's commands go with it.
             PickTier(role: "a", title: "Read"),
             tier(.watch, "Read again"),
             KoreAs(["effort", "low"], a, "Read again can't", status: 5, says: notCovered),
             PickTier(role: "a", title: "Window"),
             tier(.own, "Window again"),
         ] + (codex ? [
-            // Codex: Window lowers the mode, and leaving Full access ends its access, after the answer.
             KoreAs(["mode", "approveForMe"], a, "lower, out of Full access", expect: ["Mode Approve for me.", "Kore access ends"]),
             chat("the mode is lower") { $0.mode == "approveForMe" },
             tier(nil, "out of Full access"),
             Expect("no socket") { _ in AgentChannel.current == nil && !FileManager.default.fileExists(atPath: socket) },
         ] : [
-            // Claude: from Auto, not to Edit automatically, which accepts edits Auto would review.
             Do("the user puts a in Auto") { story in try AgentCast.of(story).chat("a").storySetMode("auto") },
             chat("Auto") { $0.mode == "auto" },
             KoreAs(["mode", "acceptEdits"], a, "Auto to Edit automatically is the user's", status: 1, says: "Auto would review"),
             chat("still Auto") { $0.mode == "auto" },
             Do("the user puts a back in Manual") { story in try AgentCast.of(story).chat("a").storySetMode("default") },
-            // Down to Plan; never up.
             KoreAs(["mode", "acceptEdits"], a, "raising stays the user's", status: 1, says: "Only you can raise a chat's mode."),
             chat("the mode as it was") { $0.mode == "default" },
             KoreAs(["mode", "plan"], a, "lower, to Plan", expect: ["Mode Plan."]),

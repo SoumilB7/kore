@@ -14,15 +14,10 @@ import KoreTrust
 import LinkProtocol
 import Tailnet
 
-// A child kore-host starts through itself (`Disclaim`): it becomes that program here, its signals
-// at their defaults and none blocked, before anything else runs.
 Disclaim.execIfAsked()
 
-// Small pages only, before anything is allocated (`run` and `attach` alike): a huge page touched
-// once stays resident whole.
 HostMemory.smallPages()
 
-/// kore-host: Kore's chats on a headless machine, served over the link (`docs/kore-host.md`).
 let usage = """
     usage: kore-host run
            kore-host join
@@ -46,8 +41,6 @@ let usage = """
            kore-host --version
     """
 
-// The Mac's diagnostic logs (`~/Library/Logs/Kore`) aren't kept on a box: kore-host's own lines go
-// to stderr, which is the journal under systemd. KORE_LOG_DIR set by hand still wins.
 setenv("KORE_LOG_DIR", "off", 0)
 
 func fail(_ message: String, code: Int32 = 2) -> Never {
@@ -56,20 +49,15 @@ func fail(_ message: String, code: Int32 = 2) -> Never {
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
-// `kore` in a box chat's shell: the link kore-host puts at the front of its PATH.
 if URL(fileURLWithPath: CommandLine.arguments.first ?? "").lastPathComponent == "kore" { exit(HostCommand.run(arguments)) }
 let paths = HostPaths()
 let grants = GrantStore(paths.grants)
-/// Run in a box chat's shell, where its `kore` finds the chat: services and grants are the owner's.
 let inChat = ProcessInfo.processInfo.environment[KoreReach.chatVariable] != nil
 let home = HostPaths.home()
 var keep: [Any] = []
 
-/// `update` and `verify`'s checker for this binary.
 func releaseUpdater() -> HostUpdate {
     #if DEBUG
-    // Release rehearsals only (scripts/tests/release-rehearsal.sh): a debug build takes a
-    // throwaway key, version and platform. A release build has none of this.
     var updater = HostUpdate(target: URL(fileURLWithPath: HostService.executable()))
     let test = ProcessInfo.processInfo.environment
     if let key = test["KORE_TEST_RELEASE_KEY"] { updater.key = key }
@@ -81,7 +69,6 @@ func releaseUpdater() -> HostUpdate {
     #endif
 }
 
-/// KoreNet on or off in config.json, and the running daemon told (SIGHUP).
 func setNet(_ on: Bool) {
     var config = HostConfig.load(paths.config, home: home.path)
     config.net = on
@@ -92,7 +79,6 @@ func setNet(_ on: Bool) {
     }
 }
 
-/// The running daemon's pid, for "already running".
 func runningPid() -> String {
     let pid = (try? String(contentsOf: paths.pid, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
     return pid.map { " (pid \($0))" } ?? ""
@@ -100,33 +86,25 @@ func runningPid() -> String {
 
 switch arguments.first {
 case "pipe":
-    // rsync's remote shell for a copy to another box (`pipe.send`): its pipe from this daemon.
     exit(PipeClient.run(Array(arguments.dropFirst())))
 case "run":
     signal(SIGPIPE, SIG_IGN)
-    // Started from a chat's shell, the daemon would pass its agent pass to every terminal and
-    // helper: dropped (each box chat's CLI gets its own).
+    // Drop inherited agent credentials: started from a chat shell they would leak to every terminal and helper.
     HostDaemon.dropInheritedAgentCredentials()
-    // Its memory (keys, grants) isn't readable by the user's other processes.
     HostMemory.keepPrivate()
     if let problem = paths.runtimeProblem { fail("kore-host: \(problem)") }
     if HostLock.held(paths.lock) { fail("kore-host is already running\(runningPid()); this one stops here") }
-    // Every child (a chat's CLI, rsync, the reaper) starts through this binary, so it can be
-    // stopped: the daemon ignores and blocks the signals it handles itself.
+    // Children start through this binary to reset signals the daemon ignores and blocks, so they stay killable.
     Disclaim.trampoline = Bundle.main.executablePath
     HostAskHook.install()
     HostDaemon.keepSenders(paths)
     let host = HostDaemon(paths: paths)
-    // `kore-host net on|off` (and `join`, and a Mac's upgrade) change config.json and signal:
-    // KoreNet follows at once. Taken before start: its pid is there from the start's first
-    // moment, and a SIGHUP's default would end a daemon still starting. One that comes meanwhile
-    // waits on the main queue, applied as soon as start returns.
+    // Ignore SIGHUP before start: its default action would kill a daemon still starting.
     signal(SIGHUP, SIG_IGN)
     let reload = DispatchSource.makeSignalSource(signal: SIGHUP, queue: .main)
     reload.setEventHandler { MainActor.assumeIsolated { host.reloadNet() } }
     reload.resume()
     keep.append(reload)
-    // `kore-host devices remove`: the book changed (SIGUSR1): links of devices gone end now.
     signal(SIGUSR1, SIG_IGN)
     let devicesChanged = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
     devicesChanged.setEventHandler { MainActor.assumeIsolated { host.devicesChanged() } }
@@ -155,9 +133,7 @@ case "run":
         let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
         source.setEventHandler {
             MainActor.assumeIsolated {
-                // SIGINT is a person stopping it; SIGTERM may be a restart (systemd, an update).
                 host.stop(restarting: number == SIGTERM && HostDaemon.restarting(paths))
-                // Each link's `bye` (restart or quit) out before the process goes.
                 SocketEnd.settle()
                 exit(0)
             }
@@ -168,8 +144,6 @@ case "run":
     keep.append(host)
     dispatchMain()
 case "allow" where arguments.contains("--service"):
-    // A service on this box (a watcher, a cron job): messages into chats, nothing else, once you
-    // Allow it on the card on your Mac or phone.
     exit(ServiceCommands.allow(Array(arguments.dropFirst()), inChat: inChat, sendWith: "kore-host kore") { HostServiceCommands.ask($0, paths: paths) })
 case "allow":
     guard arguments.count >= 2 else { fail(usage) }
@@ -185,18 +159,13 @@ case "allow":
     do {
         let book = DeviceStore(paths: paths).book
         let grant = try grants.allow(arguments[1], control: control, socket: paths.socket) { id in
-            // A book that can't be read keeps the binding: only a device gone from it frees the grant.
             do { return try book.record(id) != nil } catch { return true }
         }
         print("allowed \(grant.name) (\(grant.control.rawValue))" + (replacing ? ": its old connection ends at its next command" : ""))
     } catch { fail("\(error)") }
 case "revoke":
     guard arguments.count >= 2 else { fail(usage) }
-    // A link grant or a service's: a name is only ever one of them.
-    // The daemon reads the grant again on each command (a service's, each send): a live
-    // connection ends at its next one.
     let revoked = ServiceCommands.revoke(arguments[1], ServiceGrantStore(grants: paths.grants), inChat: inChat, other: { grants.revoke($0) })
-    // The running daemon hears it: the grant's shells end now, not after a day (FC2-4).
     if revoked == 0, HostLock.held(paths.lock), let text = try? String(contentsOf: paths.pid, encoding: .utf8),
         let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
     {
@@ -209,8 +178,6 @@ case "grants":
 case "status":
     for line in HostStatus.lines(paths: paths, home: home.path, tailnet: { HostStatus.tailnet(paths) }) { print(line) }
 case "join":
-    // The box's tailnet as the daemon chooses it: installed Tailscale, or Kore's own beside
-    // kore-host where there's none it can use (BoxTailnet).
     let box = BoxTailnet.standard(paths)
     switch box.choice() {
     case .installed:
@@ -231,14 +198,11 @@ case "join":
     }
     do {
         let me = try BoxIdentity.loadOrCreate(paths)
-        // An unclaimed box takes its owner Mac's claim for the next 10 minutes, with this code.
         var code = try NetJoin.mark(paths, at: Date())
         setNet(true)
         print("KoreNet is on for this box (kore-host net off turns it off)")
-        // Kore's own: signed in first, or no Mac can find this box.
         if case let choice = box.choice(), choice == .sidecar || choice == .beside, box.helper() != nil {
             guard BoxOwnRecord.join(wait: { BoxOwnRecord.wait(paths, within: $0, untilSignedIn: $1) }, say: { print($0) }) else { exit(1) }
-            // Its 10 minutes for the claim start now that a Mac can find it.
             code = try NetJoin.mark(paths, at: Date())
         }
         print("device      \(me.device.uuidString.lowercased())")
@@ -248,7 +212,6 @@ case "join":
         print("Only a Mac that types this code can claim this box.")
     } catch { fail("kore-host: \(error)") }
 case "upgrade":
-    // U1–U3 of the SSH → KoreNet upgrade, each only when not done yet (HostUpgrade).
     func option(_ name: String) -> String? {
         guard let at = arguments.firstIndex(of: name) else { return nil }
         guard at + 1 < arguments.count else { fail(usage) }
@@ -256,12 +219,10 @@ case "upgrade":
     }
     let want = option("--want"), grant = option("--grant")
     if let grant, !Grant.valid(grant) { fail("kore-host: \(GrantError.badName)") }
-    // `--relogin`: Kore's own tailnet here signs out first, for a sign-in with the Mac's account.
     let relogin = arguments.contains("--relogin")
     let report = HostUpgrade.standard(paths: paths, home: home).run(want: want, grant: grant, relogin: relogin)
     for line in report.text { print(line) }
     if report.updated {
-        // The new binary runs the rest: it is the version wanted now.
         fflush(stdout)
         let next = ["kore-host", "upgrade"] + (grant.map { ["--grant", $0] } ?? []) + (relogin ? ["--relogin"] : [])
         let argv = next.map { strdup($0) } + [nil]
@@ -270,9 +231,6 @@ case "upgrade":
     }
     exit(report.exit)
 case "tailnet":
-    // Kore's own tailnet here as the daemon last heard it: `own: in|out` (or `own: none` without
-    // `kore-tailnet`), `login:`, `why:`, `page:`. `--within <s>` waits for a sign-in page or a
-    // sign-in; `--until-in` for the sign-in alone.
     let within = arguments.firstIndex(of: "--within").flatMap { at in at + 1 < arguments.count ? TimeInterval(arguments[at + 1]) : nil } ?? 0
     guard BoxTailnet.helper(executable: URL(fileURLWithPath: HostService.executable()), environment: ProcessInfo.processInfo.environment) != nil else {
         print("own: none")
@@ -312,20 +270,28 @@ case "devices":
             print(["pending", waiting.code ?? "-", waiting.name, waiting.kind?.rawValue ?? "?", waiting.login, waiting.claim ? "claim" : ""]
                 .filter { !$0.isEmpty }.joined(separator: "\t"))
         }
+        for gone in (try? store.book.revoked()) ?? [] {
+            print(["removed here", DeviceRecord.code(gone.id), gone.name, gone.kind.rawValue, "epoch \(gone.epoch)"].joined(separator: "\t"))
+        }
     case "allow":
         guard arguments.count >= 3 else { fail(usage) }
         do {
-            // The code as `status` shows it, quoted or not ("0009 a0e9"), or its first 4 digits.
-            // `--owner`: a Mac made an owner on purpose, by whoever has this box's shell; never by default.
             let owner = arguments.contains("--owner")
-            let record = try store.allow(arguments[2...].filter { $0 != "--owner" }.joined(separator: " "), owner: owner, at: Date())
+            let which = arguments[2...].filter { $0 != "--owner" }.joined(separator: " ")
+            let record: DeviceRecord
+            do {
+                record = try store.allow(which, owner: owner, at: Date())
+            } catch DeviceStore.StoreError.noSuch {
+                let gone = try store.reallow(which)
+                HostJournal.audit("reallow", ["device": gone.id.uuidString.lowercased(), "kind": gone.kind.rawValue, "how": "cli"])
+                print("allowed \(gone.name) again here: no longer kept out; its Mac's next push brings it back")
+                exit(0)
+            }
             HostJournal.audit("allow", ["device": record.id.uuidString.lowercased(), "kind": record.kind.rawValue, "how": "cli"])
-            // A Mac that isn't an owner reads and asks here, never runs (LS3-10).
             let can = record.kind == .mac && !record.owner ? "read+ask, not an owner" : record.abilities.names.joined(separator: "+") + (record.owner ? ", owner" : "")
             print("allowed \(record.name) (\(record.kind.rawValue), \(can))")
         } catch { fail("kore-host: \(error)") }
     case "forget-approval":
-        // An owner Mac's service-approval key, forgotten: its next Allow teaches the new one.
         guard arguments.count >= 3 else { fail(usage) }
         do {
             let record = try store.forgetApproval(arguments[2...].joined(separator: " "))
@@ -341,7 +307,6 @@ case "devices":
             switch try store.remove(arguments[2...].joined(separator: " ")) {
             case .device(let record, let dropped):
                 HostJournal.audit("revoke", ["device": record.id.uuidString.lowercased(), "kind": record.kind.rawValue, "how": "cli"])
-                // The running daemon hears it: the device's links end now.
                 if HostLock.held(paths.lock), let text = try? String(contentsOf: paths.pid, encoding: .utf8),
                     let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
                 {
@@ -354,8 +319,6 @@ case "devices":
             }
         } catch { fail("kore-host: \(error)") }
     case "rekey":
-        // A Mac's key change this box refused for needing its owner (R1-N1): listed, or taken
-        // here, by whoever has this box's shell, after the keys' prints and a yes.
         let asked = HostRekeys.asked(paths)
         let typed = arguments.dropFirst(2).filter { $0 != "--yes" }.joined(separator: " ")
         guard !typed.isEmpty else {
@@ -388,7 +351,6 @@ case "devices":
         HostJournal.rekey(device: ask.device, how: "console", old: ask.oldKey, new: ask.newKey)
         HostRekeys.note(ask.name, grant: "", at: Date(), paths: paths, how: "console", device: ask.device)
         HostRekeys.dropAsk(ask.device, paths: paths)
-        // The running daemon hears it: the Mac's links end (rekeyed), owner devices are told.
         if HostLock.held(paths.lock), let text = try? String(contentsOf: paths.pid, encoding: .utf8),
             let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
         {
@@ -396,7 +358,6 @@ case "devices":
         }
         print("\(ask.name)'s key changed")
     case "logs":
-        // Phones send their own log to their Mac only (0.3.12, LSX-6).
         fail("kore-host: a phone sends its log to its Mac only · in Kore: Devices, the phone's ⋯, Get logs")
     default:
         fail(usage)
@@ -404,7 +365,6 @@ case "devices":
 case "attach":
     guard arguments.count >= 3, arguments[1] == "--as" else { fail(usage, code: AttachExit.usage.rawValue) }
     if let problem = paths.runtimeProblem { fail("kore-host: \(problem)", code: AttachExit.noRuntime.rawValue) }
-    // `--proto 2`: link 2.0 over SSH (the KoreNet upgrade); 1.11 stays the default.
     let proto2: Bool
     if let at = arguments.firstIndex(of: "--proto") {
         guard at + 1 < arguments.count, ["1", "2"].contains(arguments[at + 1]) else { fail(usage, code: AttachExit.usage.rawValue) }
@@ -431,7 +391,6 @@ case "attach":
         }
         @MainActor func connect() -> Attach? { try? Attach(grant: grant, socket: paths.socket) { code in exit(code) } }
         var attach = connect()
-        // Without systemd, nothing else starts the daemon: the first attach does, and it stays.
         if attach == nil, let kind = HostService.installed(paths) {
             HostService.start(kind, executable: HostService.executable(), home: home, paths: paths)
             if HostService.waitForDaemon(paths) { attach = connect() }
@@ -445,13 +404,10 @@ case "attach":
     }
     dispatchMain()
 case "kore":
-    // The Mac's `kore` commands for a box chat (`kore` on its PATH is this).
     exit(HostCommand.run(Array(arguments.dropFirst())))
 case "hook" where arguments.dropFirst().first == "pretool":
-    // A box Auto chat's PreToolUse hook: "ask" only for a Run once pass (`--once`), else nothing.
     exit(HostAskHook.run(Array(arguments.dropFirst(2))))
 case "mcp":
-    // A box chat's `kore_app` server, which kore-host starts its CLI with while Arsenal is on.
     exit(HostToolServer.run())
 case "install-service":
     do {
@@ -465,7 +421,6 @@ case "start":
     }
     print(HostService.waitForDaemon(paths) ? "kore-host is running" : "kore-host is starting")
 case "facts":
-    // Names only, never a value from inside a config: the Mac compares them with its own.
     var facts = AgentFacts.read(home: home)
     let rekeyed = HostRekeys.lines(paths)
     facts.rekeyed = rekeyed.isEmpty ? nil : rekeyed
@@ -476,8 +431,6 @@ case "uninstall":
     for line in lines { print(line) }
     print("the binary stays at \(HostService.executable()): delete it to finish")
 case "update":
-    // From the latest release (KORE_RELEASE_URL for another), or a file with SHA256SUMS and its
-    // .sig beside it; `--by <Mac>` is a Mac's push (host.update), run by the daemon.
     let updater = releaseUpdater()
     func value(_ flag: String) -> String? {
         guard let at = arguments.firstIndex(of: flag) else { return nil }
@@ -494,24 +447,18 @@ case "update":
             let wasRunning = HostLock.held(paths.lock)
             let byExit = HostUpdate.byExit(paths: paths, home: home)
             let said = HostUpdate.restart(paths: paths, home: home)
-            // The daemon's own update: it exits and its unit starts the new one. This process is
-            // in that unit too, so it ends here, waiting on nothing.
             if byExit { return (false, said.split(separator: "\n").last.map(String.init) ?? said) }
             let kind = HostService.installed(paths)
             if kind == .onDemand { return (false, "kore-host starts on the new one when Kore connects") }
-            // No service and no daemon: nothing to wait for.
             if !wasRunning, kind == nil, !FileManager.default.fileExists(atPath: HostService.unitFile(home: home).path) { return (false, said) }
-            // Up again: a new daemon holds the lock.
             for _ in 0..<100 {
                 let pid = (try? String(contentsOf: paths.pid, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
-                // Its pid is written as it starts: up once its socket is there too.
                 if HostLock.held(paths.lock), pid != oldPid, FileManager.default.fileExists(atPath: paths.socket.path) { return (true, "") }
                 usleep(100_000)
             }
             return (false, said.split(separator: "\n").last.map(String.init) ?? "restart it: kore-host start")
         })
     if let file = value("--unsigned") {
-        // A full-grant Mac's own build, pushed over the link (the daemon runs this).
         guard let want = value("--want"), let sha = value("--sha256"), let by = value("--by") else { fail(usage) }
         let code = flow.updateUnsigned(
             file: URL(fileURLWithPath: file), want: want, sha256: sha, commit: value("--commit"), by: by, device: value("--device"),

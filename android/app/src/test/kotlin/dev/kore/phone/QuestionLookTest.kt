@@ -10,7 +10,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** The phone's question card (phone-question-card.html): everything shows, sized by its content, no fade. */
 class QuestionLookTest {
     private val two = listOf(
         Row("Patch 0.3.9.1 now (Recommended)", "Only kore-host changes. Boxes pick it up on their next update; the Mac app stays on 0.3.9.", null),
@@ -21,7 +20,6 @@ class QuestionLookTest {
         val rows = QuestionLook.rows(two, other = true)
         assertEquals(listOf("Patch 0.3.9.1 now (Recommended)", "Wait for 0.3.10", "Type an answer"), rows.map { it.label })
         assertEquals(listOf(false, false, true), rows.map { it.typed })
-        // Descriptions come through whole, never cut.
         assertEquals(two[0].description, rows[0].description)
     }
 
@@ -45,15 +43,12 @@ class QuestionLookTest {
     }
 
     @Test fun aBodyThatFitsShowsWholeThePeekGivingWay() {
-        // A 760-high column: composer 66 and the card's button 80 leave 614.
         assertEquals(614, QuestionLook.bodyCap(room = 760, composer = 66, chrome = 80, content = 230, peek = 96))
-        // Over 614 - 96 but it fits: every option shows.
         assertEquals(614, QuestionLook.bodyCap(room = 760, composer = 66, chrome = 80, content = 614, peek = 96))
     }
 
     @Test fun aBodyTooLongScrollsUnderThePeek() {
         assertEquals(518, QuestionLook.bodyCap(room = 760, composer = 66, chrome = 80, content = 615, peek = 96))
-        // Landscape: 120 left, the peek takes a quarter at most.
         assertEquals(90, QuestionLook.bodyCap(room = 266, composer = 66, chrome = 80, content = 230, peek = 96))
     }
 
@@ -83,9 +78,7 @@ class QuestionLookTest {
 
     @Test fun nextGoesToTheNextUnansweredThenSubmit() {
         assertEquals(QuestionLook.Footer("Next", 1, true), QuestionLook.footer(0, listOf(true, false)))
-        // Past the end it wraps to an earlier one.
         assertEquals(QuestionLook.Footer("Next", 0, true), QuestionLook.footer(2, listOf(false, true, true)))
-        // The shown one unanswered: Submit, dim.
         assertEquals(QuestionLook.Footer("Submit", null, false), QuestionLook.footer(1, listOf(true, false)))
         assertEquals(QuestionLook.Footer("Submit", null, true), QuestionLook.footer(1, listOf(true, true)))
         assertNull(QuestionLook.footer(0, listOf(true)).goTo)
@@ -97,11 +90,9 @@ class QuestionLookTest {
         assertFalse(picks.answered(q, null))
         picks.pick(q, "Focused tests", multiple = true)
         picks.pickOther(q, multiple = true)
-        // Ticked but empty, it isn't answered yet, as on the Mac.
         assertFalse(picks.answered(q, ""))
         assertTrue(picks.answered(q, "and the phone build"))
         assertEquals(mapOf(q to listOf("Focused tests", "and the phone build")), picks.answers(mapOf(q to "and the phone build")))
-        // Unticked, the words stay in the field but aren't sent.
         picks.unpickOther(q)
         assertEquals(mapOf(q to listOf("Focused tests")), picks.answers(mapOf(q to "and the phone build")))
     }
@@ -114,7 +105,6 @@ class QuestionLookTest {
         assertTrue(picks.answered(q, "Patch after the live check"))
     }
 
-    /** No soft edge on the card or its options: the constant, and no fade switched on in the card's code. */
     @Test fun nothingInTheCardFades() {
         assertEquals(0, QuestionLook.EDGE_FADE)
         val src = listOf("ChatActions.kt", "QuestionLook.kt").map { File(ui(), it).readText() }
@@ -125,7 +115,6 @@ class QuestionLookTest {
         }
     }
 
-    /** Every option row of the card shows its description in full: no line cap on it in the code. */
     @Test fun noDescriptionIsCut() {
         val src = File(ui(), "ChatActions.kt").readText()
         val questions = src.substring(src.indexOf("private fun showQuestions"), src.indexOf("private fun showOption"))

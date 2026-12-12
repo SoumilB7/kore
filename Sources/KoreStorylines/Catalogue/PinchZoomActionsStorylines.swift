@@ -2,15 +2,8 @@ import AppKit
 import KoreUI
 import src
 
-/// Pinched in, every action under a message and an answer takes a click where it's drawn: Copy,
-/// Fork and Roll back (its icon, then the "Roll back, files stay" it shows, or the icon again).
-/// Copy under the newest answer at the natural size, then at 1.5× and 3×; at 1.5× the Copy under
-/// the messages and the earlier answers (shown on hover); forking from the second message, rolling
-/// back from the third message and then the first answer, and forking from the first answer.
 final class PinchZoomAnswerActions: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
-    // The first answer is taller than the view: a shorter page SwiftUI keeps at its top whatever
-    // the zoom. The rest sit together at its end, all in view at 1.5×.
     override class var script: CLIScript {
         CLIScript(turns: [CLIScript.reply(PinchZoomGesture.answer), CLIScript.reply("The second answer."), CLIScript.reply("The third answer.")])
     }
@@ -45,8 +38,6 @@ final class PinchZoomAnswerActions: ChatStoryline {
     }
 }
 
-/// Past the last send's glide (two seconds), a reader's scroll to the chat's end: the rows the
-/// clicks go to are there.
 private struct AtTheEnd: Step {
     var label: String { "Scroll to the chat's end" }
     var timeout: Duration? { .seconds(10) }
@@ -63,10 +54,6 @@ private struct AtTheEnd: Step {
     }
 }
 
-/// An action under a message or an answer clicked at its drawn centre as a pointer would,
-/// through AppKit's dispatch. The page is pinched to `zoom` anchored on the row first (back to
-/// its natural size on the way when the row is out of view), so it's in view with no scroll,
-/// and the row hovered (its storyline stand-in), as a person's pointer there would.
 private struct ClickRowAction: Step {
     enum Row: CustomStringConvertible {
         case user(Int), answer(Int)
@@ -74,13 +61,11 @@ private struct ClickRowAction: Step {
     }
     enum Action: String {
         case copy, fork, rollback
-        /// "Roll back, files stay", shown after a first press of Roll back.
         case confirm = "roll back, files stay"
     }
     let row: Row
     let action: Action
     let zoom: CGFloat
-    /// What the click did; nil: the action's own (copied, forked, armed).
     let expected: (what: String, check: @MainActor (StoryContext) throws -> Bool)?
     init(_ row: Row, _ action: Action, zoom: CGFloat, _ what: String? = nil, _ check: (@MainActor (StoryContext) throws -> Bool)? = nil) {
         (self.row, self.action, self.zoom) = (row, action, zoom)
@@ -106,7 +91,6 @@ private struct ClickRowAction: Step {
         }
         let base = if case .user = row { StoryID.Transcript.user(entry.id) } else { StoryID.Transcript.answer(entry.id) }
         let id = action == .confirm ? base.part(.rollback).part(.done) : base.part(Self.part(action))
-        // The row's own scroll view (after a rollback the transcript's handle can lag behind).
         let scroll = try await story.wait("\(row)'s scroll view") {
             story.window.flatMap { StoryRegistry.entries(base.part(.copy).raw, in: $0).first?.registeredView?.enclosingScrollView } ?? transcript.scrollView
         }
@@ -114,7 +98,6 @@ private struct ClickRowAction: Step {
         let clip = scroll.contentView
         let root = window.contentView?.superview ?? window.contentView
         let frames = { @MainActor (id: StoryID) -> [CGRect] in StoryRegistry.entries(id.raw, in: window).compactMap(\.frame) }
-        // The actions' row (registered whole for its presses, hidden or not), and where to pinch.
         let anchor = { @MainActor () -> CGPoint? in
             frames(base.part(.copy)).max { $0.width < $1.width }.map { CGPoint(x: $0.minX + 40, y: $0.midY) }
         }
@@ -135,10 +118,8 @@ private struct ClickRowAction: Step {
         guard inView(point) else { throw StoryFailure.expectation("\(row)'s actions out of view at \(scroll.magnification)×") }
         if abs(scroll.magnification - zoom) > 0.01 { try await pinch(to: zoom, at: point) }
         guard abs(scroll.magnification - zoom) < 0.01 else { throw StoryFailure.other("the pinch left \(scroll.magnification)×") }
-        // Under the pointer: a pinch moves the page under one that isn't there (a storyline's).
         for hover in StoryRegistry.entries(base.part(.hover).raw, in: window) { hover.press?() }
         try await story.idle()
-        // The button's own registration: the row registers its name too, for its presses.
         let button = try await story.wait(id.raw) { () -> CGRect? in
             let all = frames(id)
             return action == .confirm || all.count > 1 ? all.min { $0.width < $1.width } : nil
@@ -178,8 +159,6 @@ private struct ClickRowAction: Step {
     }
 }
 
-/// What re-aiming costs, in the real window at 3×: per pointer move and per press and release,
-/// the work the monitor does (hit tests and an event). Nothing runs per frame or per scroll.
 private struct MeasureAim: Step {
     var label: String { "Measure the re-aiming per pointer event" }
 
@@ -190,7 +169,6 @@ private struct MeasureAim: Step {
               let copy = StoryRegistry.entries(StoryID.Transcript.answer(answer.id).part(.copy).raw, in: window)
                 .compactMap(\.frame).min(by: { $0.width * $0.height < $1.width * $1.height })
         else { throw StoryFailure.other("no magnified page re-aiming its pointer events") }
-        // Over the answer's Copy, in view where the pinch left it.
         let point = CGPoint(x: copy.midX, y: copy.midY)
         func event(_ type: NSEvent.EventType) -> NSEvent {
             NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
@@ -209,8 +187,6 @@ private struct MeasureAim: Step {
                 _ = PinchZoom.storyAim(in: window, up)
             }
         }
-        // What the window already does for a pointer event there: one hit test (the transcript's
-        // I-beam tracking does one per move too).
         let root = window.contentView?.superview ?? window.contentView
         let hitTook = clock.measure { for _ in 0..<moves { _ = root?.hitTest(point) } }
         guard aimed == moves else { throw StoryFailure.other("only \(aimed) of \(moves) moves over the page re-aimed") }

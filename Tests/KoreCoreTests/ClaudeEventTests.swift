@@ -3,10 +3,8 @@ import Testing
 
 @testable import KoreCore
 
-/// Recorded stdout (haiku) read the way `ClaudeSession` reads it.
 @Suite("Claude stream-json events")
 struct ClaudeEventTests {
-    /// The events a session yields for a cassette's stdout (its control traffic stays inside).
     static func events(_ name: String) throws -> [ClaudeEvent] {
         try Cassette(name).out.compactMap { message in
             switch message["type"]?.string {

@@ -3,9 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// A folder's last work (the owner, 2026-12-04): an edit marks its file's folder and each above it
-/// up to home, a newer one wins, a deleted chat goes, the least recent past the cap go; the file
-/// is written whole, owner-only, in its approved shape, and read back.
 @Suite("last work")
 struct LastWorkTests {
     static let home = "/Users/me"
@@ -17,7 +14,6 @@ struct LastWorkTests {
         #expect(LastWorkBook.folders(of: "/Users/me/app/src/ui/a.swift", home: Self.home)
             == ["/Users/me/app/src/ui", "/Users/me/app/src", "/Users/me/app", "/Users/me"])
         #expect(LastWorkBook.folders(of: "/Users/me/a.txt", home: Self.home + "/") == ["/Users/me"])
-        // Outside home: up to the top, never `/`.
         #expect(LastWorkBook.folders(of: "/srv/w/x.txt", home: Self.home) == ["/srv/w", "/srv"])
         #expect(LastWorkBook.folders(of: "/x.txt", home: Self.home).isEmpty)
         #expect(LastWorkBook.folders(of: "/Users/me/app/./src/../b.txt", home: Self.home).first == "/Users/me/app")
@@ -61,16 +57,13 @@ struct LastWorkTests {
         let src = try #require((json["dirs"] as? [String: Any])?["/Users/me/app/src"] as? [String: Any])
         #expect(src["chat"] as? String == "sess-1" && src["cli"] as? String == "codex" && src["at"] as? Int == 1_000)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["last-work.json"], "no temporary file left")
-        // Read back, and what's noted before the read stays over what the file held.
         let again = LastWorkFile(url: url, home: Self.home, clock: { Date(timeIntervalSince1970: 2_000) })
         again.note(["/Users/me/app/src/b.swift"], chat: "sess-2", cli: "claude", folder: "/Users/me/app")
         again.load()
         #expect(again.entry("/Users/me/app/src")?.chat == "sess-2" && again.snapshot.dirs.count == 3)
-        // Nothing new: nothing written.
         let stamp = try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
         file.flush()
         #expect(try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date == stamp)
-        // A deleted chat leaves the file too.
         file.forget(chat: "sess-1", cli: "codex")
         file.flush()
         let reread = LastWorkFile(url: url, home: Self.home)

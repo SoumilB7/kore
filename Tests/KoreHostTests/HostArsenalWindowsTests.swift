@@ -8,7 +8,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// A CLI with a session, whose turns end at once: a chat that can be forked.
 @MainActor
 final class ForkStandIn: ChatBackend {
     let events: AsyncStream<ChatEvent>
@@ -40,7 +39,6 @@ final class ForkStandIn: ChatBackend {
     func close() async { sink.finish() }
 }
 
-/// Holds a History list until the test lets it go: calls that list at once, mid-way together.
 final class ListGate: Sendable {
     private let state = Mutex<(open: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
     var waiting: Int { state.withLock { $0.waiting.count } }
@@ -64,11 +62,7 @@ final class ListGate: Sendable {
     }
 }
 
-/// Step 1 of kore-host as a whole Kore (z-docs/kore-host-replica.md; Edge Cases RB1, RB4-7): a box
-/// chat opens, wakes, forks, archives, puts back and closes the box's own chats and windows
-/// itself, a Mac linked or not (MP, 2026-12-07: "Kore isn't connected to mybox right now"). Each
-/// call is judged by the calling chat's tier and mode, never a link's grant.
-@Suite("kore-host, its own History and windows", .serialized)
+@Suite("kore-host, its own History and windows", .serialized, .ownClock)
 @MainActor
 struct HostArsenalWindowsTests {
     let kit = HostArsenalTests()
@@ -76,7 +70,6 @@ struct HostArsenalWindowsTests {
 
     func data(_ text: String) -> [String: Any] { HostArsenalTests.data(text) }
 
-    /// MP: a closed box chat named by its short id, opened and sent to with no Mac at all.
     @Test func withNoMacABoxChatReopensAHistoryChatAndSendsToIt() async throws {
         let made = Made()
         let (rig, hc, target) = try kit.rig(made)
@@ -93,12 +86,10 @@ struct HostArsenalWindowsTests {
         let opened = await kit.ask("kore_open_chat", me, socket: socket, ["session": short, "silent": true])
         #expect(opened.ok && data(opened.text)["message"] as? String == "Opened \u{201C}MP\u{201D}.", "\(opened.text)")
         let back = try #require(rig.host.chat(target.id))
-        // Its Arsenal off, the caller's helper, spent from its new chats.
         #expect(back.arsenal == nil && back.isHelper(of: hc.id) && rig.host.boxArsenal.made[hc.id] == [target.id])
         let again = await kit.ask("kore_open_chat", me, socket: socket, ["session": short])
         #expect(again.ok && data(again.text)["message"] as? String == "It was open.", "\(again.text)")
 
-        // Closed again, then sent to: opened first, then the message, as the Mac's wake does.
         rig.host.sleep(back)
         rig.host.close(back)
         let sent = await kit.ask("kore_send", me, socket: socket, ["chat": short, "text": "pick up"])
@@ -107,9 +98,6 @@ struct HostArsenalWindowsTests {
         try await until { woken.chat?.transcriptView.entries.contains { $0.kind == .user && $0.text.hasSuffix("pick up") } == true }
     }
 
-    /// RB1-2, RB1-6, RB1-7, RB1-8: a closed chat kept in a mode freer than the caller's isn't
-    /// opened or woken (nothing starts); its own helper is, lowered to the caller's mode. One
-    /// that moved to a Mac, or another folder's below Workspace, isn't either.
     @Test func openAndWakeKeepTheCallersMode() async throws {
         let made = Made()
         let (rig, hc, target) = try kit.rig(made)
@@ -129,7 +117,6 @@ struct HostArsenalWindowsTests {
         #expect(!wake.ok && wake.text == freer, "\(wake.text)")
         #expect(rig.host.chat(target.id) == nil && made.all.count == started)
 
-        // Its own helper: opened, at no more than the caller's mode.
         target.setOpener(ArsenalOpener(by: hc.id, turn: nil))
         let helper = await kit.ask("kore_open_chat", me, socket: socket, ["session": short])
         #expect(helper.ok, "\(helper.text)")
@@ -138,13 +125,11 @@ struct HostArsenalWindowsTests {
         #expect((back.modeCeiling ?? .max) <= LinkPolicy.raiseCap.rawValue)
         rig.host.close(back)
 
-        // Moved to a Mac: it runs there.
         back.setOwner(ChatOwner(host: "grant-mac", gen: 1, since: 0))
         let moved = await kit.ask("kore_open_chat", me, socket: socket, ["session": short])
         #expect(!moved.ok && moved.text == "That chat runs on another device now: open it there.", "\(moved.text)")
         back.setOwner(nil)
 
-        // Another folder's History, below Workspace.
         let sub = rig.folder.appendingPathComponent("sub")
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
         let served = try #require(rig.host.addFolder(sub.path))
@@ -152,7 +137,6 @@ struct HostArsenalWindowsTests {
         #expect(!elsewhere.ok && elsewhere.text == "Past chats can be read only for this chat's own folder: other folders need Workspace.", "\(elsewhere.text)")
     }
 
-    /// RB1-3: an archived chat isn't opened or woken; put back only when this chat opened it.
     @Test func archivedChatsArePutBackOnlyByWhoOpenedThem() async throws {
         let made = Made()
         let (rig, hc, target) = try kit.rig(made)
@@ -168,7 +152,6 @@ struct HostArsenalWindowsTests {
         #expect(!open.ok && open.text == line, "\(open.text)")
         let wake = await kit.ask("kore_send", me, socket: socket, ["chat": short, "text": "x"])
         #expect(!wake.ok && wake.text == line, "\(wake.text)")
-        // The user's chat: History's to put back.
         let theirs = await kit.ask("kore_unarchive", me, socket: socket, ["chat": short])
         #expect(!theirs.ok && theirs.text == "Only you put back a chat this one didn't open (History's Unarchive).", "\(theirs.text)")
         target.setOpener(ArsenalOpener(by: hc.id, turn: nil))
@@ -176,13 +159,10 @@ struct HostArsenalWindowsTests {
         #expect(mine.ok && target.record.archived != true && rig.host.chat(target.id) == nil, "\(mine.text)")
         let twice = await kit.ask("kore_unarchive", me, socket: socket, ["chat": short])
         #expect(!twice.ok && twice.text == "It isn't archived.", "\(twice.text)")
-        // A past chat archived by id from its History, closed: in History's archive.
         let past = await kit.ask("kore_archive", me, socket: socket, ["chat": short])
         #expect(past.ok && target.record.archived == true, "\(past.text)")
     }
 
-    /// RB1-1: a fork of a chat freer than the caller is refused; its own fork is a new chat in the
-    /// folder, Arsenal off, no freer than the caller, its helper, spent from its new chats.
     @Test func aForkNeverGivesTheCallerMoreThanItHas() async throws {
         let made = Made()
         let (rig, hc, target) = try kit.rig(made)
@@ -219,8 +199,6 @@ struct HostArsenalWindowsTests {
         #expect((fork.modeCeiling ?? .max) <= LinkPolicy.raiseCap.rawValue)
     }
 
-    /// RB1-4: a box window closes only at Device, never the caller's own, never with anything in
-    /// it that would be lost (a turn, a draft): nothing is forced.
     @Test func aWindowClosesAtDeviceWithNothingLost() async throws {
         let made = Made()
         let (rig, hc, _) = try kit.rig(made)
@@ -238,7 +216,7 @@ struct HostArsenalWindowsTests {
         let own = await kit.ask("kore_close_window", me, socket: socket, ["window": rig.folder.lastPathComponent])
         #expect(!own.ok && own.text == "That's this chat's own window.", "\(own.text)")
         let none = await kit.ask("kore_close_window", me, socket: socket, ["window": "nowhere"])
-        #expect(!none.ok && none.text == "No Kore window is called nowhere.", "\(none.text)")
+        #expect(!none.ok && none.text == "No window on \(HostDaemon.boxName) is called nowhere, and Kore on the Mac isn't connected to look there.", "\(none.text)")
         _ = far.setDraft("half a thought")
         let drafted = await kit.ask("kore_close_window", me, socket: socket, ["window": "sub"])
         #expect(!drafted.ok && drafted.text == "\u{201C}\(far.title)\u{201D} in it: Its composer has text not sent.", "\(drafted.text)")
@@ -255,8 +233,6 @@ struct HostArsenalWindowsTests {
         #expect(rig.host.chat(far.id) == nil && rig.host.isClosed(served) && rig.host.chat(hc.id) != nil)
     }
 
-    /// RB1-5: two History opens of one past session at once (a Mac's and a phone's, or an agent's
-    /// through the link handler), both mid-way through listing it: one chat on it.
     @Test func twoHistoryOpensOfOneSessionMakeOneChat() async throws {
         let made = Made()
         let (rig, _, _) = try kit.rig(made)
@@ -282,8 +258,6 @@ struct HostArsenalWindowsTests {
         #expect(on.count == 1 && said.allSatisfy { $0.ok && $0.chatId == on.first?.id }, "\(on.map(\.id)) \(said)")
     }
 
-    /// RB1-5: two Arsenal opens of one past session at once: the second waits for the first's
-    /// and has its chat, as already open; one CLI session, one chat, one spent.
     @Test func twoArsenalOpensOfOneSessionMakeOneChat() async throws {
         let made = Made()
         let (rig, hc, _) = try kit.rig(made)
@@ -300,7 +274,6 @@ struct HostArsenalWindowsTests {
         async let first = rig.host.openSession(summary, folder: rig.folder.path, under: hc, need: .own)
         async let second = rig.host.openSession(summary, folder: rig.folder.path, under: hc, need: .own)
         try await until { gate.waiting >= 1 }
-        // Both have run up to their first wait: only the first is listing.
         for _ in 0..<200 { await Task.yield() }
         #expect(gate.waiting == 1)
         gate.open()
@@ -315,8 +288,6 @@ struct HostArsenalWindowsTests {
         #expect(rig.host.boxArsenal.made[hc.id] == [on.first?.id ?? ""])
     }
 
-    /// RB4-7, RB1-9, RB1-11: with a Mac linked, the box's own History and windows are still the
-    /// box's (no call goes to the Mac); a tab to the front is the Mac's screen's.
     @Test func withAMacLinkedTheBoxStillOwnsItsHistory() async throws {
         let made = Made()
         let (rig, hc, target) = try kit.rig(made)
@@ -338,14 +309,12 @@ struct HostArsenalWindowsTests {
         let archived = await kit.ask("kore_archive", me, socket: socket, ["chat": short])
         #expect(archived.ok && rig.host.chat(target.id) == nil && target.record.archived == true, "\(archived.text)")
         #expect(calls().isEmpty)
-        // The front tab is a screen's: the Mac's.
         async let shown = kit.ask("kore_show_tab", me, socket: socket, ["chat": "."])
         try await until { calls().count == 1 }
         client.send(BoxToolResult(id: calls()[0].id, ok: true, text: "{}"))
         #expect(await shown.ok)
     }
 
-    /// With no screen linked a tab to the front is the Mac's, and it isn't connected.
     @Test func noScreenNoFrontTab() async throws {
         let made = Made()
         let (rig, hc, target) = try kit.rig(made)
@@ -356,8 +325,6 @@ struct HostArsenalWindowsTests {
         #expect(!said.ok && said.text == HostDaemon.notConnected, "\(said.text)")
     }
 
-    /// RB1-15: every call is journaled once, wherever it was answered, with no content; a
-    /// refusal repeated is written once a minute.
     @Test func everyCallIsJournaledWithoutWhatItSaid() async throws {
         let made = Made()
         let (rig, hc, target) = try kit.rig(made)
@@ -371,9 +338,7 @@ struct HostArsenalWindowsTests {
         for _ in 0..<3 { _ = await kit.ask("kore_ask", me, socket: socket, ["chat": AgentRefs.short(target.id), "text": secret]) }
         rig.host.arsenalSaid("watch", hc)
         for _ in 0..<3 { _ = await kit.ask("kore_send", me, socket: socket, ["chat": AgentRefs.short(target.id), "text": secret]) }
-        // Its own lines: suites side by side write theirs too.
         let tools = journal.lines.filter { $0.hasPrefix("tool ") && $0.contains(" chat=\(hc.id) ") }
-        // One request id each, and the tier it was judged by.
         #expect(tools.allSatisfy { $0.contains("req=r") && $0.contains("tier=") }, "\(tools)")
         #expect(tools.filter { $0.contains("cmd=chat.send") && $0.contains("by=box") && $0.contains("result=ok") }.count == 1, "\(tools)")
         #expect(tools.filter { $0.contains("cmd=chat.ask") && $0.contains("by=none") && $0.contains("result=not_connected") }.count == 1, "\(tools)")

@@ -9,14 +9,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 
-/** A meter's colour: accent below 80 %, amber near the limit, red at it. */
 fun usageColor(level: UsageMeters.Level): Int = when (level) {
     UsageMeters.Level.NORMAL -> Tone.accent
     UsageMeters.Level.NEAR -> Tone.warn
     UsageMeters.Level.AT -> Tone.err
 }
 
-/** A thin meter (4 high, round ends): an `l3` track filled as far as it's used. */
 class UsageBar(context: Context) : View(context) {
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Tone.l3 }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -40,11 +38,6 @@ class UsageBar(context: Context) : View(context) {
     }
 }
 
-/**
- * One login's usage (link 1.14), as a device's Accounts row and the chat sheet's: the CLI's
- * logo, who it is and its plan; the two meters side by side ("5 h", "Week", each with its %);
- * then one line for the reset that matters. Nothing read yet: a faint "Not read yet".
- */
 fun Context.usageRow(row: UsageMeters.Row, logo: Boolean = true): View = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
     setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -64,7 +57,6 @@ fun Context.usageRow(row: UsageMeters.Row, logo: Boolean = true): View = LinearL
             addView(label("${m.pct}%").apply {
                 type(Type.Caption)
                 fontFeatureSettings = "tnum"
-                // As wide as "100%": both meters keep their length whatever they read.
                 minWidth = paint.measureText("100%").toInt() + 1
                 gravity = Gravity.END
                 setTextColor(if (m.level == UsageMeters.Level.NORMAL) Tone.dim else usageColor(m.level))
@@ -83,14 +75,12 @@ fun Context.usageRow(row: UsageMeters.Row, logo: Boolean = true): View = LinearL
     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
 }
 
-/** The CLI's name as people say it. */
 fun cliName(provider: String): String = when (provider) {
     "claude" -> "Claude"
     "codex" -> "Codex"
     else -> provider.replaceFirstChar { it.uppercase() }
 }
 
-/** A device's Accounts (its footer): the section label, then its logins grouped, one row each. */
 fun android.app.Activity.usageBlock(rows: List<UsageMeters.Row>): View = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
     addView(sectionLabel("Accounts"))

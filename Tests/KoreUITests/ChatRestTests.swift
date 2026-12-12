@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// An idle Mac chat's CLI rests (its process ends quietly) and the next send, or a key typed,
-/// starts it again on the same session, the transcript as it was. Live work keeps it up.
 extension HostOverrideTests {
 @MainActor @Suite("an idle chat's CLI rests", .serialized)
 struct ChatRestTests {
@@ -82,11 +80,8 @@ struct ChatRestTests {
             try await Task.sleep(for: .milliseconds(2))
         }
     }
-    /// Longer than a rest's wait, so one that was due has happened.
     private func pastTheWait() async throws { try await Task.sleep(for: Self.wait * 4) }
 
-    /// The rows after a wake are exactly the rows before it and what was sent since. No backend
-    /// replays its history at a wake (`RestRealBackendTests`): the chat would show it twice.
     @Test func anIdleChatRestsAndItsNextSendStartsItAgain() async throws {
         let backend = Backend()
         let chat = try make(backend)
@@ -117,8 +112,6 @@ struct ChatRestTests {
         #expect(after.dropFirst(before.count).map { $0.split(separator: " ").last.map(String.init) } == ["again", "sure"], "\(after)")
     }
 
-    /// A call that starts the CLI by itself (Codex's earlier page, a fork, a rename) wakes the
-    /// chat too, so it rests again later.
     @Test func aBackendStartingItsOwnCLIWakesTheChatAndItRestsAgain() async throws {
         let backend = Backend()
         let chat = try make(backend)

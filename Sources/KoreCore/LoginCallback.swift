@@ -3,10 +3,9 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Short-lived OAuth input. Parsed values never belong in settings, logs or error messages.
 public enum LoginCallback {
     public struct Code: Sendable, Equatable {
-        public let authorizationCode: String
+        let authorizationCode: String
         public let state: String
     }
 
@@ -40,7 +39,6 @@ public enum LoginCallback {
         return result
     }
 
-    /// Only the exact callback advertised by this login can receive a pasted URL.
     public static func localhostURL(_ input: String, authorizationURL: URL) throws -> URL {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.utf8.count <= 16_384 else { throw Failure.invalid }
@@ -51,7 +49,7 @@ public enum LoginCallback {
         return url
     }
 
-    public static func finishLocalhost(_ input: String, authorizationURL: URL) async throws {
+    static func finishLocalhost(_ input: String, authorizationURL: URL) async throws {
         let url = try localhostURL(input, authorizationURL: authorizationURL)
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]

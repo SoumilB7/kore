@@ -1,9 +1,6 @@
 import KoreCore
 import SwiftUI
 
-/// A turn's changed files over the chat (look.md §8): a file list on the left, every file's diff
-/// stacked on the right under a sticky header, and a floating bar to step through them. Esc or
-/// Done closes; ↑ ↓ (or k j) change file. In a narrow tile the list becomes a menu.
 struct ChangesView: View {
     let changes: [FileChange]
     var folder: URL?
@@ -11,7 +8,6 @@ struct ChangesView: View {
     @StateObject private var selected = Local(0)
     @StateObject private var keyMonitor = Local<Any?>(nil)
     @StateObject private var window = Local<NSWindow?>(nil)
-    /// The chat's: a file opens in a Kore tab.
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -54,8 +50,6 @@ struct ChangesView: View {
         }
     }
 
-    // MARK: Parts
-
     private func fileList(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -64,7 +58,6 @@ struct ChangesView: View {
                         selected.value = index
                     }
                     .storyID(StoryID.Changes.file(Self.relative(change.path, folder)))
-                    // The picked file's row, for a storyline.
                     .background {
                         if index == selected.value {
                             Color.clear.storyMark(StoryID.Changes.file(Self.relative(change.path, folder)).part(.selected))
@@ -164,13 +157,9 @@ struct ChangesView: View {
         }
     }
 
-    // MARK: Keys
-
     private func previous() { selected.value = max(0, selected.value - 1) }
     private func next() { selected.value = min(changes.count - 1, selected.value + 1) }
 
-    /// While open the modal has this window's keys: Esc and Return close, ↑ ↓ / k j change
-    /// file. Other plain keys are swallowed; ⌘ shortcuts (zoom, ⌘W) pass through.
     private func handleKey(_ event: NSEvent) -> NSEvent? {
         guard let window = window.value, event.window === window else { return event }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command) { return event }
@@ -196,7 +185,6 @@ struct ChangesView: View {
     }
 }
 
-/// One file in the modal's list: kind glyph, name, folder, counts.
 private struct FileListRow: View {
     let change: FileChange
     let folder: URL?

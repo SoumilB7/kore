@@ -10,23 +10,15 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// A box chat's chats on the Mac (the owner, 2026-12-06): a box chat in ~/Onfinance opened two
-/// chats with place mac, and they went into the front-most Mac window, an unrelated one minimised
-/// since days. Now the window is picked on purpose (its folder named, synced, named in the
-/// message, or sharing the box folder's name) or the call is refused with the Mac's windows; the
-/// answer says where it went; a minimised window is listed and its chats reached like any; and a
-/// card only the owner approves says where they approve it.
 extension AgentChannelTests {
     @MainActor
     @Suite("agent channel, a box chat's place on the Mac", .serialized)
     struct MacPlaceTests {
-        /// A window minimised to the Dock, as AppKit tells it.
         final class MinimisedWindow: NSWindow {
             override var isMiniaturized: Bool { true }
             override var isVisible: Bool { false }
         }
 
-        /// An answer as the agent reads it.
         struct Said {
             var ok: Bool
             var code: String?
@@ -42,8 +34,6 @@ extension AgentChannelTests {
             let connection: HostConnection
             let provider: ProviderDescriptor
             var macs: [Workspace] = []
-            /// The owner's cards (a close or archive across devices): an asker of the rig's own that
-            /// says no at once, never the real panel.
             let asks = DeviceAsks()
             private let keptAsks = AgentChannel.serviceAsks
 
@@ -71,7 +61,6 @@ extension AgentChannelTests {
                 AgentGrants.set(.device, chat: boxChat.id.uuidString)
             }
 
-            /// A Mac window on `folder` (under the rig's root), with one chat; minimised or not.
             @discardableResult
             func mac(_ folder: String, minimised: Bool = false) -> Workspace {
                 let workspace = Workspace(folder: URL(fileURLWithPath: root + "/" + folder), restore: false)
@@ -98,7 +87,6 @@ extension AgentChannelTests {
                 await AgentBoxCalls.answer(connection, BoxToolCall(id: "a1", chatId: "bc1", tool: tool, args: .object(args)))
             }
 
-            /// Another box, its folder's window open with one chat (box to box).
             func otherBox() throws -> (window: Workspace, chat: Chat) {
                 let alias = "kmq-\(UUID().uuidString.prefix(6))"
                 let link = HostConnection(alias: alias, cache: HostCache(alias: alias, root: URL(fileURLWithPath: root + "-" + alias)))
@@ -114,7 +102,6 @@ extension AgentChannelTests {
                 return (window, chat)
             }
 
-            /// Another chat in a box window, by its id there.
             func boxChat(in window: Workspace, _ id: String) throws -> Chat {
                 let chat = Chat(
                     provider: provider, folder: window.folder, modeMemory: ModeMemory(defaults: nil), compactMemory: AutoCompactMemory(defaults: nil),
@@ -125,14 +112,11 @@ extension AgentChannelTests {
                 return chat
             }
 
-            /// A tool as a box chat calls it, its answer as the agent reads it.
             func said(_ tool: String, _ args: [String: Any]) async -> Said {
                 let result = await call(tool, args.mapValues { ($0 as? Bool).map(JSONValue.bool) ?? .string("\($0)") })
                 return Said(ok: result.ok, code: result.code, text: result.text)
             }
 
-            /// A tool as a Mac chat calls it on the channel (as `kore mcp` passes it), its answer as
-            /// the agent reads it.
             func said(_ chat: Chat, _ tool: String, _ args: [String: Any]) async -> Said {
                 guard let channel = AgentChannel.current, let found = AgentTools.tool(tool) else { return Said(ok: false, code: "no_channel", text: tool) }
                 let given = tool == "kore_new_chat" ? args : AgentTools.arguments(found, args)
@@ -150,7 +134,6 @@ extension AgentChannelTests {
 
             func finish() {
                 AgentChannel.serviceAsks = keptAsks
-                // No test reaches the real card.
                 #expect(DeviceCardPanel.refusedInTests.isEmpty, "a test reached the real device card: \(DeviceCardPanel.refusedInTests)")
                 DeviceCardPanel.refusedInTests = []
                 AgentGrants.stopAll()
@@ -161,8 +144,6 @@ extension AgentChannelTests {
             }
         }
 
-        /// The incident: only an unrelated, minimised window open on the Mac. Refused, with the
-        /// Mac's windows named; nothing opened there.
         @Test(arguments: ["claude", "codex"])
         func noFolderMatchIsRefusedNeverTheFrontWindow(cli: String) async throws {
             let rig = try Rig(cli)
@@ -174,9 +155,6 @@ extension AgentChannelTests {
             #expect(rig.chats(olmicro).count == 1)
         }
 
-        /// Only the folder the box folder syncs with picks a window, the answer naming it: a path
-        /// quoted in the message, or a Mac folder with the box folder's name, picks none (Edge
-        /// Cases, 2026-12-06: placement by accident).
         @Test(arguments: ["claude", "codex"])
         func onlyTheSyncedFolderPicksAndTheAnswerSaysWhere(cli: String) async throws {
             let rig = try Rig(cli)
@@ -194,8 +172,6 @@ extension AgentChannelTests {
             #expect(rig.json(synced)["message"] as? String == "Opened a \(rig.provider.name) chat in OnFinance (\(rig.root)/Code/OnFinance).")
         }
 
-        /// A folder the caller names (its path, or its window's name); a minimised one said so;
-        /// one not open refused.
         @Test(arguments: ["claude", "codex"])
         func aFolderTheCallerNames(cli: String) async throws {
             let rig = try Rig(cli)
@@ -212,26 +188,19 @@ extension AgentChannelTests {
             #expect(!missing.ok && missing.code == "no_window" && missing.text.hasPrefix("No Mac window for /tmp/nowhere · name a folder: open on the Mac are "))
         }
 
-        /// A minimised window is listed (marked, with its folder) even with no chat of it the caller
-        /// may read, and its chats are reached as any: listed, stopped, sent to, closed.
         @Test(arguments: ["claude", "codex"])
         func aMinimisedWindowIsListedAndItsChatsReached(cli: String) async throws {
             let rig = try Rig(cli)
             defer { rig.finish() }
             let olmicro = rig.mac("Olmicro", minimised: true)
-            // At Device: listed, marked, with its folder and its chat (Device sees all).
             let listed = await rig.call("kore_list_chats")
             let windows = try #require(rig.json(listed)["windows"] as? [[String: Any]])
             let shown = try #require(windows.first { $0["name"] as? String == "Olmicro" }, "\(windows)")
             #expect(shown["minimised"] as? Bool == true && shown["folder"] as? String == rig.root + "/Olmicro")
             #expect((shown["tabs"] as? [String])?.count == 1)
-            // Below Device, another device's window with no chat it may read: not listed, no Mac
-            // folder named.
             AgentGrants.set(.drive, chat: rig.boxChat.id.uuidString)
             let below = await rig.call("kore_list_chats")
             #expect(!below.text.contains("Olmicro") && !below.text.contains(rig.root), "\(below.text)")
-            // A Mac chat at Window: its own device's minimised window listed, with its folder,
-            // though none of its chats is one it may read.
             let home = rig.mac("Home")
             let macChat = try #require(rig.chats(home).first)
             AgentGrants.set(.own, chat: macChat.id.uuidString)
@@ -239,9 +208,14 @@ extension AgentChannelTests {
             let macWindows = fromMac.data?["windows"] as? [[String: Any]] ?? []
             let mine = try #require(macWindows.first { $0["name"] as? String == "Olmicro" }, "\(fromMac.text)")
             #expect(mine["minimised"] as? Bool == true && mine["folder"] as? String == rig.root + "/Olmicro" && (mine["tabs"] as? [String])?.isEmpty == true)
+            AgentGrants.set(.drive, chat: rig.boxChat.id.uuidString)
+            let rows = rig.json(await rig.call("kore_list_chats"))["chats"] as? [[String: Any]] ?? []
+            let row = try #require(rows.first { $0["short"] as? String == AgentReads.short(macChat.id.uuidString) }, "\(rows)")
+            #expect(row["folder"] == nil && row["window"] as? String == "Home", "\(row)")
             AgentGrants.set(.device, chat: rig.boxChat.id.uuidString)
+            let all = rig.json(await rig.call("kore_list_chats"))["chats"] as? [[String: Any]] ?? []
+            #expect(all.first { $0["short"] as? String == AgentReads.short(macChat.id.uuidString) }?["folder"] as? String == rig.root + "/Home")
 
-            // One it opened there: listed, stopped, sent to and closed, the window minimised all along.
             let made = await rig.call("kore_new_chat", ["place": .string("mac"), "folder": .string("Olmicro"), "silent": .bool(true)])
             let chat = try #require(rig.json(made)["short"] as? String, "\(made.text)")
             let again = await rig.call("kore_list_chats")
@@ -249,7 +223,6 @@ extension AgentChannelTests {
             #expect(ids.contains(chat))
             let stopped = await rig.call("kore_stop", ["chat": .string(chat)])
             #expect(stopped.ok, "\(stopped.text)")
-            // Working: the message waits in Kore's queue, no CLI started for it.
             try #require(rig.chats(olmicro).last).status.setRunning(true)
             let sent = await rig.call("kore_send", ["chat": .string(chat), "text": .string("hello"), "when": .string("queue")])
             #expect(sent.code != "no_chat", "\(sent.text)")
@@ -258,8 +231,6 @@ extension AgentChannelTests {
             #expect(olmicro.isMinimised)
         }
 
-        /// Allowing a command in a chat it opened on the Mac: its to allow (the owner, 2026-12-08),
-        /// the chat's line saying who.
         @Test(arguments: ["claude", "codex"])
         func itAllowsACommandInAChatItOpened(cli: String) async throws {
             let rig = try Rig(cli)
@@ -274,13 +245,8 @@ extension AgentChannelTests {
             #expect(chat.transcript.entries.contains { $0.text.hasPrefix("Allowed by \u{201C}") && $0.text.hasSuffix(" · Run ls") })
         }
 
-        // MARK: Tiers across devices
-
-        /// How a target chat is the caller's to see below Device: it opened it, the target's own
-        /// switch is on, or neither (only Device sees it then, or its own folder).
         enum Reach: String, CaseIterable { case opened, switchOn = "switch on", neither }
 
-        /// A chat the walk acts on, and where it is from the caller.
         struct Target {
             let name: String
             let chat: Chat
@@ -289,7 +255,6 @@ extension AgentChannelTests {
             @MainActor var window: Workspace? { AgentReads.workspace(of: chat) }
         }
 
-        /// Commands that act on another chat, by its short id.
         static let acts: [(tool: String, args: (String) -> [String: Any])] = [
             ("kore_send", { ["chat": $0, "text": "hi", "when": "queue"] }),
             ("kore_stop", { ["chat": $0] }),
@@ -307,9 +272,6 @@ extension AgentChannelTests {
             ("kore_close", { ["chat": $0] }),
         ]
 
-        /// A call's answer if it comes before any wait: a tier's refusal always does (it's
-        /// answered before anything goes to a box), so one still waiting (a fork, an open or a
-        /// file over a box's link that isn't up here) has passed every gate. Nil then.
         static func soon(_ call: @escaping @MainActor () async -> Said) async -> Said? {
             final class Pending { var said: Said? }
             let pending = Pending()
@@ -322,12 +284,6 @@ extension AgentChannelTests {
 
         static func command(_ tool: String) -> String { AgentTools.tool(tool)?.command ?? tool }
 
-        /// One caller at one tier over its targets: reading each, every act, a reply to its ask
-        /// (text, and with a file), opening a past chat in its window, and closing that window.
-        /// Below Device another device's chat, window or file is refused for the tier; a chat it
-        /// may not see is refused as none, never acted on (the owner, 2026-12-06: Device sees all).
-        /// Only the tier is checked for an allowed call: it may still be refused for other reasons
-        /// (no CLI, nothing to stop, still working), never with `tier`.
         static func walk(
             _ what: String, tier: AgentTier, reach: Reach, caller: Chat, targets: [Target], call answer: @escaping @MainActor (String, [String: Any]) async -> Said
         ) async -> Int {
@@ -336,7 +292,6 @@ extension AgentChannelTests {
             }
             var walked = 0
             for target in targets {
-                // Working: a message waits in Kore's queue, no CLI started for it; nothing closes.
                 target.chat.status.setRunning(true)
                 switch reach {
                 case .opened:
@@ -348,7 +303,6 @@ extension AgentChannelTests {
             }
             AgentGrants.set(tier, chat: caller.id.uuidString)
             for target in targets {
-                // A row's calls are more than a minute's commands: each target's own minute.
                 AgentChannel.current?.limits = [:]
                 AgentChannel.current?.sendBudgets = [:]
                 let short = AgentReads.short(target.chat.id.uuidString)
@@ -360,8 +314,6 @@ extension AgentChannelTests {
                 #expect(listed.text.contains(short) == seen, "\(row) listed")
                 walked += 2
 
-                // Its ask answered: text whatever the device (the asker had Device to ask), a file
-                // to another device at Device only.
                 for file in [false, true] {
                     let ask = ArsenalAsks.shared.open(
                         asker: target.chat.id.uuidString, askerName: target.name, target: caller.id.uuidString, targetName: "caller", question: "q")
@@ -376,18 +328,14 @@ extension AgentChannelTests {
                 for act in acts {
                     let command = command(act.tool)
                     let result = await call(act.tool, act.args(short))
-                    // Another chat's reminder is Window's, though one's own is any tier's.
                     let floor = command == "chat.remind" ? AgentTier.own : .watch
                     let byTier = byTier(command, tier) && tier >= floor
                     if !seen {
-                        // As if it weren't there: never done, never the device's refusal.
                         #expect(!result.ok && (byTier ? result.code != "tier" : true), "\(row) \(act.tool) unseen: \(result.code ?? "ok") \(result.text)")
                     } else {
-                        // Another window: Workspace's (an archive of one it opened excepted).
                         let window = !target.sameWindow && tier < .drive && !(command == "chat.archive" && reach == .opened)
                         let refused = !byTier || window || (target.otherDevice && tier < .device)
                         #expect((result.code == "tier") == refused, "\(row) \(act.tool): \(result.code ?? "ok") \(result.text)")
-                        // At Workspace the window is in reach: the device is why.
                         if refused, target.otherDevice, tier == .drive {
                             #expect(result.text == AgentTools.otherDeviceLine(has: tier.rawValue), "\(row) \(act.tool): \(result.text)")
                         }
@@ -397,12 +345,9 @@ extension AgentChannelTests {
 
                 guard let window = target.window else { continue }
                 let folder = window.boxFolder ?? LinkSnapshot.homeRelative(window.folder.path)
-                // A past chat opened in its window: another folder's is Workspace's (refused as no
-                // window below it), another device's Device's.
                 let opened = await call("kore_open_chat", ["session": "nope", "folder": folder])
                 let openRefused = !byTier("chat.open", tier) || (target.otherDevice && tier >= .drive && tier < .device)
                 #expect((opened.code == "tier") == openRefused, "\(row) open: \(opened.code ?? "ok") \(opened.text)")
-                // Its window closed: another device's is Device's, whatever it holds.
                 let closed = await call("kore_close_window", ["window": folder])
                 let closeRefused = !byTier("window.close", tier) || (target.otherDevice && tier < .device)
                 #expect((closed.code == "tier") == closeRefused, "\(row) close window: \(closed.code ?? "ok") \(closed.text)")
@@ -414,10 +359,6 @@ extension AgentChannelTests {
             return walked
         }
 
-        /// A box chat over a chat in its own window, a Mac chat and another box's chat, by tier and
-        /// reach: another device's chat is Device's, whatever else reaches it (the owner,
-        /// 2026-12-06: a box chat at Workspace opened, set the mode of, sent to and stopped chats on
-        /// the Mac); and a new chat on the Mac is Device's.
         @Test(arguments: ["claude", "codex"])
         func aBoxChatReachesAnotherDevicesChatAtDeviceOnly(cli: String) async throws {
             var walked = 0
@@ -435,8 +376,6 @@ extension AgentChannelTests {
                         Target(name: "other box's chat", chat: otherBox, otherDevice: true, sameWindow: false),
                     ]
                     walked += await Self.walk("\(cli) box", tier: tier, reach: reach, caller: rig.boxChat, targets: targets) { await rig.said($0, $1) }
-                    // A new chat on the Mac from the box: Device's, before any window is looked up;
-                    // on its own box, the tier's.
                     let mayNew = Self.byTier("chat.new", tier)
                     let onMac = await rig.call("kore_new_chat", ["place": .string("mac"), "folder": .string(mac.folder.path), "silent": .bool(true)])
                     #expect((onMac.code == "tier") == !(mayNew && tier >= .device), "\(cli) \(tier) new on the Mac: \(onMac.code ?? "ok") \(onMac.text)")
@@ -448,9 +387,6 @@ extension AgentChannelTests {
             #expect(walked == 4 * 3 * 3 * (Self.acts.count + 6))
         }
 
-        /// A Mac chat over another Mac window's chat and a box's chat, by tier and reach: the
-        /// same rules from the Mac's side; a new chat in another folder, the box's included, is
-        /// Device's, said before any folder is named.
         @Test(arguments: ["claude", "codex"])
         func aMacChatReachesABoxChatAtDeviceOnly(cli: String) async throws {
             var walked = 0
@@ -484,8 +420,6 @@ extension AgentChannelTests {
             #expect(walked == 4 * 3 * 2 * (Self.acts.count + 6))
         }
 
-        /// An ask held for a busy chat goes only while its asker still has the tier it needed:
-        /// lowered meanwhile, it ends unsent, the asker told, and a reply to it refused.
         @Test(arguments: ["claude", "codex"])
         func aHeldAskIsWithdrawnWhenItsAskersTierIsLowered(cli: String) async throws {
             let rig = try Rig(cli, boxFolder: "/home/me/app")

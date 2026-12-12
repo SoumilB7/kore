@@ -1,19 +1,12 @@
 import Foundation
 
-/// `kore logs`: Kore's own logs (`~/Library/Logs/Kore`, `KoreLog`) read straight from their files,
-/// so it works with the app closed. Every log's lines, merged by time, picked by age, chat, turn
-/// and level. Foundation only, as the rest of `kore`.
 package enum LogQuery {
-    /// One line of a log: `<ISO time> <level> <event> key=value…` (and the older shape, a tab after
-    /// the time and no level, read as info).
     package struct Line: Equatable, Sendable {
         package var at: Date
         package var level: String
-        /// Which log: `ui`, `sessions`, `hosts`…
         package var log: String
         package var event: String
         package var fields: [(String, String)]
-        /// The line as written, after the time.
         package var rest: String
 
         package static func == (a: Line, b: Line) -> Bool {
@@ -26,16 +19,11 @@ package enum LogQuery {
 
     package static let levels = ["debug", "info", "warn", "error"]
 
-    /// What to show.
     package struct Filter: Sendable {
         package var since: Date?
-        /// A chat id, or its first characters.
         package var chat: String?
-        /// A turn's id: its own `turn` line and every line it carried `turn=` on.
         package var turn: String?
-        /// The lowest level shown.
         package var level = "debug"
-        /// Only these logs (`sessions`, `ui`…); empty for all.
         package var logs: Set<String> = []
 
         package init(since: Date? = nil, chat: String? = nil, turn: String? = nil, level: String = "debug", logs: Set<String> = []) {
@@ -56,15 +44,11 @@ package enum LogQuery {
         }
     }
 
-    // MARK: Reading
-
-    /// Kore's logs folder: `KORE_LOG_DIR`, else `~/Library/Logs/Kore`.
     package static func folder(_ env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         if let path = env["KORE_LOG_DIR"], !["", "0", "off", "no"].contains(path.lowercased()) { return URL(fileURLWithPath: path) }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Kore")
     }
 
-    /// The folder's log files, each moved-aside `.1` before its live one.
     package static func files(in folder: URL) -> [URL] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return names.filter { $0.hasSuffix(".log") || $0.hasSuffix(".log.1") }
@@ -72,12 +56,10 @@ package enum LogQuery {
             .map { folder.appendingPathComponent($0) }
     }
 
-    /// The log a file holds: `sessions` for `sessions.log` and `sessions.log.1`.
     package static func name(of file: URL) -> String {
         String(file.lastPathComponent.prefix { $0 != "." })
     }
 
-    /// Every line `filter` keeps, from every log in `folder`, oldest first.
     package static func read(_ folder: URL, _ filter: Filter) -> [Line] {
         var lines: [Line] = []
         for file in files(in: folder) {
@@ -87,11 +69,8 @@ package enum LogQuery {
                 if let line = parse(Substring(text), log: log), filter.keeps(line) { lines.append(line) }
             }
         }
-        // Stable: lines at the same moment stay in their file's order.
         return lines.enumerated().sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element)
     }
-
-    // MARK: Parsing
 
     package static func parse(_ text: Substring, log: String) -> Line? {
         guard let cut = text.firstIndex(where: { $0 == " " || $0 == "\t" }), let at = date(text[..<cut]) else { return nil }
@@ -107,7 +86,6 @@ package enum LogQuery {
         return Line(at: at, level: level, log: log, event: event, fields: fields, rest: String(rest))
     }
 
-    /// The event (every word before the first `key=value`) and the fields, unquoted.
     static func words(_ text: Substring) -> (String, [(String, String)]) {
         var event: [String] = []
         var fields: [(String, String)] = []
@@ -118,7 +96,6 @@ package enum LogQuery {
             let start = i
             while i < text.endIndex, text[i] != " ", text[i] != "=" { i = text.index(after: i) }
             guard i < text.endIndex, text[i] == "=", start < i else {
-                // A bare word: the event's, before the fields start.
                 while i < text.endIndex, text[i] != " " { i = text.index(after: i) }
                 if fields.isEmpty { event.append(String(text[start..<i])) }
                 continue
@@ -151,7 +128,6 @@ package enum LogQuery {
         return stamp.date(from: String(text))
     }
 
-    /// `--since`: `90s`, `10m`, `2h`, `3d`, or an ISO time.
     package static func since(_ text: String, now: Date = Date()) -> Date? {
         let units: [Character: TimeInterval] = ["s": 1, "m": 60, "h": 3600, "d": 86400]
         if let unit = text.last.flatMap({ units[$0] }), let count = Double(text.dropLast()), count >= 0 {
@@ -161,9 +137,6 @@ package enum LogQuery {
         return stamp.date(from: text) ?? date(Substring(text))
     }
 
-    // MARK: Showing
-
-    /// For a person: local time, level, log, then the line.
     package static func shown(_ line: Line, timeZone: TimeZone = .current) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
@@ -173,7 +146,6 @@ package enum LogQuery {
         return "\(time) \(line.level.padding(toLength: 5, withPad: " ", startingAt: 0)) \(line.log) \(line.rest)"
     }
 
-    /// One JSON object: `ts`, `level`, `log`, `event`, then the fields.
     package static func json(_ line: Line) -> String {
         let stamp = ISO8601DateFormatter()
         stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

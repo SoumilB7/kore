@@ -4,26 +4,13 @@ import KoreCore
 import KoreUI
 import src
 
-/// The / menu's Usage: first on a bare "/" (in place of the CLI's own usage command), picked
-/// with Return it takes the "/" out and opens the popup where the menu was, with no chip and
-/// nothing sent. The popup shows the plan's limits, their titles shortened, with their resets
-/// and the extras line. Esc closes it with the composer still focused; reopened from a typed
-/// "/lim" mid-text, typing closes it and the key lands in the field; a click outside closes it
-/// too, and so does a paste that reaches the draft without a key. With Codex, its count of full
-/// resets unfolds one row each, and a row's "Use reset" uses that one after asking; Codex's count
-/// alone is one row where Codex picks, and a long list scrolls. Kore's share of each limit,
-/// worked out from the run's own transcripts or rollouts (Kore's chat and another app's), starts
-/// each bar hatched and is the bar's tooltip; a limit nothing used has none.
 final class UsagePopup: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.claude, .codex, countOnly, many] }
 
-    /// Codex counting its full resets without listing them.
     static let countOnly = Variant(name: "codex-count", provider: "codex")
-    /// Codex listing seven.
     static let many = Variant(name: "codex-many", provider: "codex")
 
-    /// Claude's answers, trimmed from a real `get_usage`, with the extra usage on.
     static var claude: CLIScript {
         let commands = [
             SlashCommand(name: "compact", description: "Summarize the conversation", hint: "", kind: .command),
@@ -44,9 +31,6 @@ final class UsagePopup: ChatStoryline {
         return CLIScript(start: [controls(commands)], usage: .claude(account: account, usage: usage))
     }
 
-    /// Codex's answers, trimmed from a real `account/rateLimits/read`, with a 5h window added and
-    /// the reset credits listed latest first; the later one used, the 5h window is empty and the
-    /// soonest left. `countOnly`: two counted, none listed; `many`: seven, out of order.
     static func codex(_ variant: Variant) -> CLIScript {
         let commands = [
             SlashCommand(name: "plan", description: "Plan mode", hint: "", kind: .command),
@@ -86,11 +70,8 @@ final class UsagePopup: ChatStoryline {
             start: [controls(commands)], usage: .codex(account: account, rateLimits: now, consume: ["outcome": "reset"], afterReset: after))
     }
 
-    /// The reset credit that expires first, and the later one, which the reset uses.
     static let soonest = "RateLimitResetCredit_soon"
     static let later = "RateLimitResetCredit_late"
-    /// Seven credits as Codex might list them, and when each expires in days; soonest first:
-    /// 20h, 3d, 6d, then dates.
     static let many7: [(id: String, days: Double)] = [
         ("RateLimitResetCredit_m5", 22), ("RateLimitResetCredit_m1", 20.0 / 24), ("RateLimitResetCredit_m7", 40),
         ("RateLimitResetCredit_m2", 3), ("RateLimitResetCredit_m6", 29), ("RateLimitResetCredit_m3", 6 + 1.0 / 24),
@@ -109,8 +90,6 @@ final class UsagePopup: ChatStoryline {
 
     private static func epoch(hours: Double) -> Double { Date().addingTimeInterval(hours * 3600).timeIntervalSince1970.rounded() }
 
-    /// Kore's chat and another app's in "/work/app", Kore's with 40% of the units on Claude and
-    /// 30% on Codex.
     fileprivate static let records = UsageRecords(
         claude: { _ in
             [
@@ -125,8 +104,6 @@ final class UsagePopup: ChatStoryline {
             ]
         })
 
-    /// Each hatch from its bar's leading edge, as wide as Kore's part of the fill (two bands at
-    /// least), and the bar's tooltip saying it.
     private static func hatches(_ limits: [(title: String, used: Double, kore: Double)]) -> [any Step] {
         limits.flatMap { limit -> [any Step] in
             let id = StoryID.Composer.usageLimit(limit.title)
@@ -149,7 +126,6 @@ final class UsagePopup: ChatStoryline {
         }
     }
 
-    /// The usage row's top edge is above every other row's.
     @MainActor private static func usageFirst() -> Bool {
         guard let usage = StoryRegistry.entry(StoryID.Composer.command("usage").raw)?.frame,
             let other = StoryRegistry.entry(StoryID.Composer.command("compact").raw)?.frame
@@ -157,10 +133,8 @@ final class UsagePopup: ChatStoryline {
         return usage.minY >= other.maxY - 0.5
     }
 
-    /// One element's frame, in its window.
     @MainActor private static func frame(_ id: StoryID) -> CGRect? { StoryRegistry.entry(id.raw)?.frame }
 
-    /// The unfolded resets' rows as they read, after the bars.
     @MainActor private static func resetRows(_ story: StoryContext) -> [String] { Array(story.app.chat?.storyUsage.dropFirst(2) ?? []) }
     @MainActor private static func rowsFound(_ story: StoryContext) -> String? { resetRows(story).joined(separator: " | ") }
 
@@ -190,12 +164,10 @@ final class UsagePopup: ChatStoryline {
         var steps: [any Step] = [
             UseScript(Self.claude, for: "claude"), UseScript(Self.codex(variant), for: "codex"), Self.records, OpenFolder(), StartChat(),
             WaitForFocus(.id(StoryID.Composer.field)),
-            // A bare "/": Usage first, the CLI's own usage command not listed beside it.
             Press(.id(StoryID.Composer.slash)),
             WaitForElement(row("compact")),
             Expect("Usage as the menu's first row") { _ in Self.usageFirst() },
             Snapshot("usage-menu"),
-            // Return picks it: the "/" goes, no chip, nothing sent, the popup where the menu was.
             Key(.returnKey),
             WaitForElement(popup),
             ExpectElement(row("compact"), .absent),
@@ -217,7 +189,6 @@ final class UsagePopup: ChatStoryline {
             ("Session (5hr)", 30.7, 30.7 * 0.4), ("Weekly (7 day)", 44, 44 * 0.4),
         ])
         if !codex {
-            // Nothing used: no hatch, and the bar's tooltip stays its reset.
             steps += [
                 ExpectElement(.id(StoryID.Composer.usageLimit("Weekly Fable").part(.share)), .absent),
                 Expect("Weekly Fable's tooltip its reset", found: { $0.app.chat?.storyUsageBarHelp("Weekly Fable") }) {
@@ -237,12 +208,9 @@ final class UsagePopup: ChatStoryline {
                     : extras.hasPrefix("Extra usage On · ") && extras.contains("12.40 of ") && extras.hasSuffix(" this month")
             },
             ExpectElement(.id(StoryID.Composer.usage.part(.open))),
-            // Claude's link to its own limit resets, at the caption's end; Codex uses its own here.
             ExpectElement(.id(StoryID.Composer.usage.part(.limitReset)), codex ? .absent : .exists),
         ]
         if codex {
-            // Folded at first: the count and its ⌄. Unfolded, one row each, the soonest to
-            // expire first; Esc folds them and leaves the popup.
             let reset = Locator.id(StoryID.Composer.usage.part(.reset))
             let (soon, late) = (StoryID.Composer.usageReset(Self.soonest), StoryID.Composer.usageReset(Self.later))
             let resets = { (story: StoryContext) in try story.scriptedBackend().log.filter { if case .useReset = $0 { true } else { false } } }
@@ -268,8 +236,6 @@ final class UsagePopup: ChatStoryline {
                 Key(.escape),
                 ExpectElement(.id(soon), .absent),
                 ExpectElement(popup),
-                // "Use reset" on the second row asks in that row; a "Yes" as quick as a double click's
-                // second half does nothing, and Esc or "No, go back" take the question back.
                 Click(reset),
                 WaitForElement(.id(late.part(.use))),
                 Click(.id(late.part(.use))),
@@ -284,8 +250,6 @@ final class UsagePopup: ChatStoryline {
                 Key(.escape),
                 WaitForElement(.id(late.part(.use))),
                 ExpectElement(.id(soon)),
-                // "Use reset" pressed twice over: the second lands on "No, go back", which sits
-                // where "Use reset" was, "Yes" clear of it; nothing is used.
                 Expect("Use reset's place noted") { _ in
                     spot.frame = Self.frame(late.part(.use))
                     return spot.frame != nil
@@ -301,8 +265,6 @@ final class UsagePopup: ChatStoryline {
                 WaitForElement(.id(late.part(.use))),
                 ExpectElement(.id(late.part(.allow)), .absent),
                 Expect("nothing used yet") { try resets($0).isEmpty },
-                // Asked again, Yes past a double click uses that one reset; the row says so in
-                // its place, and the limits read again drop the count.
                 Click(.id(late.part(.use))),
                 WaitForElement(.id(late.part(.allow))),
                 Expect("a double click's time gone by", timeout: .seconds(6)) { $0.app.chat?.storyUsageConfirmable == true },
@@ -321,39 +283,32 @@ final class UsagePopup: ChatStoryline {
                 ExpectElement(.id(soon.part(.use))),
                 FadesEnd(),
                 Snapshot("usage-reset-done"),
-                // Esc folds them, then (below) closes the popup.
                 Key(.escape),
                 ExpectElement(.id(late), .absent),
                 ExpectElement(popup),
             ]
         }
         steps += [
-            // Esc closes it and goes no further: the composer keeps focus.
             Key(.escape),
             ExpectElement(popup, .absent),
             Expect("the popup closed") { $0.app.chat?.isUsageOpen == false },
             WaitForFocus(.id(StoryID.Composer.field)),
-            // Mid-text, "/lim" finds it by "limits"; Tab picks it and leaves the rest of the draft.
             TypeText("fix the bug /lim"),
             WaitForElement(row("usage")),
             Key(.tab),
             WaitForElement(popup),
             composer("the draft as it was before “/lim”", "fix the bug "),
             Expect("the account read again") { try $0.scriptedBackend().log.filter { $0 == .usage }.count == (codex ? 4 : 2) },
-            // Reopened, the last reading shows at once, its bars full.
             Snapshot("usage-popup"),
-            // Typing closes it, and the key lands in the field.
             TypeText("x"),
             ExpectElement(popup, .absent),
             composer("the typed key in the field", "fix the bug x"),
             WaitForFocus(.id(StoryID.Composer.field)),
-            // A click outside closes it, and the click goes on.
             Press(.id(StoryID.Composer.slash)),
             Press(row("usage")),
             WaitForElement(popup),
             Click(tab),
             ExpectElement(popup, .absent),
-            // Return closes it and sends nothing: the draft stays.
             Press(.id(StoryID.Composer.slash)),
             Press(row("usage")),
             WaitForElement(popup),
@@ -363,7 +318,6 @@ final class UsagePopup: ChatStoryline {
             Expect("nothing sent") { story in
                 try !story.scriptedBackend().log.contains { if case .send = $0 { true } else { false } }
             },
-            // A paste closes it as typing does, though no key reaches the popup.
             Press(.id(StoryID.Composer.slash)),
             Press(row("usage")),
             WaitForElement(popup),
@@ -373,7 +327,6 @@ final class UsagePopup: ChatStoryline {
             composer("the paste in the field", "fix the bug x pasted"),
         ]
         if codex {
-            // A "$" lists skills alone.
             steps += [
                 TypeText(" $"),
                 WaitForElement(row("pdf")),
@@ -383,8 +336,6 @@ final class UsagePopup: ChatStoryline {
         return steps
     }
 
-    /// Codex's count alone (one row, Codex picks; Return never confirms) or seven listed (the
-    /// list scrolls at four and a half rows); Esc folds them, then closes the popup.
     private func resetsAlone(popup: Locator, row: (String) -> Locator) -> [any Step] {
         let reset = Locator.id(StoryID.Composer.usage.part(.reset))
         let resets = { (story: StoryContext) in try story.scriptedBackend().log.filter { if case .useReset = $0 { true } else { false } } }
@@ -396,11 +347,9 @@ final class UsagePopup: ChatStoryline {
                 Expect("one row for the count", found: Self.rowsFound) { Self.resetRows($0) == ["Full reset · 2 available"] },
                 Click(.id(any.part(.use))),
                 WaitForElement(.id(any.part(.allow))),
-                // Return closes it and never confirms.
                 Key(.returnKey),
                 ExpectElement(popup, .absent),
                 Expect("nothing used") { try resets($0).isEmpty },
-                // Each open starts folded.
                 Press(.id(StoryID.Composer.slash)),
                 Press(row("usage")),
                 WaitForElement(popup),
@@ -460,12 +409,6 @@ final class UsagePopup: ChatStoryline {
     }
 }
 
-/// The Usage popup's extended view: its button opens a card over the chat (the popup closes)
-/// with the limits on top, the first picked, and under them that limit's distribution: In
-/// Kore, Kore's chats largest first (this chat as "This chat", another with its agent), Outside
-/// Kore, and a line on how far to trust it. ↓ ↑ and a click pick another limit; a limit nothing
-/// of Kore's used says so. Esc closes it and the composer has its focus again; a click outside
-/// closes it too, and a click on a chat goes to that chat.
 final class UsageExtendedView: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -494,7 +437,6 @@ final class UsageExtendedView: ChatStoryline {
                     .init(thread: "ide-thread", folder: folder, originator: "codex_vscode", inputs: [60]),
                 ]
             })
-        // Kore 40 of 100 units: the other chat 30 (10 its agent's), this chat 10.
         let (first, second) = codex ? ("5h limit", "Weekly limit") : ("Session (5hr)", "Weekly (7 day)")
         let name = codex ? "Port the tile layout" : "Fix the race in LoginTests"
         let ledgers =
@@ -530,13 +472,11 @@ final class UsageExtendedView: ChatStoryline {
         steps += open
         steps += [
             Expect("the card open, the composer's focus given up") { $0.app.chat?.isUsageExtendedOpen == true },
-            // The first limit picked; its ledger, largest first, this chat by that name.
             ledger(first),
             ExpectElement(.id(StoryID.UsageModal.chat(other))),
             ExpectElement(.id(StoryID.UsageModal.card.part(.outside))),
             FadesEnd(),
             Snapshot("usage-extended"),
-            // ↓ picks the next limit, ↑ the one before.
             Key(.down),
             ledger(second),
             Key(.up),
@@ -545,7 +485,6 @@ final class UsageExtendedView: ChatStoryline {
             ledger(second),
         ]
         if !codex {
-            // Nothing of Kore's on the model week: one line.
             steps += [
                 Click(.id(StoryID.UsageModal.limit("Weekly Fable"))),
                 Expect("the model week's one line", found: { $0.app.chat?.storyUsageLedger.joined(separator: " | ") }) {
@@ -555,18 +494,15 @@ final class UsageExtendedView: ChatStoryline {
             ]
         }
         steps += [
-            // Esc closes it; the composer has the keys again.
             Key(.escape),
             ExpectElement(card, .absent),
             WaitForFocus(.id(StoryID.Composer.field)),
         ]
         steps += open
         steps += [
-            // It opens on the limit picked last.
             Expect("the limit picked last", found: { $0.app.chat?.storyUsagePicked }) {
                 $0.app.chat?.storyUsagePicked == (codex ? second : "Weekly Fable")
             },
-            // Its × closes it.
             Click(.id(StoryID.UsageModal.card.part(.close))),
             ExpectElement(card, .absent),
         ]
@@ -574,7 +510,6 @@ final class UsageExtendedView: ChatStoryline {
         steps += [
             Click(.id(StoryID.UsageModal.limit(first))),
             ledger(first),
-            // Past a double click's time, a click on the other chat goes to it, in a tab of its own.
             PastDoubleClick(),
             Click(.id(StoryID.UsageModal.chat(other))),
             ExpectElement(card, .absent),
@@ -584,12 +519,7 @@ final class UsageExtendedView: ChatStoryline {
     }
 }
 
-/// The run's records of what each request used, as the CLIs write them, half an hour ago: in
-/// place of any written before, so each storyline's figures are its own. Kore's Claude sessions
-/// go on Kore's list.
 private struct UsageRecords: Step {
-    /// A Claude session's assistant lines: its id, its folder, whether Kore wrote it, output
-    /// tokens per line (all on one model), an agent's own file, and a title.
     struct Claude {
         var session: String
         var folder: String
@@ -599,8 +529,6 @@ private struct UsageRecords: Step {
         var title: String?
     }
 
-    /// A Codex thread: its id, its folder, its originator, its parent, input tokens per request,
-    /// and its first prompt.
     struct Codex {
         var thread: String
         var folder: String
@@ -641,7 +569,6 @@ private struct UsageRecords: Step {
         let day = Calendar(identifier: .gregorian).dateComponents(in: .current, from: Date())
         let dayPath = String(format: "%04d/%02d/%02d", day.year ?? 2026, day.month ?? 1, day.day ?? 1)
         for (index, thread) in codex(story).enumerated() {
-            // Each thread at its own moment: Codex tells copies of a request apart by time and total.
             let stamp = formatter.string(from: Date().addingTimeInterval(-30 * 60 + Double(index)))
             let source = thread.parent.map { #"{"subagent":{"thread_spawn":{"parent_thread_id":"\#($0)"}}}"# } ?? #""vscode""#
             var lines = [
@@ -666,13 +593,10 @@ private struct UsageRecords: Step {
     }
 }
 
-/// Where an element was, kept from one step for a later one.
 @MainActor private final class KeptFrame {
     var frame: CGRect?
 }
 
-/// Waits out the popup's fades (`Motion.fade`) and a bar's move, so a snapshot shows where they end.
-/// Waits out a double click's time, so the next click is a click of its own.
 private struct PastDoubleClick: Step {
     var label: String { "Wait out a double click" }
 

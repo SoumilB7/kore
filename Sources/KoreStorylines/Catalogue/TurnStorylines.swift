@@ -2,7 +2,6 @@ import Foundation
 import KoreUI
 import src
 
-/// Compacting from the context wheel: the "Conversation compacted" divider, then the summary.
 final class CompactViaWheel: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -19,7 +18,6 @@ final class CompactViaWheel: ChatStoryline {
     }
 }
 
-/// A mode picked in the menu reaches the CLI, and the composer shows it.
 final class SwitchMode: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -35,7 +33,6 @@ final class SwitchMode: ChatStoryline {
     }
 }
 
-/// A sub-agent's card: it's spawned, says its piece in its own lane, and finishes with a result.
 final class SubAgentCard: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     override class var script: CLIScript {
@@ -59,7 +56,6 @@ final class SubAgentCard: ChatStoryline {
                 return spawned < finished
             },
             Expect("its own words in its lane, not the chat's") { story in
-                // Text streams in pieces: what the agent said is its pieces joined.
                 let said = story.chatEvents().compactMap { if case .text(_, _, let text, .sub("agent-1")) = $0 { text } else { nil } }
                 return said.joined().contains("3 lines")
             },
@@ -67,7 +63,6 @@ final class SubAgentCard: ChatStoryline {
     }
 }
 
-/// An edit in a turn: the file changes on disk, and the turn reports what it changed.
 final class ChangesLine: ChatStoryline {
     static let content = "# Notes\n\nWritten by the script.\n"
     override class var tags: Set<Tag> { [.chat, .files] }
@@ -95,8 +90,6 @@ final class ChangesLine: ChatStoryline {
     }
 }
 
-/// A chat compacting between turns is at work: its tab shows the spinner, as a running turn's
-/// does, and it counts among the working chats (the quit check), until the compaction is done.
 final class CompactingTabWorking: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {
@@ -132,7 +125,6 @@ final class CompactingTabWorking: ChatStoryline {
     }
 }
 
-/// Clicks the context wheel to compact, without waiting for it to finish.
 struct StartCompact: Step {
     var label: String { "Start compacting with the context wheel" }
     func run(_ story: StoryContext) async throws {
@@ -141,16 +133,12 @@ struct StartCompact: Step {
     }
 }
 
-/// Turns the CLI starts by itself (a peer's message, a finished agent's notification, a cron
-/// firing, one already running when Kore attached) show as work as the user's do: the tab's
-/// spinner and a working chat, from the CLI's turn start to its end.
 final class CLITurnsShowWorking: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     static let origins: [(name: String, origin: TurnOrigin)] = [
         ("a peer's message", .peer), ("an agent's notification", .agentFinished), ("a cron firing", .schedule), ("its own", .cli),
     ]
     override class var script: CLIScript {
-        // After the user's first turn, the CLI's own, each held open until the storyline looks.
         CLIScript(turns: [
             [.startTurn, .stream(.answer, "OK"), .finishTurn(.completed)]
                 + origins.enumerated().flatMap { n, turn -> [Beat] in
@@ -181,8 +169,6 @@ final class CLITurnsShowWorking: ChatStoryline {
     }
 }
 
-/// A working chat's tab shows the spinner in its CLI's colour in place of its mark, and the
-/// plain mark again once the turn ends.
 final class WorkingMarkShows: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {
@@ -204,8 +190,6 @@ final class WorkingMarkShows: ChatStoryline {
     }
 }
 
-/// NavCost with the first chat at work the whole time: switching past a tab whose mark is
-/// moving costs what switching past an idle one does.
 final class NavCostWorking: Storyline {
     override class var tags: Set<Tag> { [.chat] }
     override func steps() -> [any Step] {

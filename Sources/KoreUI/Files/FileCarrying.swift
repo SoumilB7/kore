@@ -4,14 +4,6 @@ import KoreCore
 import LinkProtocol
 import SwiftUI
 
-// Copy, Cut, Paste, Duplicate and drops between every explorer in every window: a folder on this
-// Mac or on a box. One Kore file clipboard for the app; Mac items also go on the pasteboard as
-// files (Finder pastes them, and Kore pastes Finder's). Each carry runs in `FileCarries`, its bar
-// at the bottom of the explorer it goes into (`TransferBar`).
-
-/// What ⌘C or ⌘X took, with where each item is: a path on this Mac, or an alias and a path on a
-/// box. Good while the pasteboard is still what it wrote; after that, the pasteboard's files
-/// (Finder's) are what pastes, as copies.
 @MainActor @Observable
 final class FileClipboard {
     static let shared = FileClipboard()
@@ -23,8 +15,6 @@ final class FileClipboard {
 
     init(board: @escaping () -> NSPasteboard = { DraftClipboard.pasteboard }) { self.board = board }
 
-    /// Mac items as files on the pasteboard; a box's as their paths, a line each (a terminal or
-    /// another app takes them so).
     func put(_ items: [FilePlace], cut: Bool) {
         guard !items.isEmpty else { return }
         let board = board()
@@ -40,7 +30,6 @@ final class FileClipboard {
         stamp = board.changeCount
     }
 
-    /// What ⌘V pastes now, and whether it's a cut.
     func current() -> (items: [FilePlace], cut: Bool)? {
         let board = board()
         if board.changeCount == stamp, !items.isEmpty { return (items, cut) }
@@ -50,10 +39,8 @@ final class FileClipboard {
 
     var canPaste: Bool { current() != nil }
 
-    /// Dimmed in its tree: cut, waiting for its paste.
     func isCut(_ place: FilePlace) -> Bool { cut && items.contains(place) }
 
-    /// A cut pasted: it pastes once.
     func pasted() {
         guard cut else { return }
         items = []
@@ -62,38 +49,25 @@ final class FileClipboard {
     }
 }
 
-/// The carries under way, and the bar each shows in the explorer it goes into. Each keeps its
-/// checkpoint (`CarryJournal`) and goes on from it: after the link drops or rsync ends (by itself
-/// once the box answers again, waiting longer after each try that moved nothing), after a sleep
-/// (on wake), after Kore quits (on the next launch, `restore`), and after Pause (on Resume).
 @MainActor @Observable
 final class FileCarries {
     static let shared = FileCarries()
 
-    /// What's on its way: each new entry's place, its transfer, and whether it's a folder. Trees
-    /// show them at once, dimmed, with the transfer's bar.
     private(set) var pending: [FilePlace: (id: UUID, isFolder: Bool)] = [:]
-    /// Goes up as `pending` changes: trees rebuild their rows.
     private(set) var revision = 0
     @ObservationIgnored let journals: CarryJournals
     @ObservationIgnored let transfers: TransferProgress
     @ObservationIgnored private var jobs: [UUID: Job] = [:]
-    /// Waits before going on after an interruption, longer each time nothing moved; the last repeats.
     @ObservationIgnored var backoff: [Duration] = [.seconds(2), .seconds(5), .seconds(15), .seconds(30), .seconds(60), .seconds(120)]
-    /// Interruptions in a row with no new bytes before it's said failed (Retry goes on).
     @ObservationIgnored var giveUpAfter = 8
-    /// How it waits out a backoff step (tests: their own clock).
     @ObservationIgnored var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-    /// Runs started, across every carry (tests).
     @ObservationIgnored private(set) var runs = 0
-    /// Makes the boxes a carry reaches (tests: their own).
     @ObservationIgnored var reach: (String) -> (connection: HostConnection, box: CarryBox) = { alias in
         let connection = BoxBinding.connection(alias)
         return (connection, CarryBox(alias: alias, files: connection, ssh: SyncBox.box(connection)))
     }
     @ObservationIgnored private var sleepWatch: [NSObjectProtocol] = []
 
-    /// One carry across its runs.
     @MainActor
     final class Job {
         var journal: CarryJournal
@@ -101,7 +75,6 @@ final class FileCarries {
         var held: [HostConnection] = []
         var boxes: [String: CarryBox] = [:]
         let done: (@MainActor (CarryOutcome) async -> Void)?
-        /// Interruptions in a row with no new bytes, and the bytes at the last.
         var tries = 0
         var bytes: Int64
         var wait: Task<Void, Never>?
@@ -119,21 +92,17 @@ final class FileCarries {
         self.transfers = transfers
     }
 
-    /// The entries on their way into `folder`.
     func pending(in folder: FilePlace) -> [(name: String, isFolder: Bool)] {
         pending.filter { $0.key.parent == folder }.map { ($0.key.name, $0.value.isFolder) }.sorted { $0.name < $1.name }
     }
 
-    /// How far the entry at `place` is, when it's on its way.
     func progress(of place: FilePlace) -> Double? {
         guard let id = pending[place]?.id else { return nil }
         return transfers.items.first { $0.id == id }?.fraction ?? 0
     }
 
-    /// Carries going or waiting to go on (not paused, not failed): what a quit pauses.
     var active: Int { jobs.values.filter { $0.carry != nil || $0.waiting }.count }
 
-    /// The one with this id (tests).
     func journal(_ id: UUID) -> CarryJournal? { jobs[id].map { $0.carry?.journal ?? $0.journal } }
 
     private func setPending(_ change: () -> Void) {
@@ -141,17 +110,12 @@ final class FileCarries {
         revision += 1
     }
 
-    /// Starts a carry, its bar in `TransferProgress`; `done` after it ends (and after each Retry).
     func start(_ items: [CarryItem], into folder: FilePlace, move: Bool, done: @escaping @MainActor (CarryOutcome) async -> Void) {
         guard !items.isEmpty else { return }
-        // The first carry holds the folder too: another Kore launched meanwhile leaves it be.
         _ = journals.claim()
         launch(Job(CarryJournal(items: items, into: folder, move: move), done: done), restored: false)
     }
 
-    /// The carries a quit, a crash or a restart left: running ones go on at once ("Resuming…"),
-    /// paused ones wait for Resume, failed ones for Retry. Only the Kore holding the folder's lock
-    /// does this (another copy of Kore leaves them be).
     func restore() {
         let left = journals.all()
         guard !left.isEmpty, journals.claim() else { return }
@@ -186,7 +150,6 @@ final class FileCarries {
         }
     }
 
-    /// Its entries still on their way, dimmed in their trees.
     private func showPending(_ job: Job) {
         let journal = job.journal
         setPending {
@@ -200,8 +163,6 @@ final class FileCarries {
 
     private func hidePending(_ id: UUID) { setPending { pending = pending.filter { $0.value.id != id } } }
 
-    /// One run, each box it reaches held linked meanwhile; a dropped link stops it (it goes on
-    /// once the box is back).
     private func run(_ job: Job, resuming: Bool) {
         let id = job.journal.id
         job.wait?.cancel()
@@ -220,7 +181,6 @@ final class FileCarries {
             guard let self, let carry else { return }
             transfers.update(id, bytes: carry.bytes, total: carry.total)
             transfers.note(id, carry.note)
-            // Once counted: which are folders.
             let kinds = zip(items, carry.counts).filter { $0.1 != nil && pending[folder.child($0.0.name)]?.isFolder != $0.1?.dir }
             if !kinds.isEmpty { setPending { for (item, count) in kinds { pending[folder.child(item.name)] = (id, count?.dir == true) } } }
         }
@@ -247,8 +207,6 @@ final class FileCarries {
             if job.tries <= giveUpAfter {
                 job.waiting = true
                 transfers.waiting(id)
-                // Why it waits, when a box says: "Paused · mybox restarting" (its kore-host
-                // updating or restarting), never a frozen number.
                 transfers.note(id, Self.waitNote(job.held))
                 return later(job)
             }
@@ -256,7 +214,6 @@ final class FileCarries {
             journals.save(job.journal)
         }
         if outcome.failure != nil, !outcome.cancelled {
-            // Kept: Retry goes on from it, Cancel removes it.
             letGo(job)
             await job.done?(outcome)
             hidePending(id)
@@ -265,39 +222,32 @@ final class FileCarries {
         await close(job, outcome)
     }
 
-    /// Done or cancelled: the boxes let go, the trees list what landed, its bar says so.
     private func close(_ job: Job, _ outcome: CarryOutcome) async {
         let id = job.journal.id
         letGo(job)
         jobs[id] = nil
-        // The trees list what landed before the stand-ins go, so nothing blinks.
         await job.done?(outcome)
         hidePending(id)
         transfers.finish(id, failure: outcome.failure, cancelled: outcome.cancelled)
     }
 
-    /// What a waiting carry waits on: a box restarting says so.
     static func waitNote(_ held: [HostConnection]) -> String? {
         guard let box = held.first(where: { !$0.isOnline && ($0.lastReason ?? "").hasSuffix("is restarting") }) else { return nil }
         return "\(NodeNames.name(box.alias)) restarting"
     }
 
-    /// Goes on after the next wait, if its boxes are linked then; if not, when they link.
     private func later(_ job: Job) {
         job.wait?.cancel()
         let delay = backoff[min(max(0, job.tries - 1), backoff.count - 1)]
         let sleep = sleep
         job.wait = Task { [weak self, weak job] in
             try? await sleep(delay)
-            // Called off (a resume, a link back, a pause) or a run under way: nothing more.
             guard !Task.isCancelled, let self, let job, job.carry == nil, job.waiting else { return }
             job.wait = nil
             if job.held.allSatisfy(\.isOnline) { self.run(job, resuming: true) }
         }
     }
 
-    /// A box's link came or went: one going stops the runs over it; one back lets waiting ones
-    /// go on at once, any wait called off (2026-12-05: a carry sat minutes after mybox was back).
     private func linked(_ id: UUID, _ up: Bool) {
         guard let job = jobs[id] else { return }
         if !up {
@@ -319,8 +269,6 @@ final class FileCarries {
         transfers.paused(id)
     }
 
-    /// Resume, and "try now" while it waits: its pending wait is called off first, so it never
-    /// starts a second run after this one.
     func resume(_ id: UUID) {
         guard let job = jobs[id], job.carry == nil else { return }
         job.wait?.cancel()
@@ -329,7 +277,6 @@ final class FileCarries {
         run(job, resuming: true)
     }
 
-    /// Cancel: the run stops and its partial copy goes; one not running has it removed now.
     func cancel(_ id: UUID) {
         guard let job = jobs[id] else { return }
         if let carry = job.carry { return carry.cancel() }
@@ -343,8 +290,6 @@ final class FileCarries {
         }
     }
 
-    /// Kore quits: each run stops where it is, its checkpoint saying running (the next launch
-    /// goes on from it).
     func quit() {
         for job in jobs.values {
             job.wait?.cancel()
@@ -352,7 +297,6 @@ final class FileCarries {
         }
     }
 
-    /// The boxes it reaches, held linked, their link watched.
     private func hold(_ job: Job) {
         guard job.held.isEmpty else { return }
         let id = job.journal.id
@@ -374,7 +318,6 @@ final class FileCarries {
         job.held = []
     }
 
-    /// Asleep: runs stop where they are; awake: waiting ones go on soon, from the first wait.
     private func watchSleep() {
         guard sleepWatch.isEmpty else { return }
         let center = NSWorkspace.shared.notificationCenter
@@ -386,9 +329,6 @@ final class FileCarries {
         })
     }
 
-    // MARK: A box rekeyed to its KoreNet id
-
-    /// Aliases whose stores moved to a KoreNet id: a run that ends after the move keeps the id.
     @ObservationIgnored private var renames: [String: String] = [:]
 
     private func renamed(_ journal: CarryJournal) -> CarryJournal {
@@ -397,8 +337,6 @@ final class FileCarries {
 
     private func mentions(_ job: Job, _ alias: String) -> Bool { job.journal.rekeyed(alias, "\u{0}") != job.journal }
 
-    /// The box's stores are about to move: its carries stop where they are (their checkpoints,
-    /// written now, move with the rest).
     func rekeying(_ alias: String) {
         for job in jobs.values where mentions(job, alias) {
             job.wait?.cancel()
@@ -406,8 +344,6 @@ final class FileCarries {
         }
     }
 
-    /// They moved (`old` == `new`: they didn't): each carry reaching the box goes on under the
-    /// box's id, holding its link by that key.
     func rekeyed(_ old: String, _ new: String) {
         if old != new { renames[old] = new }
         for job in jobs.values where mentions(job, old) {
@@ -429,13 +365,11 @@ final class FileCarries {
         }
     }
 
-    /// "Copied to mybox", "Moved to Downloads".
     static func doneText(_ items: [CarryItem], into folder: FilePlace, move: Bool) -> String {
         let across = items.contains { !$0.source.sameDevice(folder) }
         return "\(move ? "Moved" : "Copied") to \(across ? folder.device : folder.name)"
     }
 
-    /// "Copying 3 items to mybox", "Moving notes.md to Downloads".
     static func text(_ items: [CarryItem], into folder: FilePlace, move: Bool) -> String {
         let what = items.count == 1 ? items[0].name : "\(items.count) items"
         let across = items.contains { !$0.source.sameDevice(folder) }
@@ -443,12 +377,8 @@ final class FileCarries {
     }
 }
 
-/// Paste, Duplicate and drops into a folder from anywhere: the names the folder has asked first,
-/// a copy into its own folder named " copy", a taken name kept as "name 2" (one item: Replace or
-/// Keep Both, asked in a Kore popup), then the carry.
 @MainActor
 package enum FilePaste {
-    /// Storylines: each carry's items as it starts them ("a 2.txt", "replace a.txt").
     package static var storyPlans: [[String]] = []
 
     private static func start(_ items: [CarryItem], into folder: FilePlace, move: Bool, done: @escaping @MainActor (CarryOutcome) async -> Void) {
@@ -456,9 +386,7 @@ package enum FilePaste {
         FileCarries.shared.start(items, into: folder, move: move, done: done)
     }
 
-    /// Plans and starts it; `done` after, on the destination's side (lists it again).
     static func carry(_ places: [FilePlace], into folder: FilePlace, move: Bool, done: @escaping @MainActor (CarryOutcome) async -> Void) {
-        // A move into its own folder does nothing; into itself, never.
         let places = places.filter { place in
             !folder.within(place) && !(move && place.sameDevice(folder) && place.parent == folder)
         }
@@ -491,7 +419,6 @@ package enum FilePaste {
         }
     }
 
-    /// The folder's names, lowercased; none when it can't be listed (nothing is replaced anyway).
     static func names(in folder: FilePlace) async -> Set<String> {
         switch folder {
         case .mac(let path):
@@ -505,8 +432,6 @@ package enum FilePaste {
         }
     }
 
-    /// One name taken: Keep Both or Replace, in a Kore popup where the pointer is. Nothing
-    /// chosen (it closed): nothing happens.
     static func ask(_ name: String, in folder: String, answer: @escaping @MainActor (Bool) -> Void) {
         if let confirm = StorylineSeams.confirm { return answer(confirm("replace")) }
         guard let window = KoreAsk.front() else { return answer(false) }

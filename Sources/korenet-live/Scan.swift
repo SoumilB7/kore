@@ -1,9 +1,3 @@
-// korenet-live's KoreNet-only rows (the owner, 2026-11-30: KoreNet carries Kore traffic only).
-// From the suite's own tailnet node: every TCP port of the box's Kore node and of this Mac's, only
-// Kore's own (47470) open; and a client that isn't Kore on 47470 is closed in the pre-auth window
-// with nothing said but the box's first challenge. The scans dial from a node whose helper dials
-// any port (0.3.10's, on a copy of the suite's node's state while its KoreNet is off): this Mac's
-// build of kore-tailnet dials only Kore's port, which the scan reports as not run.
 #if os(macOS)
 import Darwin
 import Foundation
@@ -11,8 +5,6 @@ import HostClient
 import KoreNet
 import Tailnet
 
-/// A TCP scan of `address` over the tailnet: the open ports, and how many dials the scanner's own
-/// helper refused (it dials only Kore's port) or ran out of time.
 struct PortScan: Sendable {
     var open: [UInt16] = []
     var refusedHere = 0
@@ -26,7 +18,6 @@ struct PortScan: Sendable {
         let group = DispatchGroup()
         for _ in 0..<workers {
             group.enter()
-            // Threads of their own: each dial blocks for its answer.
             Thread {
                 defer { group.leave() }
                 while let port = tally.take() {
@@ -51,7 +42,6 @@ struct PortScan: Sendable {
         return scan
     }
 
-    /// The scan's ports to come and what it found, shared by its threads.
     final class Tally: @unchecked Sendable {
         private let lock = NSLock()
         private var next: UInt32 = 1
@@ -78,7 +68,6 @@ struct PortScan: Sendable {
         }
     }
 
-    /// The row's verdict: only Kore's port open.
     func verdict(_ what: String) -> Verdict {
         let ports = open.isEmpty ? "none" : open.map(String.init).joined(separator: ",")
         let detail = "\(what): open \(ports) · \(timedOut) timed out · " + String(format: "%.1fs", took)
@@ -87,8 +76,6 @@ struct PortScan: Sendable {
     }
 }
 
-/// What a client that isn't Kore gets on 47470: the bytes it was sent before the close, and how
-/// long the close took (nil when it didn't come within `within`).
 struct Stranger: Sendable {
     var got = Data()
     var closedAfter: Double?
@@ -115,7 +102,6 @@ struct Stranger: Sendable {
         return out
     }
 
-    /// The frames that came, by their `t` (a control frame's JSON) or what they were instead.
     var frames: [String] {
         var said: [String] = [], at = 0
         while got.count - at >= NetFrame.headerSize {
@@ -132,29 +118,22 @@ struct Stranger: Sendable {
         return said
     }
 
-    /// Nothing, or the box's challenge alone: no `bye`, no reason, no answer (pre-auth, a stranger
-    /// hears nothing past the challenge).
     var onlyAChallenge: Bool { frames.isEmpty || frames == ["challenge"] }
 }
 
-/// NK1's four strangers: garbage, an HTTP request, a TLS ClientHello, a frame over the pre-auth cap.
 func strangers() -> [(name: String, bytes: Data)] {
     var garbage = Data(count: 64)
     garbage.withUnsafeMutableBytes { arc4random_buf($0.baseAddress, 64) }
     var random = Data(count: 32)
     random.withUnsafeMutableBytes { arc4random_buf($0.baseAddress, 32) }
-    // TLS 1.2 ClientHello: one suite (TLS_AES_128_GCM_SHA256), no compression, no extensions.
     let body = Data([3, 3]) + random + Data([0, 0, 2, 0x13, 0x01, 1, 0, 0, 0])
     let handshake = Data([1, 0, 0, UInt8(body.count)]) + body
     let hello = Data([0x16, 3, 1, 0, UInt8(handshake.count)]) + handshake
-    // 5000 bytes, header included: past the 4 KB one frame a stranger may send.
     let payload = 5000 - NetFrame.headerSize
     let big = Data([0, 0, UInt8(payload >> 8), UInt8(payload & 0xff), 0, 0, 0, 0, 0, 0]) + Data(repeating: 0x7b, count: payload)
     return [("garbage", garbage), ("http", Data("GET / HTTP/1.1\r\nHost: x\r\n\r\n".utf8)), ("tls", hello), ("frame5000", big)]
 }
 
-/// This Mac's Kore node on the tailnet: `KORE_LIVE_MAC_NODE` by its name, else the one other
-/// online macOS node that isn't a box.
 @MainActor func macNode(_ live: Live, box: BoxPhone.Facts) -> TailnetStatus.Peer? {
     let peers = (live.net.status?.peers ?? []).filter { $0.online && !box.box.nodeKeys.contains($0.publicKey) }
     if let name = env["KORE_LIVE_MAC_NODE"], !name.isEmpty { return peers.first { $0.hostName == name } }
@@ -162,9 +141,6 @@ func strangers() -> [(name: String, bytes: Data)] {
     return macs.count == 1 ? macs[0] : nil
 }
 
-/// The scanning node: the suite's own node's state (a copy) under a helper that dials any port
-/// (`KORE_LIVE_SCAN_HELPER`, 0.3.10's), while the suite's KoreNet is off; nil, and why, if it
-/// doesn't come up with the box in view.
 func scanner(node: URL, name: String, helper: URL, box: Set<String>) -> (sidecar: NetSidecar?, why: String) {
     let fm = FileManager.default
     let folder = node.appendingPathComponent("scan", isDirectory: true)
@@ -191,11 +167,8 @@ func scanner(node: URL, name: String, helper: URL, box: Set<String>) -> (sidecar
 @MainActor
 func scanCases(_ suite: Suite, _ live: Live, alias: String) async {
     phase("korenet-only")
-    // NK1 on the suite's own node (this Mac's build of kore-tailnet: Kore's port only).
     await suite.run("NK1", "net-safety", "a client that isn't Kore on 47470 (garbage, HTTP, TLS, a 5000-byte frame): closed in 2 s, nothing said but the challenge", owner: "Remote", within: 300) {
         guard let facts = phoneFacts(live, alias) else { return .fail("no facts for a dial: " + live.describe(alias)) }
-        // The box takes a few connections a minute from one source: two a minute here, a minute
-        // first (the phone's link) and a minute after (the scans' and the restore's dials).
         var seen: [String] = [], wrong: [String] = []
         for (i, stranger) in strangers().enumerated() {
             if i % 2 == 0 { try? await Task.sleep(for: .seconds(61)) }
@@ -208,8 +181,6 @@ func scanCases(_ suite: Suite, _ live: Live, alias: String) async {
         try? await Task.sleep(for: .seconds(61))
         return wrong.isEmpty ? .pass(seen.joined(separator: " · ")) : .fail(wrong.joined(separator: "; ") + " · " + seen.joined(separator: " · "))
     }
-    // The scans: from a node that dials any port, this run's node's own state under 0.3.10's
-    // helper while the suite's KoreNet is off (this Mac's build dials only Kore's port).
     guard let facts = phoneFacts(live, alias) else {
         for id in ["PS1", "PS2"] { await suite.run(id, "net-safety", "a full TCP scan", owner: "Remote") { .fail("no facts: " + live.describe(alias)) } }
         return
@@ -231,8 +202,6 @@ func scanCases(_ suite: Suite, _ live: Live, alias: String) async {
         return await Task.detached { PortScan.run(tailnet, address) }.value.verdict("the box")
     }
     await suite.run("PS2", "net-safety", "every TCP port of this Mac's Kore node (the tip's helper, a phone allowed): only 47470 open", owner: "Arsenal") {
-        // The scanning node is this run's own identity (one browser sign-in), so the suite's node
-        // can't be up beside it to be scanned; the other Mac node is the owner's installed Kore.
         .skip("not run: the scans' node is the suite's own identity (no second sign-in); the only other Mac node is the installed Kore \(mac.map { $0.hostName } ?? "-"), not the tip's helper")
     }
     node?.stop()

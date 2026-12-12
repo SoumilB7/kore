@@ -1,11 +1,6 @@
 import src
 import SwiftUI
 
-/// Beside Send while the chat is at its plan's limit, the reset still ahead, and something is
-/// typed (send-at-reset.html, option C reversed): the arrow in a ring of dots, nothing else. A
-/// click sets the draft to go when the limit resets and turns Stay awake on until then; set, the
-/// ring starts all blue and loses a dot as each twelfth of the wait goes by (the notice says
-/// when), and a click takes the message back to the draft. Otherwise there's nothing here.
 struct ResetSendButton: View {
     let chat: Chat
     @StateObject private var hovered = Local(false)
@@ -17,7 +12,6 @@ struct ResetSendButton: View {
         {
             TimelineView(.periodic(from: .now, by: Self.tick)) { context in
                 let now = context.date
-                // A reset that has passed leaves nothing to wait for.
                 if waiting != nil || at > now {
                     button(at: at, now: now, waiting: waiting?.since)
                 }
@@ -44,10 +38,8 @@ struct ResetSendButton: View {
         .padding(.trailing, Space.md)
     }
 
-    /// Often enough for the dots: a twelfth of an hour's wait is five minutes.
     private static let tick: TimeInterval = 15
 
-    /// The dots still blue, of the ring's twelve: all at the start, none at the reset.
     static func left(since: Date, at: Date, now: Date) -> Int {
         let whole = at.timeIntervalSince(since)
         guard whole > 0 else { return 0 }
@@ -56,8 +48,6 @@ struct ResetSendButton: View {
     }
 }
 
-/// Twelve dots round the arrow, the first `lit` of them (clockwise from the top) in the accent:
-/// an unset timer when none are.
 private struct ResetRing: View {
     let lit: Int
 

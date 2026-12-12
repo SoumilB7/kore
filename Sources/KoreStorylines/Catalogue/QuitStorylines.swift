@@ -1,8 +1,6 @@
 import AppKit
 import KoreUI
 
-/// ⌘Q takes two: the first press only says so, and the word goes away by itself; a second soon
-/// after, a key's repeat as much as a press, quits. Quit from the menu with the pointer is meant.
 final class QuitTakesTwo: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.only] }

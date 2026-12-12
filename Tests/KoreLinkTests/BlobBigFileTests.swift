@@ -7,8 +7,6 @@ import zlib
 @testable import KoreLink
 @testable import LinkProtocol
 
-/// A grayscale PNG `side` × `side` of zeros: a few hundred KB that says it's `side`² pixels (a
-/// decompression bomb), made a row at a time.
 private func bombPNG(side: Int) -> Data {
     func chunk(_ type: String, _ body: Data) -> Data {
         var out = Data()
@@ -22,7 +20,7 @@ private func bombPNG(side: Int) -> Data {
     var header = Data()
     withUnsafeBytes(of: UInt32(side).bigEndian) { header.append(contentsOf: $0) }
     withUnsafeBytes(of: UInt32(side).bigEndian) { header.append(contentsOf: $0) }
-    header.append(contentsOf: [8, 0, 0, 0, 0])  // 8-bit grayscale
+    header.append(contentsOf: [8, 0, 0, 0, 0])
     var stream = z_stream()
     deflateInit_(&stream, Z_BEST_COMPRESSION, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
     var row = [UInt8](repeating: 0, count: side + 1)
@@ -56,9 +54,6 @@ private func footprintPeak() -> UInt64 {
     return result == KERN_SUCCESS ? UInt64(info.ledger_phys_footprint_peak) : 0
 }
 
-/// `blob.get` from a phone, on a Mac (`LinkFiles`) and a box (`HostBlobs`): a picture that says
-/// it's 144 megapixels gets no thumbnail and isn't decoded or sent whole for the phone to decode;
-/// a 3 GB file behind a small-looking link isn't read (audit M7, M8, M9, M11).
 @Suite("blob.get past its limits", .serialized)
 struct BlobBigFileTests {
     let folder: URL
@@ -85,7 +80,6 @@ struct BlobBigFileTests {
             }
             #expect(failure.code == .badType)
         }
-        // Decoding 144 MP is about a second and 144 MB; reading its size is nothing.
         #expect(took < .milliseconds(300))
         #expect(rise < 50 << 20)
     }

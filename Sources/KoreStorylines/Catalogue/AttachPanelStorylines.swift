@@ -1,9 +1,6 @@
 import AppKit
 import KoreUI
 
-/// Two folder windows: + in the second opens the picker as a sheet on that window, in its
-/// folder, for its chat, and the first window doesn't become key. + back in the first takes the
-/// picker there, and what's picked goes to the chat whose + it was, the other getting nothing.
 final class AttachPanelOwnWindow: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -36,7 +33,6 @@ final class AttachPanelOwnWindow: ChatStoryline {
         ]
     }
 
-    /// The picker is up as a sheet on `workspace`'s window, starting in its folder, for its chat.
     @MainActor static func open(on workspace: Workspace) -> Bool {
         guard let open = AttachPanel.open, let window = workspace.window else { return false }
         let start = open.panel.directoryURL?.resolvingSymlinksInPath().path
@@ -50,7 +46,6 @@ final class AttachPanelOwnWindow: ChatStoryline {
     }
 }
 
-/// A second folder opened in its own window, with a chat started in it.
 private struct OpenSecondFolder: Step {
     var label: String { "Open a second folder with a chat" }
     var timeout: Duration? { .seconds(15) }
@@ -76,7 +71,6 @@ private struct OpenSecondFolder: Step {
     }
 }
 
-/// A click on + in the first or the second folder's window.
 private struct ClickAttach: Step {
     let second: Bool
     var label: String { "Click + in the \(second ? "second" : "first") window" }
@@ -89,7 +83,6 @@ private struct ClickAttach: Step {
     }
 }
 
-/// Whether a window has become key since `watch`.
 @MainActor
 private final class KeyWatch {
     private(set) var fired = false

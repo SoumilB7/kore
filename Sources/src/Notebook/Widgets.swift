@@ -1,18 +1,13 @@
-#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
+#if canImport(Darwin)
 import Foundation
 import Observation
 
-/// The few ipywidgets Kore draws, kept from the kernel's comm messages (`comm_open` with
-/// `target_name: jupyter.widget`, then `comm_msg` updates): enough for tqdm.auto's bar, which is
-/// an HBox of HTML (description), FloatProgress/IntProgress and HTML (counts). Any other widget
-/// shows as one "widget not supported" line.
 @MainActor @Observable
 package final class WidgetStore {
     package private(set) var models: [String: WidgetModel] = [:]
 
     package init() {}
 
-    /// What a `application/vnd.jupyter.widget-view+json` output shows.
     package func view(_ modelID: String) -> WidgetView {
         view(modelID, depth: 0)
     }
@@ -35,12 +30,10 @@ package final class WidgetStore {
         }
     }
 
-    /// A `comm_open` for a widget.
     package func open(commID: String, modelName: String, state: [String: NotebookJSON]) {
         models[commID] = WidgetModel(modelName: modelName, state: state)
     }
 
-    /// A `comm_msg` with `method: update` (or `echo_update`): the changed keys.
     package func update(commID: String, state: [String: NotebookJSON]) {
         guard var m = models[commID] else { return }
         m.state.merge(state) { $1 }
@@ -49,7 +42,6 @@ package final class WidgetStore {
 
     package func close(commID: String) { models[commID] = nil }
 
-    /// A restart or a new kernel: every model goes.
     package func removeAll() { models = [:] }
 }
 
@@ -58,14 +50,11 @@ package struct WidgetModel: Hashable, Sendable {
     package var state: [String: NotebookJSON]
 }
 
-/// A widget, resolved for drawing.
 package indirect enum WidgetView: Hashable, Sendable {
     case progress(value: Double, min: Double, max: Double, barStyle: String, description: String)
-    /// An HTMLModel's markup (tqdm puts plain text with &nbsp; in it).
     case html(String)
     case text(String)
     case box(horizontal: Bool, [WidgetView])
-    /// "Widget not supported: Button".
     case unsupported(name: String)
 }
 

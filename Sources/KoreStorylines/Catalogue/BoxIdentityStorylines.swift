@@ -3,15 +3,6 @@ import Foundation
 import HostClient
 import KoreUI
 
-// A box set up through an SSH alias (the owner's `mybox-cf`, a Cloudflare ProxyCommand) is called
-// by its own name ("mybox"), its row says the route its link is on now and follows it as it
-// moves; a new host key shows its fingerprint and Trust (then Set up goes on); a changed key gets
-// no Trust; a step done in Terminal has Check again on its line. Devices' "Add a box" with the
-// box list scripted (`ScriptedBoxes`): no ssh, no tailnet.
-
-/// mybox-cf → Set up → Ready: the row is "mybox", on Kore's tailnet (its node in the hover, the
-/// SSH route not needed now), then SSH (mybox-cf) when the tailnet node stops, then Kore's
-/// tailnet again. ⋯ offers Forget this SSH route, never done by itself.
 final class BoxIdentityNameAndRoute: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -36,7 +27,6 @@ final class BoxIdentityNameAndRoute: ChatStoryline {
             Do("the node is back") { _ in DevicesStory.boxes?.joinNet(BoxIdentityStory.alias, tailnet: "kore") },
             BoxIdentityStory.expect("on Kore's tailnet again", name: "mybox", route: "Kore's tailnet"),
             Expect("nothing forgot the SSH route by itself") { _ in BoxIdentityStory.forgotten.isEmpty },
-            // Its row drawn on the tailnet again (⋯'s menu is made from the row as drawn).
             ExpectElement(.id(StoryID.Net.sshHint(BoxIdentityStory.alias)), .visible),
             WaitIdle(),
             Press(.id(StoryID.Net.more(BoxIdentityStory.alias))),
@@ -48,8 +38,6 @@ final class BoxIdentityNameAndRoute: ChatStoryline {
     }
 }
 
-/// First contact: Set up meets a new host key. The line shows its fingerprint as ssh prints it,
-/// Trust, Copy and Check again; Trust adds that key and Set up goes on to Ready.
 final class BoxIdentityTrustNewKey: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -71,8 +59,6 @@ final class BoxIdentityTrustNewKey: ChatStoryline {
     }
 }
 
-/// A changed host key is said plainly, with no Trust; a key the box wants (ssh-copy-id in
-/// Terminal) has Check again right on the line, which looks again.
 final class BoxIdentityChangedKey: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -100,11 +86,8 @@ final class BoxIdentityChangedKey: ChatStoryline {
 enum BoxIdentityStory {
     static let alias = "mybox-cf"
     static let fingerprint = "SHA256:Uq7v1d0kq2mW6Xf3bHn8T4cJr9yZpL5sE0aGtKxVwQo"
-    /// ⋯ Forget this SSH route's presses.
     static var forgotten: [String] = []
 
-    /// Devices with KoreNet on Kore's tailnet (the box's node a peer), "Add a box" → Use SSH… →
-    /// mybox-cf, its first answer: not set up.
     static func added(hostKey: String?) -> [any Step] {
         [
             DevicesSetUp(on: true, scriptedBoxes: true, release: false),
@@ -139,7 +122,6 @@ enum BoxIdentityStory {
         return "\(row.name) · \(DevicesWords.detail(row, now: Date()) ?? "-") · line: \(DevicesStory.boxes?.note(alias)?.line ?? "-")"
     }
 
-    /// The row's name and its detail (the route).
     static func expect(_ what: String, name: String, route: String) -> Expect {
         Expect(what, found: { _ in shown() }) { _ in
             guard let row = row() else { return false }
@@ -147,7 +129,6 @@ enum BoxIdentityStory {
         }
     }
 
-    /// The box's line in the popup and its actions in order.
     static func line(_ text: String, actions: [String]) -> Expect {
         Expect("the line: \(text) · \(actions.joined(separator: " · "))", found: { _ in shown() }) { _ in
             guard let note = DevicesStory.boxes?.note(alias), let action = note.action else { return false }

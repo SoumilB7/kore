@@ -4,12 +4,8 @@ import Testing
 
 @testable import KoreCore
 
-/// The file guard for a chat an Arsenal chat opened (the owner via Kore-main, 2026-12-03,
-/// scratch/arsenal-exp2): what a Claude Bash line or a Codex command would delete, Codex's
-/// patches' Delete File, the card's one line, and the hook's ask, in any mode, only when guarded.
 @Suite("Helper file guard: the reading and the hook")
 struct HelperFileGuardTests {
-    /// A scratch folder: `old/`, `old-notes.md`, `kept.md`, `dir/a.txt`.
     static let folder: String = {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("kore-delete-guard-\(UUID().uuidString.prefix(8))")
         try? FileManager.default.createDirectory(at: base.appendingPathComponent("old"), withIntermediateDirectories: true)
@@ -19,8 +15,6 @@ struct HelperFileGuardTests {
     }()
 
     static func deletes(_ command: String) -> [String]? { HelperFileGuard.deletes(command, cwd: folder, environment: ["HOME": "/Users/someone"]) }
-
-    // MARK: Claude's Bash lines
 
     @Test(arguments: [
         ("rm old-notes.md", ["old-notes.md"]),
@@ -49,8 +43,6 @@ struct HelperFileGuardTests {
     func whatDeletesNothing(_ command: String) {
         #expect(Self.deletes(command) == nil, "\(command)")
     }
-
-    // MARK: Replacing an existing file whole (owner, 2026-12-03)
 
     static func replaces(_ command: String) -> [String]? {
         HelperFileGuard.check(command, cwd: folder, environment: ["HOME": "/Users/someone"])?.replaces
@@ -96,8 +88,6 @@ struct HelperFileGuardTests {
         #expect(KoreAskList.answer(Self.call("echo hi >> kept.md", mode: "bypassPermissions"), passes: [], guardFiles: true) == nil)
     }
 
-    // MARK: Codex's commands and patches
-
     @Test(arguments: [
         ("/bin/zsh -lc 'rm -rf old old-backup old-notes.md'", ["old", "old-backup", "old-notes.md"]),
         ("bash -lc \"git clean -fdx\"", ["untracked files"]),
@@ -113,8 +103,6 @@ struct HelperFileGuardTests {
         #expect(HelperFileGuard.patchDeletes("*** Begin Patch\n*** Add File: new.md\n+hi\n*** End Patch\n") == nil)
     }
 
-    // MARK: The card's line
-
     @Test func theLineNamesUpToThree() {
         #expect(HelperFileGuard.line(["old/"]) == "Deletes old/")
         #expect(HelperFileGuard.line(["./old/", "old-backup/", "'old notes.md'"]) == "Deletes old/, old-backup/ and old notes.md")
@@ -123,8 +111,6 @@ struct HelperFileGuardTests {
         #expect(HelperFileGuard.line(fromReason: HelperFileGuard.reason(["old/"])) == "Deletes old/")
         #expect(HelperFileGuard.line(fromReason: "Kore asks you first.") == nil)
     }
-
-    // MARK: The hook
 
     static func call(_ command: String, mode: String) -> [String: Any] {
         ["tool_name": "Bash", "permission_mode": mode, "cwd": folder, "tool_input": ["command": command]]

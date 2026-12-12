@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// A process's end or the login shell's answer, awaited without holding a thread: it may come
-/// before the wait or after it, and only once.
 @Suite("Once signal")
 struct OnceSignalTests {
     @Test func finishedBeforeTheWait() async {

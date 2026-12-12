@@ -5,9 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A box file whose renderer needs it on this Mac (Quick Look's workbooks, PDFs, films, an image
-/// past what `fs.read` sends): copied over the link into `BoxFileCache`, shown from there, read
-/// again when it changes, kept under the caps, gone with its window.
 @MainActor
 @Suite(.serialized)
 struct BoxCopyTests {
@@ -49,24 +46,20 @@ struct BoxCopyTests {
         #expect(try Data(contentsOf: url) == Self.sheet)
         #expect(sheet.boxCopy == nil && sheet.renderURL == url)
         #expect(sheet.rendering.renderer?.id == QuickLookRenderer.id && sheet.rendering.showsRenderer)
-        // Opened again in the window: the copy kept, the box asked only whether it changed.
         let asked = box.bytesAsked.count
         let again = open("t.xlsx", box, cache)
         #expect(try await shown(again) == url)
         #expect(box.bytesAsked.count == asked + 1)
-        // PDFs, films and an image past what the box sends: the same way, each its renderer.
         for (name, renderer) in [("r.pdf", PDFRenderer.id), ("m.mp4", MediaRenderer.id), ("big.png", ImageRenderer.id)] {
             let document = open(name, box, cache)
             _ = try await shown(document)
             #expect(document.rendering.renderer?.id == renderer, "\(name)")
         }
-        // A PDF the box read as text, as best it could: its bytes all the same.
         box.files["/w/t.pdf"] = BoxFileRead(path: "/w/t.pdf", kind: .text, size: 10, text: "%PDF-1.4 \u{FFFD}", image: nil, truncated: false, stamp: FileStamp(size: 10, mtime: 5))
         box.raw["/w/t.pdf"] = Data("%PDF-1.4\n".utf8) + Data([0xE2, 0xE3])
         let lossy = open("t.pdf", box, cache)
         #expect(try Data(contentsOf: try await shown(lossy)) == box.raw["/w/t.pdf"])
         #expect(lossy.rendering.renderer?.id == PDFRenderer.id)
-        // Text never: it comes with the read.
         box.files["/w/n.md"] = BoxFileRead(path: "/w/n.md", kind: .text, size: 2, text: "hi", image: nil, truncated: false, stamp: FileStamp(size: 2, mtime: 1))
         let note = open("n.md", box, cache)
         try await until { note.loaded && note.isText }
@@ -101,13 +94,11 @@ struct BoxCopyTests {
         defer { try? FileManager.default.removeItem(at: cache.root) }
         let sheet = open("t.xlsx", box, cache)
         let url = try await shown(sheet)
-        // The box says nothing changed: nothing comes, nothing reloads.
         let revision = sheet.revision
         let reads = box.reads
         sheet.reloadFromBox()
         try await until { box.reads == reads + 1 }
         #expect(sheet.revision == revision)
-        // Changed: the new bytes where the old were, and the renderer reloads.
         box.raw["/w/t.xlsx"] = Data("PK new sheet".utf8)
         box.files["/w/t.xlsx"]?.stamp = FileStamp(size: 12, mtime: 6)
         box.files["/w/t.xlsx"]?.size = 12
@@ -133,12 +124,10 @@ struct BoxCopyTests {
         _ = try await shown(open("r.pdf", box, cache, window: "one"))
         _ = try await shown(open("r.pdf", box, cache, window: "two"))
         cache.windowClosed("one")
-        // Only that window's: one the other still shows stays.
         #expect(!FileManager.default.fileExists(atPath: one.path) && !cache.holds("fakebox", "/w/t.xlsx"))
         #expect(cache.holds("fakebox", "/w/r.pdf"))
         cache.windowClosed("two")
         #expect(cache.bytes == 0)
-        // Past the total, the least lately used go first.
         cache.totalCap = 25
         let a = try await shown(open("a.xlsx", box, cache))
         _ = try await shown(open("b.xlsx", box, cache))

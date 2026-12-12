@@ -6,23 +6,14 @@ import HostClient
 import LinkProtocol
 import src
 
-/// A Codex login moved to a box and back from its row's ⋯ (`account-move-subtle.html`): the
-/// ⋯ offers "Move to mybox"; it goes in the safe order, leaving no copy on this Mac, the row
-/// dimmed "On mybox"; its ⋯ then holds "Move back here", which brings it back. A box that stops
-/// answering stops the move with one amber line, the login untouched here.
-/// The box is held in memory, and the login files are the storylines' own. A box keeps one
-/// Codex login, "main". A Claude login is never copied (Kore makes no Keychain call): its ⋯
-/// signs in on the box instead (`NoKeychainTests`).
 final class AccountMove: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.codex] }
 
-    /// A box in memory: what it staged, what's placed, by name.
     final class StoryBox: LoginMove.Remote, @unchecked Sendable {
         var staged: [String: Data] = [:]
         var placed: [String: Data] = [:]
         var paused: Set<String> = []
-        /// Its link is down (the move must stop, untouched).
         var down = false
         var login = "work"
         var cli = "claude"
@@ -30,11 +21,9 @@ final class AccountMove: ChatStoryline {
         func prepareImport(moveId: String, data: Data, sha: String) throws {
             guard !down else { throw LoginMove.Failure.unreachable }
             guard LoginMove.sha(data) == sha, LoginCredential.complete(data, cli: cli) else { throw LoginMove.Failure.sentWrong }
-            // A box keeps one Codex login.
             if cli == "codex", placed[login] != nil { throw LoginMove.Failure.occupied }
             staged[moveId] = data
         }
-        /// Placed, then read by its CLI (one copy left).
         func commitImport(moveId: String) throws -> Bool? {
             if let data = staged.removeValue(forKey: moveId) { placed[login] = data }
             return true
@@ -70,13 +59,11 @@ final class AccountMove: ChatStoryline {
                 return .success(StoryID.Composer.accountLogin(id).part(part))
             }
         }
-        // The card settles first: a hover pressed while it still fades in is lost.
         let openMenu: [any Step] = [FadesEnd(), Press(added(.hover)), Press(added(.method))]
         let reopen: [any Step] = [
             Key(.escape), ExpectElement(popup, .absent),
             Press(.id(StoryID.Composer.slash)), Press(.id(StoryID.Composer.command("account"))), WaitForElement(popup),
         ]
-        // Codex: a box signed in to Codex already takes no other; the row says so, nothing moved.
         let theirs = Data(#"{"tokens":{"access_token":"b","refresh_token":"box-r1","account_id":"acct-2"}}"#.utf8)
         let occupied: [any Step] = [
             Do("mybox signed in to Codex already") { _ in box.placed[box.login] = theirs },
@@ -108,7 +95,6 @@ final class AccountMove: ChatStoryline {
         ] + openMenu + [
             WaitForElement(.id(StoryID.Composer.accountMethod("Move to mybox"))),
             FadesEnd(), Snapshot("account-move-menu"),
-            // The box stops answering: one amber line, nothing moved, nothing left there.
             Do("mybox stops answering") { _ in box.down = true },
             Press(.id(StoryID.Composer.accountMethod("Move to mybox"))),
             Expect("not moved: the row says why, the login still here", found: { _ in "\(String(describing: work().flatMap { LoginMoves.shared.line(provider, $0) }))" }) { _ in
@@ -119,7 +105,6 @@ final class AccountMove: ChatStoryline {
             FadesEnd(), Snapshot("account-move-failed"),
             Do("mybox answers again") { _ in box.down = false },
         ] + (provider == "codex" ? occupied : []) + [
-            // Again, with mybox reading it: moved, one copy, the row "On mybox".
         ] + reopen + openMenu + [
             Press(.id(StoryID.Composer.accountMethod("Move to mybox"))),
             Expect("moved: on mybox only, none left here") { _ in
@@ -133,7 +118,6 @@ final class AccountMove: ChatStoryline {
             },
             FadesEnd(), Snapshot("account-move-on-box"),
         ] + openMenu + [
-            // Its ⋯ holds only Move back here: no sign-in, no Remove.
             WaitForElement(.id(StoryID.Composer.accountMethod("Move back here"))),
             ExpectElement(.id(StoryID.Composer.accountMethod("Remove")), .absent),
             Press(.id(StoryID.Composer.accountMethod("Move back here"))),
@@ -147,18 +131,10 @@ final class AccountMove: ChatStoryline {
     }
 }
 
-/// A Codex login moved to another of the owner's Macs and back, from its row's ⋯:
-/// "Move to MacBook Air" beside a Mac that needs a newer Kore (dimmed, its reason as the hint);
-/// moved, it's a new login on MacBook Air (its active one unchanged), none left here, the row
-/// "On MacBook Air"; "Move back here" brings it back and leaves none there. A Claude login never
-/// goes to another Mac (it would be that Mac's Keychain). MacBook Air is this
-/// app's own `MacLoginMoves` over a vault in memory and a scratch folder, reached as its link
-/// would carry it.
 final class AccountMoveToMac: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.codex] }
 
-    /// The other Mac: its receiver, its vault and its logins.
     @MainActor
     final class OtherMac {
         let vault = MemoryLoginVault()
@@ -171,7 +147,6 @@ final class AccountMoveToMac: ChatStoryline {
             seams.vault = { vault }
             seams.staging = root.appendingPathComponent("staging", isDirectory: true)
             seams.file = root.appendingPathComponent("login-moves-in.json")
-            // Its own name, not the Mac running the story's.
             seams.name = { "MacBook Air" }
             seams.profiles = MacLoginMoves.Profiles(
                 prepare: { [unowned self] cli in
@@ -198,7 +173,6 @@ final class AccountMoveToMac: ChatStoryline {
 
         func folder(_ cli: String, _ id: String) -> URL { root.appendingPathComponent("accounts/\(cli)/\(id)", isDirectory: true) }
 
-        /// What this Mac's ⋯ moves to: MacBook Air over its link, as `MacPeers` gives it.
         func place(host: String) -> LoginMoves.Box {
             let device = UUID(uuidString: "6A0E7A1B-0000-4000-8000-00000000A1A1")!
             let send: PeerLogins.Send = { @MainActor [unowned self] kind, args in await moves.handle(kind, args, id: UUID().uuidString) }
@@ -214,7 +188,6 @@ final class AccountMoveToMac: ChatStoryline {
         let provider = variant.provider ?? "claude"
         let popup = Locator.id(StoryID.Composer.account)
         let holder = Holder()
-        // Codex's id token names the account; Claude's account file does.
         let claims = Data(#"{"email":"work@acme.dev"}"#.utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
         let credential = provider == "codex"
             ? Data(#"{"tokens":{"access_token":"a","refresh_token":"story-r1","account_id":"acct","id_token":"h.\#(claims).s"},"last_refresh":"2026-11-19T10:00:00Z"}"#.utf8)
@@ -299,7 +272,6 @@ final class AccountMoveToMac: ChatStoryline {
     @MainActor
     final class Holder {
         var mac: OtherMac?
-        /// This Mac's vault reads before the move.
         var reads = 0
     }
 }

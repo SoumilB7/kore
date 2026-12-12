@@ -4,8 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// The model picker's rows (`ModelFamily`), its effort slider (`EffortScale`) and its arrow keys
-/// (`ModelPickerGrid`), from made-up model lists.
 @MainActor
 @Suite("Model families")
 struct ModelFamiliesTests {
@@ -19,7 +17,6 @@ struct ModelFamiliesTests {
         #expect(ModelFamily.split("Atlas-5.1-Pro-Max") == ("Atlas-Pro-Max", "5.1"))
         #expect(ModelFamily.split("Orin 3.5 Swift") == ("Orin Swift", "3.5"))
         #expect(ModelFamily.split("2 Turbo") == ("Turbo", "2"))
-        // No number: a family of one. A word with digits in it isn't a version.
         #expect(ModelFamily.split("Nova") == ("Nova", nil))
         #expect(ModelFamily.split("Vega (1M context)") == ("Vega (1M context)", nil))
         #expect(ModelFamily.split("v2x") == ("v2x", nil))
@@ -66,7 +63,6 @@ struct ModelFamiliesTests {
         #expect(EffortScale.levels(claude) == ["low", "medium", "high", "xhigh", "max"])
         let codex = [model("C", ["low", "medium", "high", "xhigh"]), model("D", ["minimal", "low"])]
         #expect(EffortScale.levels(codex) == ["minimal", "low", "medium", "high", "xhigh"])
-        // Levels Kore doesn't know keep the order the models list them in.
         #expect(EffortScale.levels([model("E", ["calm", "keen"]), model("F", ["keen", "fierce"])]) == ["calm", "keen", "fierce"])
         #expect(EffortScale.levels([model("G")]).isEmpty)
     }
@@ -76,7 +72,6 @@ struct ModelFamiliesTests {
         #expect(EffortScale.fallback("xhigh", offered: ["low", "medium", "high"], scale: scale) == "high")
         #expect(EffortScale.fallback("medium", offered: ["low", "high"], scale: scale) == "low")
         #expect(EffortScale.fallback("medium", offered: ["medium"], scale: scale) == "medium")
-        // Nothing below: its lowest.
         #expect(EffortScale.fallback("low", offered: ["high", "max"], scale: scale) == "high")
         #expect(EffortScale.fallback("high", offered: [], scale: scale) == nil)
         #expect(EffortScale.fallback(nil, offered: ["low"], scale: scale) == nil)
@@ -91,7 +86,6 @@ struct ModelFamiliesTests {
         #expect(EffortScale.step("high", by: -1, offered: offered, scale: scale) == "low")
         #expect(EffortScale.step(nil, by: 1, offered: offered, scale: scale) == "low")
         #expect(EffortScale.step("low", by: 1, offered: [], scale: scale) == nil)
-        // A click on a hollow stop: the offered level nearest it, the lower on a tie.
         #expect(EffortScale.nearest(4, offered: offered, scale: scale) == "high")
         #expect(EffortScale.nearest(1, offered: offered, scale: scale) == "low")
         #expect(EffortScale.nearest(2, offered: offered, scale: scale) == "high")
@@ -117,7 +111,6 @@ struct ModelFamiliesTests {
         #expect(grid.move(.chip(row: 0, column: 3), .right) == .chip(row: 0, column: 4))
         #expect(grid.move(.chip(row: 0, column: 4), .right) == .chip(row: 0, column: 4))
         #expect(grid.move(.chip(row: 0, column: 0), .left) == .chip(row: 0, column: 0))
-        // Same column, or the row's last chip.
         #expect(grid.move(.chip(row: 0, column: 3), .down) == .chip(row: 1, column: 1))
         #expect(grid.move(.chip(row: 1, column: 1), .up) == .chip(row: 0, column: 1))
         #expect(grid.move(.chip(row: 0, column: 0), .up) == .chip(row: 0, column: 0))
@@ -133,11 +126,9 @@ struct ModelFamiliesTests {
         #expect(grid.move(.fast, .down) == .fast)
         #expect(grid.move(.fast, .right) == .fast)
         #expect(grid.move(.fast, .up) == .effort)
-        // No slider: straight from the last family, and back.
         let bare = ModelPickerGrid(rows: [2, 1], effort: false, fast: true)
         #expect(bare.move(.chip(row: 1, column: 0), .down) == .fast)
         #expect(bare.move(.fast, .up) == .chip(row: 1, column: 0))
-        // Neither: the keys stay on the last family.
         #expect(ModelPickerGrid(rows: [2, 1], effort: false).move(.chip(row: 1, column: 0), .down) == .chip(row: 1, column: 0))
     }
 }

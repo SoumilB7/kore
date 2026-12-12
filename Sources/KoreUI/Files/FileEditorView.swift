@@ -4,21 +4,16 @@ import KoreCore
 import LinkProtocol
 import SwiftUI
 
-/// A file tab (look §5–§7): the path row, a notice when the disk disagrees, the editor (or
-/// a renderer, or a state for files Kore doesn't edit), and the status row.
 struct FileEditorView: View {
     let document: FileDocument
     let tab: ChatTab
     let workspace: Workspace
-    /// The turn's changes to this file, open in the changes modal.
     @StateObject private var changes = Local<[FileChange]?>(nil)
-    /// A path row segment's menu, open under it.
     @StateObject private var crumbMenu = Local<CrumbMenu.Target?>(nil)
 
     var body: some View {
         VStack(spacing: 0) {
             PathRow(document: document, workspace: workspace, menu: crumbMenu.value) { changes.value = $0 } openMenu: { target in
-                // A box file's folders aren't on this Mac: its path row only shows where it is.
                 guard document.box == nil else { return }
                 crumbMenu.value = crumbMenu.value?.anchor == target.anchor ? nil : target
             }
@@ -50,7 +45,6 @@ struct FileEditorView: View {
                     .padding(.top, target.anchor.maxY + Space.xs)
             }
         }
-        // A file opened from the menu, or another tab, closes it.
         .onChange(of: document.path) { crumbMenu.value = nil }
         .overlay {
             if let list = changes.value {
@@ -58,7 +52,6 @@ struct FileEditorView: View {
             }
         }
         .animation(Motion.fade, value: changes.value == nil)
-        // An edit keeps a preview tab.
         .onChange(of: document.isDirty) { _, dirty in if dirty { workspace.keep(tab) } }
     }
 
@@ -86,7 +79,6 @@ struct FileEditorView: View {
                             .padding(.leading, Size.Editor.findMargin)
                     }
                 }
-            // A box's image, read over the link.
             case .image where document.boxImage != nil:
                 if let image = document.boxImage {
                     Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
@@ -94,7 +86,6 @@ struct FileEditorView: View {
                         .padding(Space.xl)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            // A box file a renderer needs here: its copy coming, or why it can't.
             case .binary where document.boxCopy == .loading:
                 RendererLoading()
             case .binary where document.box != nil:
@@ -109,7 +100,6 @@ struct FileEditorView: View {
                 }
             case .image where document.box != nil:
                 FileState(symbol: "doc", title: "This file is binary.", line: "Kore shows text files and images.", buttons: [])
-            // Images and binary files go to their renderers; this shows only if one can't take them.
             case .image, .binary:
                 FileState(
                     symbol: "doc", title: "This file is binary.", line: "Kore shows text files and images.",
@@ -139,12 +129,9 @@ struct FileEditorView: View {
     }
 }
 
-// MARK: - Path row
-
 private struct PathRow: View {
     let document: FileDocument
     let workspace: Workspace
-    /// The open segment menu, if any (its segment shows as pressed).
     let menu: CrumbMenu.Target?
     let showChanges: ([FileChange]) -> Void
     let openMenu: (CrumbMenu.Target) -> Void
@@ -154,7 +141,6 @@ private struct PathRow: View {
         let parts = relative.split(separator: "/").map(String.init)
         let base = String(document.path.dropLast(relative.count))
         HStack(spacing: Space.xs) {
-            // A box file: the box's name first, quietly.
             if let box = document.box {
                 HStack(spacing: Space.xxs) {
                     Image(systemName: "server.rack").font(Chrome.caption)
@@ -193,14 +179,11 @@ private struct PathRow: View {
     }
 }
 
-/// A path row segment: a click opens its menu (`CrumbMenu`), a folder's entries or, for the
-/// file, its siblings with it marked.
 private struct Crumb: View {
     let name: String
     let isFile: Bool
     let path: String
     let gitState: GitStatus.State?
-    /// Its menu is open.
     let open: Bool
     let openMenu: (CrumbMenu.Target) -> Void
     @StateObject private var hovered = Local(false)
@@ -233,7 +216,6 @@ private struct Crumb: View {
     }
 }
 
-/// "+12 −3 this turn" at the path row's end; opens the turn's changes to this file.
 private struct TurnMark: View {
     let touch: Workspace.Touch
     let action: () -> Void
@@ -260,12 +242,9 @@ private struct TurnMark: View {
     }
 }
 
-// MARK: - Notice
-
 private struct NoticeBar: View {
     let notice: FileDocument.Notice
     let document: FileDocument
-    /// The agent turn that changed this file, when one did (look §7: name who changed it).
     let touch: Workspace.Touch?
     let close: () -> Void
     let compare: () -> Void
@@ -273,7 +252,6 @@ private struct NoticeBar: View {
     var body: some View {
         HStack(spacing: Space.md) {
             if notice == .changed, let touch, let index = touch.agentIndex {
-                // A sub-agent: its shape, as on its tab.
                 AgentAvatar(index: index, name: touch.agentName ?? "", place: .crumb)
             } else {
                 Circle()
@@ -300,8 +278,6 @@ private struct NoticeBar: View {
         .overlay(alignment: .bottom) { Rule() }
     }
 
-    /// "Claude changed this file in the running turn. Your edits aren't saved." (a sub-agent's
-    /// name in accent); without an agent turn, the plain disk-change line.
     private var message: Text {
         switch notice {
         case .deleted:
@@ -323,8 +299,6 @@ private struct NoticeBar: View {
         }
     }
 }
-
-// MARK: - States
 
 private struct FileState: View {
     let symbol: String
@@ -348,27 +322,18 @@ private struct FileState: View {
 }
 
 extension StoryID.Editor {
-    /// A path row segment, by its path relative to the folder.
     package static func crumb(_ relativePath: String) -> StoryID { StoryID(.editor, "crumb", key: relativePath) }
-    /// A row of a segment's menu, by the name it shows.
     package static func crumbRow(_ name: String) -> StoryID { StoryID(.editor, "crumb.row", key: name) }
-    /// "+12 −3 this turn" at the path row's end.
     package static let turnMark = StoryID(.editor, "turnmark")
-    /// A file tab's state's button (Try Again, Open Anyway…), by its word.
     package static func state(_ title: String) -> StoryID { StoryID(.editor, "state", key: title) }
-    /// A renderer's state's button (Show Source, Open as Text…), by its word.
     package static func rendererState(_ title: String) -> StoryID { StoryID(.editor, "renderer.state", key: title) }
-    /// The button on the notice over the source after a renderer failed (Show Preview).
     package static let rendererNotice = StoryID(.editor, "renderer.notice")
 }
 
 extension StoryID.Editor.Notice {
-    /// A deleted file's Save and Close.
     package static let save = StoryID(.editor, "notice").part(.save)
     package static let close = StoryID(.editor, "notice").part(.close)
 }
-
-// MARK: - Status row
 
 private struct StatusRow: View {
     let document: FileDocument
@@ -378,7 +343,6 @@ private struct StatusRow: View {
         HStack(spacing: Space.xl) {
             Spacer(minLength: 0)
             if document.readOnly {
-                // A box file past what the box sends: the first part shows.
                 StatusText(document.boxCut.map { "Read-only · first \(FileEditorView.size(LinkFiles.readMax)) of \(FileEditorView.size(Int($0)))" } ?? "Read-only")
             }
             let caret = document.caret

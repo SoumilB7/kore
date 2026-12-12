@@ -1,11 +1,7 @@
 import SwiftUI
 
-// Markdown in answers (phase 08, look.md §13): the Claude Code extension's few markdown styles
-// plus Chromium's defaults inside its webview, snapped to Kore's scale.
-
 extension Theme {
     static let codeBlock = surface
-    /// VS Code dark `textPreformat.background` (#ffffff1a).
     static let inlineCode = text.opacity(0.1)
     static let link = accent
     static let linkHover = Blue.b200
@@ -15,7 +11,6 @@ extension Theme {
 }
 
 extension TextStyle {
-    /// Chromium's 2 · 1.5 · 1.17 · 1 · 0.83 · 0.67 em of 13, the last two raised to caption.
     static var h1: Font { .kore(26, .bold) }
     static var h2: Font { .kore(20, .bold) }
     static var h3: Font { .kore(15, .bold) }
@@ -35,18 +30,12 @@ extension TextStyle {
     }
 }
 
-/// Gaps between markdown blocks. Neighbouring gaps collapse to the larger, as CSS margins do.
 enum Markdown {
-    /// Above and below a heading; none above the first block.
     static let headingGap: CGFloat = 16
     static let paragraphGap: CGFloat = 2
-    /// Above and below a top-level list; nested lists sit right under their item.
     static let listGap: CGFloat = 12
-    /// One list level; the marker is right-aligned inside it.
     static let listIndent: CGFloat = 26
-    /// Between a right-aligned list marker and the item text.
     static let markerGap: CGFloat = 6
-    /// Above and below code blocks, quotes and tables.
     static let blockGap: CGFloat = 8
     static let quoteIndent: CGFloat = 16
     static let ruleGap: CGFloat = 6
@@ -59,7 +48,6 @@ extension Inset {
 }
 
 extension Size {
-    /// A task-list checkbox.
     static let checkbox: CGFloat = 13
 }
 

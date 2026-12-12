@@ -2,8 +2,6 @@ import Foundation
 import Observation
 import src
 
-/// ⌘F in a notebook (design §4f): the editor's find bar over the cells, with case, word and
-/// regex toggles and where to look (code, Markdown source, rendered Markdown, outputs).
 @MainActor @Observable
 final class NotebookFind {
     enum Scope: String, CaseIterable, Hashable {
@@ -19,7 +17,6 @@ final class NotebookFind {
         }
     }
 
-    /// Where a match is: a cell's source, or one of its outputs' text.
     enum Place: Hashable {
         case source
         case output(Int)
@@ -28,7 +25,6 @@ final class NotebookFind {
     struct Match: Hashable {
         let cell: String
         let place: Place
-        /// UTF-16 range in that text.
         let range: NSRange
     }
 
@@ -40,12 +36,10 @@ final class NotebookFind {
     var scopes: Set<Scope> = [.code, .markdownSource, .outputs] { didSet { search() } }
     private(set) var matches: [Match] = []
     private(set) var current: Int?
-    /// The regex didn't compile: the field shows it.
     private(set) var invalid = false
     @ObservationIgnored weak var editor: NotebookEditor?
     @ObservationIgnored private var dirty = false
 
-    /// "2 of 7", "No results".
     var count: String {
         guard !query.isEmpty else { return "" }
         guard !matches.isEmpty else { return "No results" }
@@ -63,7 +57,6 @@ final class NotebookFind {
         current = nil
     }
 
-    /// A cell changed: search again when the bar is open.
     func stale() {
         guard isOpen, !query.isEmpty, !dirty else { return }
         dirty = true
@@ -82,7 +75,6 @@ final class NotebookFind {
         if let current { editor?.show(matches[current].cell) }
     }
 
-    /// The matches in one cell's text, and which is current: what the views highlight.
     func ranges(_ cell: String, _ place: Place) -> (all: [NSRange], current: NSRange?) {
         guard isOpen, !matches.isEmpty else { return ([], nil) }
         let mine = matches.filter { $0.cell == cell && $0.place == place }
@@ -127,7 +119,6 @@ final class NotebookFind {
         } else if keepCurrent, let was, let same = found.firstIndex(where: { $0.cell == was.cell && $0.place == was.place && $0.range.location >= was.range.location }) {
             current = same
         } else {
-            // The first at or after the selected cell.
             let order = editor.cells.map(\.id)
             let start = editor.cursor.flatMap { order.firstIndex(of: $0) } ?? 0
             current = found.firstIndex { (order.firstIndex(of: $0.cell) ?? 0) >= start } ?? 0
@@ -148,7 +139,6 @@ final class NotebookFind {
             .map { Match(cell: cell, place: place, range: $0.range) }
     }
 
-    /// Each output's text as the view shows it (streams, results, errors), "" for pictures.
     static func outputTexts(_ cell: NotebookCell) -> [String] {
         cell.outputs.map { output in
             switch output {

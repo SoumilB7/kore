@@ -1,0 +1,55 @@
+package dev.kore.link.net
+
+import java.io.ByteArrayOutputStream
+import java.util.zip.DataFormatException
+import java.util.zip.Deflater
+import java.util.zip.Inflater
+
+object LinkZip {
+    const val CAP = "deflate"
+    const val CAPS_TYPE = "link.caps"
+    const val MARKER: Byte = 0x1F
+    const val THRESHOLD = 2048
+    const val MAX = 16 shl 20
+
+    val capsMessage: ByteArray get() = """{"caps":["deflate"],"t":"link.caps"}""".toByteArray(Charsets.UTF_8)
+
+    class Unreadable(message: String) : Exception(message)
+
+    fun pack(payload: ByteArray): ByteArray {
+        if (payload.size <= THRESHOLD) return payload
+        val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
+        val out = ByteArrayOutputStream(payload.size / 4 + 16)
+        try {
+            deflater.setInput(payload)
+            deflater.finish()
+            val buf = ByteArray(16 shl 10)
+            while (!deflater.finished()) out.write(buf, 0, deflater.deflate(buf))
+        } finally {
+            deflater.end()
+        }
+        if (out.size() + 1 >= payload.size) return payload
+        return byteArrayOf(MARKER) + out.toByteArray()
+    }
+
+    fun isPacked(frame: ByteArray): Boolean = frame.isNotEmpty() && frame[0] == MARKER
+
+    fun unpack(frame: ByteArray, max: Int = MAX): ByteArray {
+        if (!isPacked(frame)) return frame
+        val inflater = Inflater(true)
+        val out = ByteArrayOutputStream(frame.size * 4)
+        try {
+            inflater.setInput(frame, 1, frame.size - 1)
+            val buf = ByteArray(64 shl 10)
+            while (!inflater.finished()) {
+                val n = try { inflater.inflate(buf) } catch (e: DataFormatException) { throw Unreadable("a deflated frame the phone couldn't read") }
+                if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) throw Unreadable("a deflated frame cut short")
+                out.write(buf, 0, n)
+                if (out.size() > max) throw Unreadable("a deflated frame over the limit")
+            }
+        } finally {
+            inflater.end()
+        }
+        return out.toByteArray()
+    }
+}

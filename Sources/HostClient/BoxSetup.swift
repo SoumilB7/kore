@@ -3,7 +3,6 @@ import KoreCore
 import LinkProtocol
 import SystemConfiguration
 
-/// A command's run on this Mac (`ssh`, `scp`): its exit status and what it printed.
 package struct BoxRan: Sendable, Equatable {
     package var status: Int32
     package var output: String
@@ -14,18 +13,13 @@ package struct BoxRan: Sendable, Equatable {
     }
 
     package var ok: Bool { status == 0 }
-    /// What a run that ran past its bound ends with (`timeout`'s status), its last line saying so.
     package static let timedOut: Int32 = 124
-    /// ssh never got as far as running anything within `answer` (as ssh's own 255, said plainly).
     static let noAnswer = "no answer over SSH in time"
     package var lastLine: String {
         output.split(whereSeparator: \.isNewline).last.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
     }
 }
 
-/// ssh and scp to a box, without asking anything (`BatchMode`): the user's own SSH config and agent
-/// do the rest. A typed destination's user and port go as options, its host as one word after
-/// `--`. Tests point it at stand-ins.
 package struct BoxShell: Sendable {
     package var ssh: String
     package var scp: String
@@ -35,26 +29,17 @@ package struct BoxShell: Sendable {
         self.scp = scp
     }
 
-    /// A connection that goes dead mid-command ends in 15 s (a box that answers keeps it for as
-    /// long as the command runs).
     static let options = [
         "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
     ]
-    /// How long a look at a box, or one small change there, may take: past it, SSH is dead.
     package var quick: Duration = .seconds(30)
-    /// How long a host key scan, or a long install's first answer, may take.
     package var reach: Duration = .seconds(20)
 
-    /// `command` run by the box's shell, in its home; `input` on its stdin.
     package func run(_ alias: String, _ command: String, input: String? = nil) async -> BoxRan {
         let argv = await BoxSSH.argv(alias, program: ssh, options: Self.options, [command])
         return await Self.process(ssh, Array(argv.dropFirst()), input: input)
     }
 
-    /// An sh script run on the box (`sh -s`, the script on stdin): the same whatever the login
-    /// shell is. `limit` ends a run that takes longer (an install whose download hangs).
-    /// `answer`: the script must have begun there by then, or SSH is dead (`BoxRan.noAnswer`);
-    /// a long install is bounded on reaching the box apart from on running there.
     package func script(_ alias: String, _ script: String, limit: Duration? = nil, answer: Duration? = nil) async -> BoxRan {
         let argv = await BoxSSH.argv(alias, program: ssh, options: Self.options, ["sh -s"])
         let mark = "kore-began-" + UUID().uuidString.prefix(8)
@@ -64,22 +49,18 @@ package struct BoxShell: Sendable {
         return ran
     }
 
-    /// An install: bounded on the box answering (`reach`), then on the whole (`limit`).
     package func run(install script: String, on alias: String, limit: Duration) async -> BoxRan {
         await self.script(alias, script, limit: limit, answer: reach)
     }
 
-    /// Copies a file to a path under the box's home.
     package func copy(_ file: URL, to alias: String, path: String) async -> BoxRan {
         let head = await BoxSSH.head(alias, program: scp, options: ["-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
         return await Self.process(scp, Array(head.dropFirst()) + ["--", file.path, BoxSSH.host(alias) + ":" + path])
     }
 
-    /// Runs `ssh` (whatever program it names) with `arguments`.
     func process(_ arguments: [String], input: String?) async -> BoxRan { await Self.process(ssh, arguments, input: input) }
 
-    /// `limit` ends it (SIGTERM, then SIGKILL) and returns even while a child of its own (a
-    /// ProxyCommand) still holds its output open.
+    // A ProxyCommand child can hold ssh's output pipe open after ssh exits; don't wait for EOF past the limit.
     static func process(
         _ executable: String, _ arguments: [String], input: String? = nil, limit: Duration? = nil, answer: (within: Duration, mark: String)? = nil
     ) async -> BoxRan {
@@ -124,7 +105,6 @@ package struct BoxShell: Sendable {
                         if process.isRunning { kill(process.processIdentifier, SIGKILL) }
                         if now - gone >= .seconds(2) { break reading }
                     }
-                    // A bound reached after it exited: only its output is still held open.
                     if gone == nil, let limit, !process.isRunning, now - started >= limit { gone = now }
                     var ready = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
                     let bounded = limit != nil || answer != nil
@@ -149,40 +129,22 @@ package struct BoxShell: Sendable {
     }
 }
 
-/// What fixes a box's line: the one action beside it.
 package enum BoxFix: Equatable, Sendable {
-    /// Copy kore-host there, install its service and grant this Mac.
     case setUp
-    /// Start the stopped daemon (`kore-host start`).
     case start
-    /// Copy this Kore's kore-host there and restart it.
     case update
-    /// The same while chats there are working (their turns end with the restart).
     case setUpAnyway, updateAnyway
-    /// Put this Mac's kore-host (the version) on a box that has a newer one: the owner's pick.
     case updateOlder(String)
-    /// Install the CLIs there and sign them in.
     case setUpAgents
-    /// What's different from this Mac.
     case differences(Int)
-    /// Find the box again (it was unreachable, or the step may pass now).
     case tryAgain
-    /// A command for the user's own Terminal, copied: what Kore mustn't do itself (a key, sudo).
     case copy(String)
-    /// Install a tool there that needs no password (Homebrew).
     case install(String)
-    /// Install Swift's Linux kit on this Mac (the user's yes), then Set up or Update again.
     case installLinuxKit(update: Bool)
-    /// Open the log a build on this Mac left.
     case showLog(String)
-    /// Open a box's Tailscale sign-in page here (only when asked: never by itself).
     case signIn(String)
-    /// Kore's own tailnet on the box signs out, and its new sign-in page opens here (asked for).
     case relogin
-    /// A new host key, its fingerprint shown: Trust adds it to known_hosts as ssh's
-    /// `accept-new` would, then goes on (never offered for a changed key).
     case trust(BoxHostKey.Offer)
-    /// Look at the box again, right on the line after a step the user does outside Kore.
     case checkAgain
 
     package var title: String {
@@ -207,29 +169,15 @@ package enum BoxFix: Equatable, Sendable {
     }
 }
 
-/// Puts kore-host on a box from this Mac, over its SSH, saying each step as it starts: what the
-/// machine is, the right kore-host for it, copied to `~/.local/bin/kore-host` (beside it, checked
-/// that it runs there, then moved over, so a running one isn't touched), installed as a service
-/// (systemd, launchd, or started on demand where there's no service manager), and this Mac's
-/// grant. Update is the same without the grant.
 package struct BoxSetup: Sendable {
     package var alias: String
-    /// This Mac's grant name on the box.
     package var grant: String
     package var shell: BoxShell
-    /// The binary for a platform (`linux-x86_64`, `macos-arm64`), and whether it's a temp file to
-    /// remove after.
     package var binary: @Sendable (BoxBinary.Request) async throws -> (url: URL, temporary: Bool)
-    /// The user said yes to installing Swift's Linux kit, for a build that needs it.
     package var mayInstallKit = false
-    /// `kore-tailnet` for a platform (Kore's own tailnet on a box without a usable Tailscale), and
-    /// whether it's a temp file; nil when there's none (the box offers Tailscale's lines then).
     package var tailnet: @Sendable (_ platform: String) async -> (url: URL, temporary: Bool)?
-    /// Kore's tailnet there is signed in as the last step (this Mac's KoreNet is on): its page
-    /// opens here (Set up was asked for), and the step waits for the sign-in.
     package var signInOwn = false
     package var openURL: @MainActor @Sendable (URL) -> Void = { _ in }
-    /// How long that step waits for the sign-in in the browser.
     package var signInWait: TimeInterval = 300
 
     package init(
@@ -244,13 +192,9 @@ package struct BoxSetup: Sendable {
         self.tailnet = tailnet
     }
 
-    /// What a Linux box's first Set up asks before installing the kit that builds kore-host.
     package static let kitLine = "Building kore-host needs Swift's Linux kit (about 2 GB)"
-    /// Where it goes, under the box's home (what `SSHTransport.defaultCommand` runs).
     static let target = ".local/bin/kore-host"
-    /// Kore's own tailnet, beside it.
     static let tailnetTarget = ".local/bin/kore-tailnet"
-    /// Room it needs in the box's home, in KB: the binary, unpacked, and its state.
     static let room = 150 * 1024
 
     package struct Failure: Error, Equatable, Sendable {
@@ -262,11 +206,9 @@ package struct BoxSetup: Sendable {
         }
     }
 
-    /// How a setup went: the machine as found, and a catch to say (linger off), if any.
     package struct Done: Sendable, Equatable {
         package var machine: BoxMachine
         package var warning: String?
-        /// Kore's tailnet there after its step: signed in as whom, or not and why.
         package var own: NetNodeWire.Own?
 
         package init(machine: BoxMachine, warning: String? = nil, own: NetNodeWire.Own? = nil) {
@@ -276,7 +218,6 @@ package struct BoxSetup: Sendable {
         }
     }
 
-    /// What the box is, over one ssh session; `deep` runs the CLIs' `--version` too.
     package func detect(deep: Bool = true) async throws(Failure) -> BoxMachine {
         let ran = await shell.script(alias, BoxMachine.script(deep: deep), limit: shell.quick)
         if let why = await Self.dead(alias, ran) { throw why }
@@ -286,7 +227,6 @@ package struct BoxSetup: Sendable {
         return machine
     }
 
-    /// Sets the box up (`allow`: and grants this Mac full control), saying each step as it starts.
     @discardableResult
     package func run(allow: Bool, step: @escaping @MainActor @Sendable (String) -> Void) async throws(Failure) -> Done {
         let retry: BoxFix = allow ? .setUp : .update
@@ -316,7 +256,6 @@ package struct BoxSetup: Sendable {
         guard folder.ok else { throw fail(folder, "Couldn't make ~/.local/bin on \(NodeNames.name(alias))", retry) }
         let copied = await shell.copy(file.url, to: alias, path: Self.target + ".new")
         guard copied.ok else { throw fail(copied, "Couldn't copy kore-host to \(NodeNames.name(alias))", retry) }
-        // It runs there before it replaces the one that does.
         let checked = await shell.run(alias, "chmod 755 \(Self.target).new && \(Self.target).new --version")
         guard checked.ok, checked.output.contains("kore-host ") else {
             _ = await shell.run(alias, "rm -f \(Self.target).new")
@@ -324,7 +263,6 @@ package struct BoxSetup: Sendable {
         }
         let moved = await shell.run(alias, "mv -f \(Self.target).new \(Self.target)")
         guard moved.ok else { throw fail(moved, "Couldn't put kore-host in place on \(NodeNames.name(alias))", retry) }
-        // Before the daemon starts: it runs Kore's own tailnet when the box has no Tailscale.
         await putTailnet(platform, step: step)
 
         await step("Starting kore-host (\(machine.service))…")
@@ -342,16 +280,11 @@ package struct BoxSetup: Sendable {
         return Done(machine: found, warning: warning, own: own)
     }
 
-    /// Set up's last step: Kore's tailnet there on, and signed in (the default way this Mac
-    /// reaches the box, with or without Tailscale). Never a failure of Set up: its result is said,
-    /// and the card's "Kore's tailnet" line signs in later.
     private func ownStep(step: @escaping @MainActor @Sendable (String) -> Void) async -> NetNodeWire.Own? {
         let name = NodeNames.name(alias)
         await step("Kore's tailnet on \(name)…")
         let first = await shell.run(alias, "\(Self.target) net on >/dev/null && \(Self.target) tailnet --within 25")
         guard first.ok, var own = NetNodeWire.Own.parse(report: first.output) else { return nil }
-        // Signed out with no page yet (its control server slow to answer): one more wait for it,
-        // so the page still opens here.
         if !own.signedIn, own.page == nil {
             let again = await shell.run(alias, "\(Self.target) tailnet --within 25")
             if again.ok, let later = NetNodeWire.Own.parse(report: again.output) { own = later }
@@ -365,9 +298,6 @@ package struct BoxSetup: Sendable {
         return own
     }
 
-    /// `kore-tailnet` beside kore-host, unless the same one is there already: copied beside it,
-    /// checked that it runs there, then moved over. Never a failure of Set up: without it the box
-    /// offers Tailscale's own lines.
     private func putTailnet(_ platform: String, step: @escaping @MainActor @Sendable (String) -> Void) async {
         guard let file = await tailnet(platform) else { return }
         defer { if file.temporary { try? FileManager.default.removeItem(at: file.url) } }
@@ -378,26 +308,21 @@ package struct BoxSetup: Sendable {
         await step("Copying kore-tailnet to \(NodeNames.name(alias))…")
         let copied = await shell.copy(file.url, to: alias, path: target + ".new")
         guard copied.ok else { return }
-        // It answers with its usage when run bare: then it runs there.
         let checked = await shell.run(
             alias, "chmod 755 \(target).new && case \"$(\(target).new 2>&1)\" in *'usage: kore-tailnet'*) mv -f \(target).new \(target) ;; *) rm -f \(target).new; exit 1 ;; esac")
         if !checked.ok { HostLog.note(alias, "kore-tailnet", "didn't run there: " + checked.lastLine) }
     }
 
-    /// `kore-host start`: the daemon started again, however it was installed there.
     package func start() async throws(Failure) {
         let started = await shell.run(alias, "\(Self.target) start")
         guard started.ok else { throw fail(started, "kore-host didn't start on \(NodeNames.name(alias))", .tryAgain) }
     }
 
-    /// The box's own last words when it said any, else `fallback`; ssh's own failure, plainly.
     private func fail(_ ran: BoxRan, _ fallback: String, _ fix: BoxFix?) -> Failure {
         if ran.status == AttachExit.sshFailed { return Self.sshFailure(alias, ran.output) }
         return ran.lastLine.isEmpty ? Failure(message: fallback, fix: fix) : Failure(message: fallback + ": " + ran.lastLine, fix: fix)
     }
 
-    /// Why ssh itself failed, in a line, with the one thing that fixes it. BatchMode never asks,
-    /// so a password or a new host key shows up here.
     package static func sshFailure(_ name: String, _ said: String) -> Failure {
         let address = BoxAddress(name)
         let ssh = address?.command() ?? "ssh \(name)"
@@ -420,8 +345,6 @@ package struct BoxSetup: Sendable {
         return Failure(message: "Can't reach \(name)", fix: .tryAgain)
     }
 
-    /// Why a quick command's SSH is dead (ssh failed, or the command ran past its bound); nil:
-    /// SSH answered. A box whose link is up (KoreNet) is said as connected: only this needs SSH.
     @MainActor package static func dead(_ alias: String, _ ran: BoxRan) -> Failure? {
         guard ran.status == AttachExit.sshFailed || ran.status == BoxRan.timedOut else { return nil }
         let name = NodeDirectory.shared.sshAlias(forKey: alias) ?? alias
@@ -430,15 +353,10 @@ package struct BoxSetup: Sendable {
         return Failure(message: "\(NodeNames.name(alias)) is connected, but this goes over SSH, and SSH doesn't answer", fix: .tryAgain)
     }
 
-    /// A new host key's line before its fingerprint is known (the box list then looks for it).
-    package static func newKeyLine(_ name: String, _ ssh: String) -> String { "\(name)'s host key is new · \(ssh) once in Terminal" }
+    static func newKeyLine(_ name: String, _ ssh: String) -> String { "\(name)'s host key is new · \(ssh) once in Terminal" }
 
-    /// A line that's a new host key's (`newKeyLine`), for the SSH name or destination it's about.
-    package static func isNewKey(_ line: String) -> Bool { line.contains("'s host key is new · ") && line.hasSuffix(" once in Terminal") }
+    static func isNewKey(_ line: String) -> Bool { line.contains("'s host key is new · ") && line.hasSuffix(" once in Terminal") }
 
-    // MARK: This Mac's grant
-
-    /// This Mac's grant name: its local host name ("Soumils-MacBook-Pro"), as a grant's name may be.
     package static func macGrantName() -> String {
         let name = (SCDynamicStoreCopyLocalHostName(nil) as String?) ?? ProcessInfo.processInfo.hostName
         let first = name.split(separator: ".").first.map(String.init) ?? name
@@ -449,38 +367,27 @@ package struct BoxSetup: Sendable {
     private static func grantKey(_ alias: String) -> String { "boxGrant." + alias }
     private static func commandKey(_ alias: String) -> String { "boxKoreHost." + alias }
 
-    /// The grant this Mac uses on a box: the one its setup made, else this Mac's name.
     package static func grant(for alias: String, defaults: UserDefaults? = .standard) -> String {
         defaults?.string(forKey: grantKey(alias)) ?? macGrantName()
     }
 
-    package static func setGrant(_ grant: String, for alias: String, defaults: UserDefaults? = .standard) {
+    static func setGrant(_ grant: String, for alias: String, defaults: UserDefaults? = .standard) {
         defaults?.set(grant, forKey: grantKey(alias))
     }
 
-    /// kore-host's path on the box: `defaults write <Kore> boxKoreHost.<alias> <path>`, else
-    /// `~/.local/bin/kore-host`.
     package static func command(for alias: String, defaults: UserDefaults? = .standard) -> String {
         defaults?.string(forKey: commandKey(alias)) ?? SSHTransport.defaultCommand
     }
 
-    /// What this Mac keeps for a box it forgets.
     package static func forget(_ alias: String, defaults: UserDefaults?) {
         defaults?.removeObject(forKey: grantKey(alias))
         defaults?.removeObject(forKey: commandKey(alias))
     }
 }
 
-/// The kore-host binary for a box's platform (`linux-x86_64`, `linux-aarch64`, `macos-arm64`,
-/// `macos-x86_64`), in this order: a development build named by the `koreHostBinary` default (a
-/// file, or a folder holding `kore-host-<platform>[.xz]`); the one this version built before (the
-/// cache); for a Mac like this one, the kore-host built beside Kore; else built now from this
-/// Kore's source (`BoxHostBuild`).
 package enum BoxBinary {
     package static let overrideKey = "koreHostBinary"
 
-    /// What Set up asks for: the platform, whether the user said yes to Swift's Linux kit, and
-    /// where to say each step.
     package struct Request: Sendable {
         package var platform: String
         package var mayInstallKit: Bool
@@ -493,7 +400,6 @@ package enum BoxBinary {
         }
     }
 
-    /// The box's CPU from `uname -sm` ("Linux x86_64"): nil for another system or CPU.
     package static func arch(uname: String) -> String? {
         let words = uname.split(separator: " ").map(String.init)
         guard words.first == "Linux", let machine = words.last else { return nil }
@@ -504,7 +410,6 @@ package enum BoxBinary {
         }
     }
 
-    /// This Mac's own platform.
     package static var here: String {
         #if arch(arm64)
         "macos-arm64"
@@ -513,7 +418,6 @@ package enum BoxBinary {
         #endif
     }
 
-    /// The binary for the request, unpacked to a temp file when it's compressed.
     package static func local(
         _ request: Request, override: String? = UserDefaults.standard.string(forKey: overrideKey),
         beside: URL? = Bundle.main.executableURL?.deletingLastPathComponent(), build: BoxHostBuild = .here
@@ -550,7 +454,6 @@ package enum BoxBinary {
         return (temp, true)
     }
 
-    /// An `.xz` file's contents (Compression's LZMA reads the xz format).
     package static func unxz(_ data: Data) throws -> Data {
         try (data as NSData).decompressed(using: .lzma) as Data
     }

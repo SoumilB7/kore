@@ -8,10 +8,6 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.UUID
 
-/**
- * Fields hashed together, each as a 4-byte big-endian length and its bytes, so no two field lists
- * give the same input (`Tests/Fixtures/link/v2/bind.json` shows the bytes).
- */
 class Prefixed {
     private val out = ByteArrayOutputStream()
 
@@ -22,7 +18,6 @@ class Prefixed {
 
     fun add(text: String): Prefixed = add(text.toByteArray(Charsets.UTF_8))
 
-    /** A device id as its 16 bytes in RFC 4122 order. */
     fun add(id: UUID): Prefixed = add(ByteBuffer.allocate(16).putLong(id.mostSignificantBits).putLong(id.leastSignificantBits).array())
 
     val bytes: ByteArray get() = out.toByteArray()
@@ -33,12 +28,6 @@ class Prefixed {
     }
 }
 
-/**
- * The session binding (phase 18 §1 "Handshake + identity"):
- * `B = SHA256("kore-bind/2" | route | nonceS | nonceC | deviceC | deviceS | nodeKeyC | nodeKeyS)`.
- * Both sides compute it from their own view (node keys from their own Status and the peer's WhoIs,
- * never from the peer's claims) and sign it.
- */
 class Binding(
     val route: String,
     val nonceS: ByteArray,
@@ -59,7 +48,6 @@ class Binding(
     val preimage: ByteArray
         get() = Prefixed().add(LABEL).add(route).add(nonceS).add(nonceC).add(deviceC).add(deviceS).add(nodeKeyC).add(nodeKeyS).bytes
 
-    /** B. */
     val digest: ByteArray by lazy { Prefixed.sha256(preimage) }
 
     companion object {
@@ -70,11 +58,6 @@ class Binding(
     }
 }
 
-/**
- * Raising a chat's mode from the phone (phase 18 §1 "Raises"): the Run node hands out a 32-byte
- * nonce (`raise.chal`, 60 s, single use); the phone signs this digest with its biometric
- * `kore_raise` key.
- */
 object Raise {
     const val LABEL = "kore-raise/1"
     const val NONCE_SIZE = 32
@@ -84,10 +67,6 @@ object Raise {
         Prefixed().add(LABEL).add(binding).add(nonce).add(chatId).add(modeId).sha256
 }
 
-/**
- * A device's P-256 key: signatures are ECDSA P-256 over SHA-256 of the message, DER encoded
- * (`SHA256withECDSA`); the public half is X.509 SubjectPublicKeyInfo DER.
- */
 interface IdentitySigner {
     val publicKey: ByteArray
     fun sign(message: ByteArray): ByteArray
@@ -96,7 +75,6 @@ interface IdentitySigner {
 object IdentityProof {
     fun sign(binding: Binding, signer: IdentitySigner): ByteArray = signer.sign(binding.digest)
 
-    /** Whether [signature] (DER) is [key]'s (SPKI DER) over [message]. */
     fun verify(signature: ByteArray, message: ByteArray, key: ByteArray): Boolean = runCatching {
         val pub = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(key))
         Signature.getInstance("SHA256withECDSA").run {
@@ -107,7 +85,6 @@ object IdentityProof {
     }.getOrDefault(false)
 }
 
-/** An identity key held in memory: tests', and nothing else on the phone (its keys live in Keystore). */
 class SoftwareIdentity(private val pair: java.security.KeyPair) : IdentitySigner {
     override val publicKey: ByteArray get() = pair.public.encoded
 
@@ -122,7 +99,6 @@ class SoftwareIdentity(private val pair: java.security.KeyPair) : IdentitySigner
             java.security.KeyPairGenerator.getInstance("EC").apply { initialize(java.security.spec.ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         )
 
-        /** From a 32-byte private scalar (the fixtures' keys). */
         fun fromScalar(scalar: ByteArray): SoftwareIdentity {
             val params = java.security.AlgorithmParameters.getInstance("EC").apply { init(java.security.spec.ECGenParameterSpec("secp256r1")) }
                 .getParameterSpec(java.security.spec.ECParameterSpec::class.java)
@@ -134,7 +110,6 @@ class SoftwareIdentity(private val pair: java.security.KeyPair) : IdentitySigner
             return SoftwareIdentity(java.security.KeyPair(pub, priv))
         }
 
-        // The public point d·G, for test keys only (double-and-add on the curve's affine form).
         private fun multiply(p: java.security.spec.ECParameterSpec, d: java.math.BigInteger): java.security.spec.ECPoint {
             val field = (p.curve.field as java.security.spec.ECFieldFp).p
             val a = p.curve.a
@@ -163,5 +138,4 @@ class SoftwareIdentity(private val pair: java.security.KeyPair) : IdentitySigner
     }
 }
 
-/** Fresh random bytes from the system's secure generator. */
 fun secureRandom(n: Int): ByteArray = ByteArray(n).also { java.security.SecureRandom().nextBytes(it) }

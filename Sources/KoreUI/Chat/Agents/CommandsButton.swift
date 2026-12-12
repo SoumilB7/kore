@@ -1,11 +1,6 @@
 import src
 import SwiftUI
 
-/// The title row's ">_ 2" (agents-commands-cue.html, B): the chat's running background commands
-/// (shells, monitors, long foreground commands), beside the Agents button or alone when there
-/// are no agents. An armed job waits, so it isn't counted, as the tab's ">_" leaves it out
-/// (`TabWork`); the map lists it. Opens the map at them: the commands that outlived their
-/// agent first, else the chat's own, else the first agent running some.
 struct CommandsButton: View {
     let chat: Chat
     let height: CGFloat

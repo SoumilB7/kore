@@ -3,12 +3,6 @@ import Foundation
 import KoreUI
 import src
 
-// Chat reminders ("alert back", `ChatReminder`): set from the hourglass by the composer in one
-// Kore popup; still to come, the hourglass and the tab's mark show the time left, the tab is a little
-// red and the chat's top says when to come back; come, a red dot on the hourglass, the tab (strip,
-// narrow name, »N's row and »N) and the top of the chat's right side. Cleared by a dot, the
-// hourglass's row, a message sent; in each window. No tab menu has a reminder row.
-
 @MainActor
 enum RemindStory {
     static let picks = ["15 min", "30 min", "1 h", "2 h", "4 h", "Tomorrow 9:00"]
@@ -23,7 +17,6 @@ enum RemindStory {
         return chat
     }
 
-    /// The first tab's part `part`.
     static func mark(_ story: StoryContext, _ part: StoryID.Part, tab index: Int = 0) throws -> StoryID {
         StoryID.Tabs.tab(try tab(story, index).id).part(part)
     }
@@ -35,12 +28,10 @@ enum RemindStory {
         }
     }
 
-    /// The first tab's name's width as the strip gives it.
     static func nameWidth(_ story: StoryContext) throws -> CGFloat? { StoryElement(try mark(story, .title))?.frame?.width }
 
     static let button = StoryID.Composer.reminder
 
-    /// The hourglass's frame, the composer box's and its +'s, in the window shown now (y up).
     static func frames() -> (button: CGRect, box: CGRect, bar: CGRect)? {
         guard let button = StoryElement(button)?.frame, let box = StoryElement(StoryID.Composer.fieldBox)?.frame,
             let bar = StoryElement(StoryID.Composer.attach)?.frame
@@ -48,7 +39,6 @@ enum RemindStory {
         return (button, box, bar)
     }
 
-    /// The hourglass's 28 pt target 8 pt left of the composer, level with + (at any height).
     static var outside: Expect {
         Expect("the hourglass 8 pt left of the composer, level with +", found: { _ in frames().map { "\($0)" } }) { _ in
             guard let (button, box, bar) = frames() else { return false }
@@ -56,7 +46,6 @@ enum RemindStory {
         }
     }
 
-    /// A window too narrow for it outside: in the bar's 28 pt slot just before +, level with it.
     static var inBar: Expect {
         Expect("the hourglass in the bar, in its 28 pt slot before +", found: { _ in frames().map { "\($0)" } }) { _ in
             guard let (button, box, bar) = frames() else { return false }
@@ -64,7 +53,6 @@ enum RemindStory {
         }
     }
 
-    /// A draft of `lines` lines: the composer grows upward, the hourglass stays on the bar's line.
     static func pinned(lines: Int, inside: Bool = false) -> [any Step] {
         [
             Do("a draft of \(lines) lines") { story in try story.activeChat().draft = (1...lines).map { "line \($0) of a long draft" }.joined(separator: "\n") },
@@ -77,7 +65,6 @@ enum RemindStory {
         ]
     }
 
-    /// Its popups open upward from 8 pt above the composer's top, their left edge on the hourglass's.
     static func above(_ popup: StoryID) -> Expect {
         Expect("the popup upward from 8 pt above the composer, its left edge on the hourglass's", found: { _ in
             "\(String(describing: StoryElement(popup)?.frame)) over \(String(describing: frames()))"
@@ -87,7 +74,6 @@ enum RemindStory {
         }
     }
 
-    /// The hourglass's click, Remind me…, the popup up over the composer.
     static var openPopup: [any Step] {
         [
             ExpectElement(.id(button.part(.remindsIn)), .absent),
@@ -100,14 +86,12 @@ enum RemindStory {
         ]
     }
 
-    /// A reminder on chat `index` set straight on it, due in `seconds` (0: due now).
     static func set(_ seconds: TimeInterval, note: String? = nil, tab index: Int = 0) -> Do {
         Do("A reminder on tab \(index + 1)'s chat in \(Int(seconds)) s") { story in
             try chat(story, index).remind(at: Date().addingTimeInterval(seconds), note: note, by: .user)
         }
     }
 
-    /// Waits for chat `index`'s reminder to come.
     static func due(tab index: Int = 0, within seconds: Int = 10) -> Step {
         Until("tab \(index + 1)'s reminder came", timeout: .seconds(seconds)) { story in try chat(story, index).reminderDue }
     }
@@ -124,7 +108,6 @@ enum RemindStory {
         ]
     }
 
-    /// The hourglass's click: its one row, `row`, above the composer.
     static func buttonRow(_ row: @escaping @MainActor (Chat) -> String) -> [any Step] {
         [
             Press(.id(button)),
@@ -139,7 +122,6 @@ enum RemindStory {
     static func pendingRow(_ chat: Chat) -> String { "Back to this at \(chat.reminder.map { ChatReminders.when($0.at) } ?? "-") · Clear" }
 }
 
-/// Waits, as long as `timeout`, for `check`.
 struct Until: Step {
     let what: String
     let timeout: Duration?
@@ -157,12 +139,6 @@ struct Until: Step {
     }
 }
 
-/// From the hourglass left of the composer (on the bar's line at any height): a quick pick, then a
-/// typed time and a note. Still to come, the time left on the hourglass ("10m" widens it to the
-/// left, its gap kept) and in the logo's place (the tab's name and the composer as wide as
-/// before), the red tint, the line over the chat and the hourglass's row; come, the dots on the
-/// hourglass, the tab and the chat's right side; the hourglass's row clears it. The tab's menu has
-/// no reminder row at any point.
 final class ReminderFromButton: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
@@ -225,7 +201,6 @@ final class ReminderFromButton: ChatStoryline {
             Key(.escape),
             ExpectElement(.id(StoryID.Options.panel), .absent),
             Expect("still set") { story in try RemindStory.chat(story).reminder != nil },
-            // Under the hour: three characters widen the square to the left, the gap kept.
             Do("ten minutes from now") { story in try RemindStory.chat(story).remind(at: Date().addingTimeInterval(10 * 60 - 5), by: .user) },
             Until("10m on the hourglass", timeout: .seconds(5)) { story in try RemindStory.chat(story).reminderLeft == "10m" },
             ExpectElement(.id(RemindStory.button.part(.remindsIn))),
@@ -235,7 +210,6 @@ final class ReminderFromButton: ChatStoryline {
             },
             Self.same,
             Snapshot("composer-pending-10m"),
-            // The line's own Clear.
             Press(.id(StoryID.Transcript.reminderBanner.part(.cancel))),
         ] + RemindStory.cleared() + RemindStory.openPopup + [
             TypeText("3s"),
@@ -260,7 +234,6 @@ final class ReminderFromButton: ChatStoryline {
             Self.same,
             Snapshot("composer-due"),
             RightClick(.tab(1)), MenuWithoutReminder(),
-            // Shown, it stays: opening the tab isn't coming back to it.
             Press(.tab(1)), WaitIdle(),
             Expect("still due") { story in try RemindStory.chat(story).reminderDue },
         ] + RemindStory.buttonRow { _ in "check the deploy · Clear" } + [
@@ -271,7 +244,6 @@ final class ReminderFromButton: ChatStoryline {
     }
 }
 
-/// The open tab menu (a chat's: it has Rename…) has no reminder row: none to set, none to clear.
 struct MenuWithoutReminder: Step {
     var label: String { "The tab's menu has no reminder row" }
 
@@ -281,7 +253,6 @@ struct MenuWithoutReminder: Step {
         guard rows.contains("Rename…"), !rows.contains(where: { $0.hasPrefix("Remind") }) else {
             throw StoryFailure.expectation("a chat's menu without a reminder row (it has \(rows))")
         }
-        // Over »N's list, the first Escape may close the list under it: Escape till it's gone.
         for _ in 0..<3 where StoryElement(StoryID.Options.panel) != nil {
             try await Key(.escape).run(story)
             try? await story.until("the menu closed", timeout: .seconds(1)) { StoryElement(StoryID.Options.panel) == nil }
@@ -290,8 +261,6 @@ struct MenuWithoutReminder: Step {
     }
 }
 
-/// A come reminder cleared from the hourglass's row, by the right side's dot, and by a message sent
-/// in the chat.
 final class ReminderClearDotsAndSend: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), CLIScript.reply("Welcome back.")]) }
@@ -315,7 +284,6 @@ final class ReminderClearDotsAndSend: ChatStoryline {
     }
 }
 
-/// Picks the open popup's item whose title starts with `start`.
 struct PickOptionStarting: Step {
     let start: String
     var label: String { "Pick “\(start)…”" }
@@ -330,18 +298,12 @@ struct PickOptionStarting: Step {
     }
 }
 
-/// A small window: the active chat's name before the strip and the tabs out of view in »N. Too
-/// narrow for the hourglass outside the composer, it sits in the bar's slot before + (at any
-/// height, "10m" within its slot); neither the name's menu nor a hidden row's has a reminder row.
-/// Still to come, the hourglass, the name and a hidden tab's row show the time left; come, their
-/// dots, and »N is red.
 final class ReminderNarrow: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var needs: Needs { Needs(window: NarrowTabs.size) }
 
     private final class Hidden { var id: UUID? }
 
-    /// The row in »N's list of a hidden tab whose chat has a reminder.
     private static var hiddenWithReminder: Locator {
         Locator("a hidden row with a reminder") { app in
             guard let tab = app.workspace?.tabs.first(where: { $0.chat?.reminder != nil && StoryElement(StoryID.Titlebar.hiddenTab($0.id)) != nil }) else {
@@ -396,7 +358,6 @@ final class ReminderNarrow: ChatStoryline {
             Expect("the name's time left, 2h") { story in try RemindStory.chat(story).reminderLeft == "2h" },
             ExpectElement(.id(StoryID.Titlebar.overflow.part(.reminder)), .absent),
             Snapshot("remind-narrow-name"),
-            // Both come.
             Do("both due now") { story in
                 try RemindStory.chat(story).remind(at: Date())
                 guard let id = story.stash(Hidden.self, make: { Hidden() }).id, let tab = story.app.workspace?.tabs.first(where: { $0.id == id }) else {
@@ -426,7 +387,6 @@ final class ReminderNarrow: ChatStoryline {
     }
 }
 
-/// »N's list closed, if it's open (a menu's Escape may have closed it already).
 struct CloseHiddenTabs: Step {
     var label: String { "Close the hidden tabs" }
 
@@ -436,8 +396,6 @@ struct CloseHiddenTabs: Step {
     }
 }
 
-/// Two windows, a reminder on each one's chat, on the one wait: each comes with its dots in its
-/// own window, and each clears there.
 final class ReminderTwoWindows: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -455,7 +413,6 @@ final class ReminderTwoWindows: ChatStoryline {
         return (workspace, window, chat)
     }
 
-    /// Its tab's dot and the right side's, in its own window (the hourglass's agrees with the right's).
     private static func dots(_ side: (Workspace, NSWindow, Chat)) -> (tab: Bool, right: Bool) {
         let (workspace, window, _) = side
         let tab = workspace.tabs.first.map { StoryElement(StoryID.Tabs.tab($0.id).part(.reminder), in: window) != nil } ?? false
@@ -510,8 +467,6 @@ final class ReminderTwoWindows: ChatStoryline {
     }
 }
 
-/// The line over a chat whose reminder is still to come takes no clicks or scrolls but its
-/// Clear's: at its words, what a click or a wheel reaches is the transcript's scroll view.
 final class ReminderBannerPassThrough: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static let line = "Every word of this long answer runs the whole width of the column, under the reminder line too."
@@ -519,7 +474,6 @@ final class ReminderBannerPassThrough: ChatStoryline {
         CLIScript(turns: [CLIScript.reply(Array(repeating: line, count: 40).joined(separator: "\n\n"))])
     }
 
-    /// The views a click lands in at the line's middle and 200 pt below it, inner first.
     private static func hits(_ story: StoryContext) -> (center: String, below: String)? {
         guard let window = story.window, let content = window.contentView, let frame = StoryElement(StoryID.Transcript.reminderBanner)?.frame else { return nil }
         func hit(_ point: CGPoint) -> String {
@@ -539,8 +493,6 @@ final class ReminderBannerPassThrough: ChatStoryline {
             Send("write a lot"), TurnFinished(1), WaitIdle(),
             RemindStory.set(3600),
             WaitForElement(.id(StoryID.Transcript.reminderBanner)),
-            // What a click or a wheel turn on the line's words reaches, as AppKit finds it: the
-            // transcript's scroll view, as just below the line.
             Expect("the line's words pass clicks and scrolls to the transcript", found: { story in Self.hits(story).map { "\($0.center) | below: \($0.below)" } }) { story in
                 Self.hits(story).map { $0.center.contains("HostingScrollView") && $0.below.contains("HostingScrollView") } == true
             },

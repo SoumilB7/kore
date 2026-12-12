@@ -7,13 +7,7 @@ import Glibc
 import Musl
 #endif
 
-/// Link 1.8: a served folder's files edited from the Mac's explorer and editor. Every path is
-/// inside a served folder (never the home alone), and its folder's real place stays inside it:
-/// a link is renamed or trashed as itself, and written through only when it leads inside.
-/// Nothing is ever removed for good: a delete moves to the box's trash.
 extension HostFiles {
-    /// Where a deleted entry goes: the freedesktop trash (`~/.local/share/Trash`, Linux) or
-    /// `~/.Trash` (a Mac box).
     package enum Trash: Sendable {
         case freedesktop(String)
         case mac(String)
@@ -28,10 +22,6 @@ extension HostFiles {
         }
     }
 
-    // MARK: Commands
-
-    /// Writes a file whole (temp file, then rename), keeping its permissions. With `base`, the file
-    /// has to be as the client read it, else `conflict`. `bytes` are the text's or the upload's.
     package func write(id: String, path: String, bytes: Data, base: FileStamp?) -> FilesResult {
         let entry: (path: String, real: String)
         switch self.entry(path) {
@@ -42,7 +32,6 @@ extension HostFiles {
         var mode: mode_t = 0o644
         if let found = Self.look(target) {
             if found.kind == .link {
-                // Written through only when it leads inside the folder.
                 guard let real = Self.real(target), roots(entry.path, .served).contains(where: { LinkFiles.inside(real, Self.real($0) ?? $0) }),
                     Self.look(real)?.kind == .file
                 else { return .refused(id, .deniedPath, "A link out of the folder, not followed.") }
@@ -69,7 +58,6 @@ extension HostFiles {
         return FilesResult(id: id, ok: true, path: entry.path, size: now?.size, mtime: now?.mtime)
     }
 
-    /// A new empty file, or a folder (`dir`). Nothing is replaced.
     package func create(id: String, path: String, dir: Bool) -> FilesResult {
         let entry: (path: String, real: String)
         switch self.entry(path) {
@@ -89,7 +77,6 @@ extension HostFiles {
         return FilesResult(id: id, ok: true, path: entry.path, size: made?.size, mtime: made?.mtime)
     }
 
-    /// Renames or moves an entry (a link as itself) within the served folders. Nothing is replaced.
     package func rename(id: String, from: String, to: String) -> FilesResult {
         let source: (path: String, real: String)
         let target: (path: String, real: String)
@@ -100,7 +87,6 @@ extension HostFiles {
         guard !served.contains(source.path) else { return .refused(id, .invalid, "That's a served folder itself.") }
         guard Self.look(source.real) != nil else { return .refused(id, .goneFile, "Not there on this box.") }
         guard !LinkFiles.inside(target.path, source.path) else { return .refused(id, .invalid, "A folder can't go inside itself.") }
-        // A change of case alone is the same entry on a volume that ignores case.
         let sameEntry = source.real.lowercased() == target.real.lowercased() && source.real != target.real
         if !sameEntry, Self.look(target.real) != nil {
             return .refused(id, .invalid, "\((target.path as NSString).lastPathComponent) is already there.")
@@ -109,7 +95,6 @@ extension HostFiles {
         return FilesResult(id: id, ok: true, path: target.path)
     }
 
-    /// Moves an entry (a link as itself) to the box's trash. Never removes it.
     package func delete(id: String, path: String, trash: Trash) -> FilesResult {
         let entry: (path: String, real: String)
         switch self.entry(path) {
@@ -146,9 +131,6 @@ extension HostFiles {
         return FilesResult(id: id, ok: true, path: entry.path)
     }
 
-    /// Finds files by name (each part of the query in order, best first), or lines holding the
-    /// query (any case), under a served folder: `rg` when the box has it, else a walk that skips
-    /// what `.gitignore` names. Stops at `max` hits or `searchSeconds`, and never follows a link.
     package func search(
         id: String, root: String, query: String, text: Bool, max: Int?, rg: String? = HostFiles.ripgrep(), run: SearchRun = SearchRun()
     ) -> FilesResult {
@@ -162,7 +144,6 @@ extension HostFiles {
         let deadline = Date().addingTimeInterval(LinkFiles.searchSeconds)
         func absolute(_ relative: String) -> String { place.path + "/" + relative }
         if text {
-            // Hits go in pages as they're found; the result carries the rest.
             var pending: [FileHit] = []
             var count = 0
             func found(_ hit: FileHit) {
@@ -201,7 +182,6 @@ extension HostFiles {
             }
             return FilesResult(id: id, ok: true, path: place.path, more: more ? true : nil, hits: pending)
         }
-        // Names: gather a few times the cap, rank, keep the best.
         var found: [(path: String, score: Int)] = []
         var more = false
         SyncTree(root: URL(fileURLWithPath: place.real)).until { relative, _ in
@@ -217,11 +197,6 @@ extension HostFiles {
         return FilesResult(id: id, ok: true, path: place.path, more: more ? true : nil, hits: found.prefix(cap).map { FileHit(path: absolute($0.path)) })
     }
 
-    // MARK: Where an entry may be
-
-    /// An entry by its path, which needn't exist: its folder is a real folder inside a served
-    /// folder (links in it resolved and checked), and its name is plain. `real` is the folder's
-    /// real place and the name, the last part never followed.
     func entry(_ path: String) -> Result<(path: String, real: String), Refusal> {
         guard LinkFiles.plainPath(path) else { return .failure(Refusal(code: .invalid, message: "An absolute path.")) }
         let path = LinkFiles.normalised(path)
@@ -230,7 +205,6 @@ extension HostFiles {
         let folder = (path as NSString).deletingLastPathComponent
         let roots = roots(path, .served)
         guard !roots.isEmpty else { return .failure(Refusal(code: .deniedPath, message: "Only files in the folders this box serves.")) }
-        // The served folder itself: its own real place.
         if served.contains(path) {
             guard let real = Self.real(path) else { return .failure(Refusal(code: .goneFile, message: "Not there on this box.")) }
             return .success((path, real))
@@ -244,13 +218,10 @@ extension HostFiles {
         return .success((path, real + "/" + name))
     }
 
-    // MARK: Helpers
-
     private static func notTrashed(_ id: String) -> FilesResult {
         .refused(id, .deniedPath, "Can't move it to the trash on this box (another disk?). Nothing was deleted.")
     }
 
-    /// A name not taken in the trash: `name`, then `name.2`, `name.3`… (its info file too).
     private static func free(in folder: String, name: String, info: String?) -> String {
         var candidate = name
         var n = 1
@@ -263,8 +234,6 @@ extension HostFiles {
         return candidate
     }
 
-    /// How well a path matches a typed name: the name holding it whole first, then the path, then
-    /// its letters in order. Nil: no match.
     static func score(_ relative: String, _ query: String) -> Int? {
         let path = relative.lowercased(), typed = query.lowercased()
         let name = (path as NSString).lastPathComponent
@@ -280,14 +249,11 @@ extension HostFiles {
         return 100
     }
 
-    /// `rg` on the box's PATH, if it's there.
     package static func ripgrep(_ env: [String: String] = ProcessInfo.processInfo.environment) -> String? {
         let dirs = (env["PATH"] ?? "/usr/bin:/bin").split(separator: ":").map(String.init) + [HostPaths.home(env).path + "/.local/bin"]
         return dirs.map { $0 + "/rg" }.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    /// `rg` over the folder, fixed strings in any case, a few hits a file. Nil when it couldn't run.
-    /// Each hit to `found`; whether it stopped at a cap. Nil when it couldn't run.
     static func ripgrep(
         _ rg: String, query: String, in folder: String, cap: Int, deadline: Date, run: SearchRun,
         found: (String, Int, String) -> Void
@@ -314,7 +280,6 @@ extension HostFiles {
                 more = true
                 break
             }
-            // Its end, or a read that failed, ends the search.
             guard case .data(let chunk) = handle.readNow() else { break }
             pending.append(chunk)
             while let newline = pending.firstIndex(of: 0x0A) {
@@ -341,7 +306,6 @@ extension HostFiles {
 }
 
 extension SyncTree {
-    /// Every carried file, one at a time, until `visit` says stop.
     package func until(_ visit: (String, SyncStat) -> Bool) {
         var going = true
         var queue = [""]
@@ -365,7 +329,6 @@ extension SyncTree {
     }
 }
 
-/// The C calls whose Swift names clash with the methods here.
 enum FileCalls {
     static func rename(_ from: String, _ to: String) -> Int32 {
         #if canImport(Darwin)
@@ -398,10 +361,7 @@ enum FileCalls {
     }
 }
 
-/// One running `fs.search`: its pages out, and a stop (a newer search from the same client, or
-/// the link ending) that ends the walk or `rg` at once.
 package final class SearchRun: @unchecked Sendable {
-    /// Hits a page carries.
     static let page = 100
     private let lock = NSLock()
     private var stopped = false

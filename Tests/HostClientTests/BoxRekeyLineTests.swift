@@ -4,8 +4,6 @@ import Testing
 @testable import HostClient
 @testable import LinkProtocol
 
-/// RC1 (Edge Cases link-security LS2-1b, 2026-12-04): a Mac's KoreNet key replaced on a box over
-/// SSH is said on the owner's box line, whoever did it (`kore-host facts`' `rekeyed`).
 @Suite("Box rekey line")
 struct BoxRekeyLineTests {
     @Test func aRekeyOnTheBoxIsSaidOnItsLine() {

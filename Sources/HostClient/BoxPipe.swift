@@ -3,45 +3,27 @@ import KoreNet
 import LinkProtocol
 import Tailnet
 
-/// rsync with a box over KoreNet, no SSH (phase 18 §1 "Bulk"). The owner's rule (2026-11-24):
-/// while a box's link is on KoreNet, every copy, move, sync and transfer goes over a pipe, even
-/// where SSH would work; SSH only when KoreNet is off or the box has no kore-host that serves
-/// pipes. Decided at each rsync's spawn (`SyncBox.rsyncOptions`): the link as it is then.
-///
-/// One spawn, one broker (`PipeBroker`): rsync's `-e` is `kore pipe` with the broker's socket and
-/// token. When rsync runs it, the broker asks the box over the link (`pipe.open` with rsync's
-/// remote command, checked there), dials the node the link is on (service "pipe"), presents the
-/// ticket and hands the ready session to `kore pipe`, which moves the bytes itself.
 @MainActor
 package enum BoxPipe {
-    /// Kore.app's `kore` (Contents/Helpers), or the dev build's `kore-command` beside this
-    /// executable; `KORE_PIPE_HELPER` names another (tests).
     package static var helper: URL? = locate()
-    /// Where the brokers' sockets go: this user's own temporary folder.
     package static var directory = FileManager.default.temporaryDirectory.appendingPathComponent("kore-pipes", isDirectory: true)
 
-    /// Whether a copy with this box goes over a pipe now.
     package static func usable(_ connection: HostConnection) -> Bool {
         connection.isOnline && connection.route == .net && connection.caps.contains(LinkPipe.cap) && helper != nil
     }
 
-    /// Why a box reached only over KoreNet can't copy, once its link has said what it serves.
     package static func missing(_ connection: HostConnection) -> String? {
         guard connection.isOnline, !connection.caps.contains(LinkPipe.cap) else { return nil }
         return "\(NodeNames.name(connection.alias)) can't copy without SSH yet · update kore-host there, and rsync to 3.2.5 or newer"
     }
 
-    /// The link is up on KoreNet but the box's kore-host serves no pipes: a copy needs it
-    /// updated (it went over SSH, which didn't answer). Nil otherwise.
     package static func needsUpdate(_ connection: HostConnection) -> String? {
         guard connection.isOnline, connection.route == .net, !connection.caps.contains(LinkPipe.cap) else { return nil }
         return needsUpdateLine(NodeNames.name(connection.alias))
     }
 
-    package static func needsUpdateLine(_ name: String) -> String { "\(name) needs a kore-host update to copy over KoreNet · Update it from its card" }
+    static func needsUpdateLine(_ name: String) -> String { "\(name) needs a kore-host update to copy over KoreNet · Update it from its card" }
 
-    /// rsync's `-e` for one spawn over a pipe, its broker waiting (or the helper saying there's none to be
-    /// had: never SSH then); nil: the link isn't on KoreNet (SSH, if any).
     package static func eCommand(_ connection: HostConnection) -> String? {
         guard usable(connection), let helper else { return nil }
         guard let dial = connection.pipeDial else { return PipeBroker.noPipe(helper: helper.path) }
@@ -71,7 +53,6 @@ package enum BoxPipe {
         return broker.eCommand(helper: helper.path)
     }
 
-    /// The link's `pipe.open`, waited for on the broker's own thread (never a Swift task's).
     nonisolated static func ticket(_ connection: HostConnection?, _ words: [String]) throws(PipeHandshake.Failure) -> Data {
         let answer = Answer()
         let done = DispatchSemaphore(value: 0)

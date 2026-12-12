@@ -1,20 +1,14 @@
 import Foundation
 
-/// A 5-field cron expression as Claude's CronCreate takes it (minute hour day-of-month month
-/// day-of-week, in the local time zone): when it next fires. Fields take `*`, numbers, ranges
-/// `a-b`, steps `*/n` and `a-b/n`, and lists of those; day-of-week 0 and 7 are Sunday. As in cron,
-/// when both day fields are restricted a day matching either fires. The CLI fires recurring jobs
-/// up to a tenth of their period late, so the time is what it aims at.
 public struct CronSchedule: Sendable, Equatable {
     public let minutes: Set<Int>
     public let hours: Set<Int>
     public let days: Set<Int>
     public let months: Set<Int>
-    public let weekdays: Set<Int>
+    let weekdays: Set<Int>
     private let anyDay: Bool
     private let anyWeekday: Bool
 
-    /// nil for anything that isn't five valid fields.
     public init?(_ expression: String) {
         let fields = expression.split(whereSeparator: \.isWhitespace).map(String.init)
         guard fields.count == 5,
@@ -31,8 +25,6 @@ public struct CronSchedule: Sendable, Equatable {
         anyWeekday = fields[4].hasPrefix("*")
     }
 
-    /// The first minute after `date` it fires at; nil when none comes within about a year (a
-    /// February 30th).
     public func next(after date: Date, calendar: Calendar = .current) -> Date? {
         guard var day = calendar.dateInterval(of: .day, for: date)?.start else { return nil }
         let sortedHours = hours.sorted()
@@ -83,7 +75,6 @@ public struct CronSchedule: Sendable, Equatable {
                 range = low...high
             } else {
                 guard let value = Int(pieces[0]) else { return nil }
-                // `5/15` runs from 5 to the field's end.
                 range = value...(pieces.count == 2 ? bounds.upperBound : value)
             }
             guard bounds.contains(range.lowerBound), bounds.contains(range.upperBound) else { return nil }

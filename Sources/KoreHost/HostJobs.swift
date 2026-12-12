@@ -9,20 +9,13 @@ import Glibc
 import Musl
 #endif
 
-/// `host.job` (0.3.10): a full-grant Mac's setup jobs on a box linked on KoreNet, so none goes
-/// over SSH beside a live link. Each is named (`JobWire.Job`); the box builds its script itself
-/// (`BoxMachine`, `BoxAgent`, `BoxMachine.installable`) or runs its own `kore-host upgrade`.
 package enum HostJobs {
-    /// Runs `executable` with `arguments` in `environment`, ended past `limit`: its status and
-    /// what it printed (stdout and stderr, the end of it). 124 when it ran past `limit`.
     package typealias Run = @Sendable (_ executable: String, _ arguments: [String], _ limit: Duration, _ environment: [String: String]) async -> (
         status: Int32, output: String
     )
 
-    /// The status a job that ran past its bound ends with (`timeout`'s).
     static let timedOut: Int32 = 124
 
-    /// How long a job's process group has to go after SIGTERM before SIGKILL.
     static let grace: Duration = .seconds(5)
 
     package static let process: Run = { executable, arguments, limit, environment in
@@ -33,7 +26,6 @@ package enum HostJobs {
         }
     }
 
-    /// What a job printed, kept to its end (`JobWire.outputMax`), as its own thread reads it.
     final class Tail: @unchecked Sendable {
         private let lock = NSLock()
         private var data = Data()
@@ -52,10 +44,6 @@ package enum HostJobs {
         }
     }
 
-    /// `executable` in a process group of its own, with its children (an installer's curl, npm):
-    /// stdin /dev/null, stdout and stderr one pipe, nothing else of the daemon's open. Past
-    /// `limit` the whole group gets SIGTERM, and SIGKILL `grace` later when any of it is left.
-    /// It returns once the program itself ended, never waiting on a child holding the pipe.
     static func group(_ executable: String, _ arguments: [String], limit: Duration, grace: Duration, environment: [String: String]) -> (status: Int32, output: String) {
         var ends: [Int32] = [0, 0]
         guard pipe(&ends) == 0 else { return (127, "no pipe for the job: \(String(cString: strerror(errno)))") }
@@ -77,9 +65,7 @@ package enum HostJobs {
         posix_spawn_file_actions_adddup2(&actions, writing, 1)
         posix_spawn_file_actions_adddup2(&actions, writing, 2)
         posix_spawnattr_setpgroup(&attr, 0)
-        // The daemon ignores SIGTERM, SIGINT, SIGHUP, SIGPIPE (it handles them itself): the job's
-        // signals are the defaults again, none blocked, so SIGTERM ends it and a pipe's reader
-        // going ends its writer.
+        // Ignored and blocked signals survive exec: reset to defaults so SIGTERM ends the job and SIGPIPE its writer.
         var defaults = sigset_t()
         sigemptyset(&defaults)
         for signal: Int32 in 1..<32 where signal != SIGKILL && signal != SIGSTOP { sigaddset(&defaults, signal) }
@@ -89,7 +75,6 @@ package enum HostJobs {
         posix_spawnattr_setsigmask(&attr, &unblocked)
         let flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK
         #if canImport(Darwin)
-        // Only stdio goes with it: none of the daemon's sockets.
         posix_spawnattr_setflags(&attr, Int16(flags | POSIX_SPAWN_CLOEXEC_DEFAULT))
         #else
         let open = ((try? FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd")) ?? []).compactMap { Int32($0) }
@@ -149,8 +134,6 @@ package enum HostJobs {
             var gone = false
             while clock.now - termed < grace {
                 if !gone { gone = reaped() }
-                // The program gone, and its group with it (nothing left, or nothing holding its
-                // output): no SIGKILL to wait for.
                 if gone {
                     if kill(-pid, 0) != 0 { break }
                     if drained.wait(timeout: .now()) == .success {
@@ -163,7 +146,6 @@ package enum HostJobs {
             kill(-pid, SIGKILL)
             if !gone { while waitpid(pid, &status, 0) < 0, errno == EINTR {} }
         }
-        // Its output once the pipe closes, or a moment after: a child keeping it isn't waited on.
         if !closed { _ = drained.wait(timeout: .now() + 1) }
         let text = tail.text
         if late {
@@ -173,8 +155,6 @@ package enum HostJobs {
         return (status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f), text)
     }
 
-    /// An sh script run by `run`, from a private file (never on a pipe's stdin: a script that
-    /// ends early would leave a write to nowhere).
     static func script(_ text: String, limit: Duration, environment: [String: String], run: Run) async -> (status: Int32, output: String) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-job-\(UUID().uuidString.prefix(8))", isDirectory: true)
         let file = folder.appendingPathComponent("job.sh")
@@ -189,19 +169,15 @@ package enum HostJobs {
         return await run("/bin/sh", [file.path], limit, environment)
     }
 
-    /// Words a tool says when the disk filled under it.
-    package static func diskFull(_ said: String) -> Bool {
+    static func diskFull(_ said: String) -> Bool {
         let text = said.lowercased()
         return ["no space left on device", "disk quota exceeded", "enospc"].contains { text.contains($0) }
     }
 
-    /// A job's output as the Mac shows it (its last line): one that failed on a full disk ends with
-    /// that, plainly, after the tool's own words.
     package static func plain(_ status: Int32, _ output: String) -> String {
         status != 0 && diskFull(output) ? output + (output.hasSuffix("\n") || output.isEmpty ? "" : "\n") + "the box's disk is full" : output
     }
 
-    /// What the job does here: its status and output, as `JobWire.Result` carries them.
     static func perform(_ ask: JobWire.Ask, executable: String, environment: [String: String], run: Run) async -> (status: Int32, output: String) {
         let limit = JobWire.limit(ask.job)
         switch ask.job {
@@ -212,7 +188,6 @@ package enum HostJobs {
         case .upgrade:
             return await run(executable, ["upgrade"] + (ask.relogin == true ? ["--relogin"] : []), limit, environment)
         case .agent, .tool:
-            // What this box has now decides the script, as the Mac's look at it would.
             let looked = await script(BoxMachine.script(deep: false), limit: JobWire.limit(.detect), environment: environment, run: run)
             guard looked.status == 0, let machine = BoxMachine.parse(looked.output) else { return (1, "couldn't look at this box first") }
             let name = ask.name ?? ""
@@ -234,9 +209,6 @@ package enum HostJobs {
 }
 
 extension HostDaemon {
-    /// `host.job`: a full-grant Mac's (never a phone's, never a lesser grant's) setup job, named,
-    /// checked (`JobWire.check`), audited, run apart from the daemon, its end answered. One
-    /// install at a time.
     func job(_ data: Data, from client: LinkClient) {
         guard let ask = try? JSONDecoder().decode(JobWire.Ask.self, from: data) else { return }
         func answer(_ status: Int32, _ output: String, refused: Bool? = nil) {

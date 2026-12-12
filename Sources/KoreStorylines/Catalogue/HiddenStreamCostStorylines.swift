@@ -2,17 +2,12 @@ import AppKit
 import KoreUI
 import src
 
-/// What chats nobody sees cost while they stream: eight tabs with long histories, seven of them
-/// answering behind the one shown. Main-thread busy time, stalls and rebuilds (shown and hidden)
-/// over ten seconds go to `nav.notes`; nothing is asserted, so a change and the main it starts
-/// from are measured by the same code (run it under load to see what the owner's Mac sees).
 final class HiddenStreamCost: Storyline {
     override class var tags: Set<Tag> { [.chat] }
     override class var seesOcclusion: Bool { true }
 
     static let chats = 8
 
-    /// A long history: 120 turns, each a message and a markdown answer.
     static func history(_ chat: Int) -> [ChatEvent] {
         (1...120).flatMap { n -> [ChatEvent] in
             let turn = "c\(chat)-t\(n)"
@@ -25,7 +20,6 @@ final class HiddenStreamCost: Storyline {
         }
     }
 
-    /// The history, then one long answer streamed for each send.
     static func script(_ chat: Int) -> CLIScript {
         let long = (1...40).map { NavCost.answer(chat, turn: $0 % 4 + 1) }.joined(separator: "\n\n")
         return CLIScript(start: [.controls(), .event(.replayed(history(chat)))], turns: [[.startTurn, .stream(.answer, long), .finishTurn(.completed)]])
@@ -48,8 +42,6 @@ final class HiddenStreamCost: Storyline {
     }
 }
 
-/// Main-thread busy time (each run-loop pass from waking to waiting again), its stalls, and the
-/// transcripts' rebuilds, for `seconds` while the chats stream.
 struct MeasureHiddenStreams: Step {
     let seconds: Int
     var label: String { "Measure \(seconds) s of hidden streaming" }
@@ -118,8 +110,6 @@ struct MeasureHiddenStreams: Step {
     }
 }
 
-/// The switch to a chat that streamed with nobody seeing it: what its one catch-up costs (the
-/// rows built as it shows), and the time to its first drawn frame.
 struct MeasureSwitchToStreamed: Step {
     var label: String { "Measure the switch to a chat that streamed unseen" }
     var timeout: Duration? { .seconds(60) }

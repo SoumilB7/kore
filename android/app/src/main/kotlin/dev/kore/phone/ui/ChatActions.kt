@@ -27,64 +27,42 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/**
- * The bottom of a chat, top to bottom: its open card (a permission, questions or a plan), at most
- * one quiet status line, and the composer: the mode pill, the message field, and Send (Stop while
- * a turn runs). Nothing here overlaps the field: they stack in one column. The Mac checks every
- * command again; this only offers what the chat says it can take.
- */
 class ChatActions(private val activity: Activity, private val chatId: String, private val link: () -> NodeClient?) {
-    /**
-     * The need-you card (spec §5): `l1`, radius 18, a warn edge at 18 %, padding 16, above the
-     * composer. Its words scroll when they must; its buttons stay in view under them.
-     */
     private val sheet = activity.column()
     private val cardButtons = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-    /** A question card's top line and tabs, which never scroll away (empty for other cards). */
     private val cardHead = activity.column().apply { visibility = View.GONE }
-    /** The card shown asks questions: it's as tall as it holds, down to the transcript's peek. */
     private var questionCard = false
     private val sheetScroll = MaxHeightScroll(activity) { room, content ->
         val buttons = if (cardButtons.visibility == View.GONE) 0 else cardButtons.measuredHeight.takeIf { it > 0 } ?: activity.dp(60)
         if (questionCard) {
-            // [room] is already less the column's and the card's padding, the card's margin and its
-            // top line: what's still to come below are the card's button, the status line and the composer.
             val unbounded = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
             val below = if (cardButtons.visibility == View.GONE) 0 else { cardButtons.measure(unbounded, unbounded); cardButtons.measuredHeight + activity.dp(10) }
             QuestionLook.bodyCap(room, composerHeight(), below + statusHeight(), content(), QuestionLook.peek(keyboardUp(), activity.dp(QuestionLook.PEEK)))
         } else {
-            // Never more than leaves the composer its whole height (landscape, a keyboard, large text).
             val left = room - composerHeight() - buttons - activity.dp(32 + 10 + 8)
             maxOf(0, minOf(maxOf(activity.dp(64), cardMax(room) - buttons - activity.dp(32)), left))
         }
     }.apply {
         addView(sheet)
-        // No soft edges (owner: "blur is bad"): a cut card keeps its scrollbar and a hairline at
-        // each edge with more past it.
         isVerticalFadingEdgeEnabled = QuestionLook.EDGE_FADE > 0
         setFadingEdgeLength(activity.dp(QuestionLook.EDGE_FADE))
         isVerticalScrollBarEnabled = true
         isScrollbarFadingEnabled = false
-        // Thin, in the card's own margin: never over a row.
         scrollBarSize = activity.dp(3)
         scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
         setPadding(0, 0, activity.dp(10), 0)
-        // Each time its height changes (the keyboard, a rotation), a cut permission card scrolls
-        // so what it would run stays in view; the overline and title give way first.
         addOnLayoutChangeListener { v, _, top, _, bottom, _, oldTop, _, oldBottom ->
             val keep = cardKeep ?: return@addOnLayoutChangeListener
             if (bottom - top == oldBottom - oldTop) return@addOnLayoutChangeListener
             v.post { scrollTo(0, maxOf(0, minOf(keep.bottom - height, keep.top))) }
         }
     }
-    /** What a cut card keeps in view: a permission's command. */
     private var cardKeep: View? = null
 
     private val cardBox = activity.column().apply {
         background = activity.shape(Tone.l1, Radius.card, Tone.warnCard)
         setPadding(activity.dp(16), activity.dp(16), activity.dp(16), activity.dp(16))
         visibility = View.GONE
-        // The scroll's thin bar sits in the card's margin.
         clipToPadding = false
         addView(cardHead, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(sheetScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = -activity.dp(10) })
@@ -99,7 +77,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         setPadding(activity.dp(6), 0, activity.dp(6), activity.dp(6))
         visibility = View.GONE
     }
-    /** The mode pill (spec §5): 30 high, radius 15, `l2`, an 8 dot in the mode's colour, then its name (Label). */
     private val modePill = activity.label("").apply {
         type(Type.Label)
         setTextColor(Tone.text)
@@ -109,11 +86,9 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         contentDescription = "Mode"
         setOnClickListener { chooseMode() }
         pressFill(Tone.l2, Tone.l3, 15)
-        // Until the bar measures: the dot alone.
         setPadding(activity.dp(11), 0, activity.dp(11), 0)
         visibility = View.GONE
     }
-    /** The chat's model and effort, quiet text beside the mode ("Opus 5.5 · high"); a tap opens the options. */
     private val modelChip = activity.label("").apply {
         type(Type.Label)
         setTextColor(Tone.dim)
@@ -127,10 +102,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         pressFill(null, Tone.l2, 15)
         visibility = View.GONE
     }
-    /**
-     * Arsenal, only while it's on: the Mac's mark (a bolt in a ring) in the tier's colour, 20 dp in
-     * a 28×36 dp target. A tap opens the options sheet, whose Arsenal part shows the tier and Stop agent control.
-     */
     private val arsenalMark = android.widget.ImageView(activity).apply {
         setImageResource(dev.kore.phone.R.drawable.ic_arsenal)
         scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
@@ -140,7 +111,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         pressFill(null, Tone.l2, 14)
         visibility = View.GONE
     }
-    /** At a plan limit: the draft goes when the limit resets (C7), as the Mac's ring beside Send. */
     private val ring = activity.label("⟳", 15f, K.warn).apply {
         gravity = Gravity.CENTER
         background = activity.shape(android.graphics.Color.TRANSPARENT, 16, Tone.warn)
@@ -155,20 +125,15 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         setTextColor(Tone.text)
         background = null
         setPadding(activity.dp(16), activity.dp(11), activity.dp(16), activity.dp(6))
-        // A normal text field: the keyboard's suggestions, learning and voice typing all work (an
-        // incognito flag turned Gboard's mic off). Nothing typed here is a secret.
         inputType = ComposerKeys.INPUT_TYPE
         imeOptions = ComposerKeys.IME_OPTIONS
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         minLines = 1
-        // 1–6 lines, 3 in landscape (spec §5, §7).
         maxLines = if (activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 3 else 6
         isVerticalScrollBarEnabled = true
         isFocusable = true
         isFocusableInTouchMode = true
         contentDescription = "Message"
-        // A pasted image or file (the clipboard, the keyboard's image insert, a drop) attaches
-        // like 📎: a chip, uploaded to the Mac or box. Text pastes as text.
         setOnReceiveContentListener(PASTE_TYPES, android.view.OnReceiveContentListener { _, payload: android.view.ContentInfo ->
             val clip = payload.clip
             val items = (0 until clip.itemCount).map { clip.getItemAt(it) }
@@ -177,7 +142,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             when {
                 files.isEmpty() -> payload
                 rest.isEmpty() -> null
-                // Text with the files: the text pastes as text.
                 else -> android.view.ContentInfo.Builder(payload)
                     .setClip(android.content.ClipData(clip.description, rest.first()).apply { rest.drop(1).forEach(::addItem) }).build()
             }
@@ -187,7 +151,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
                 refreshAction()
-                // The device's draft shown here isn't typing: no "/" menu, nothing said back.
                 if (showingDraft) return
                 showSlash()
                 drafts.edited(s?.toString() ?: "", clock())
@@ -196,14 +159,11 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         })
         setOnFocusChangeListener { _, has -> ground.focused = has }
     }
-    /** Send (spec §5): 36 round; accent with an arrow when there is something to send, `l2` and dim when not, Stop while a turn runs. */
     private val action = ImageView(activity).apply {
         scaleType = ImageView.ScaleType.CENTER_INSIDE
         val pad = activity.dp(9)
         setPadding(pad, pad, pad, pad)
         contentDescription = "Send"
-        // While a turn runs (or a compaction): Send with something typed or attached (it queues
-        // behind the turn, as on the Mac), Stop with an empty box.
         setOnClickListener { if (running && !hasSomething) stop() else send() }
     }
 
@@ -223,7 +183,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
                 ?.let { quiet(it) } ?: chooseAttachment()
         }
     }
-    /** The attachments, inside the composer above the field: 52 thumbnails, 8 apart. */
     private val chips = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
     private val chipsRow = HorizontalScrollView(activity).apply {
         isHorizontalScrollBarEnabled = false
@@ -238,12 +197,10 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         visibility = View.GONE
     }
 
-    // What the bar's step-down picks from (spec §5): the mode's name and dot, the model's long and short text.
     private var modeText = ""
     private var modelFull: String? = null
     private var modelShort: String? = null
 
-    /** The bar under the field: Attach, the mode pill, the model text, Arsenal, then Send at the end. */
     private inner class ComposerRow : LinearLayout(activity) {
         init {
             orientation = HORIZONTAL
@@ -263,7 +220,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
     }
 
-    /** Takes the first step that fits [room] px (spec §5 step-down); Attach, Arsenal and Send never go. */
     private fun fit(room: Int) {
         val gap = activity.dp(6)
         val pill = if (modePill.visibility == View.GONE) 0 else modePill.paint.measureText(modeText).toInt() + activity.dp(9 + 8 + 7 + 12) + gap
@@ -301,7 +257,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         addView(ring, LinearLayout.LayoutParams(activity.dp(32), activity.dp(32)).apply { marginEnd = activity.dp(8) })
         addView(action, LinearLayout.LayoutParams(activity.dp(36), activity.dp(36)))
     }
-    /** The composer (spec §5): `l1`, radius 22, a hair2 edge (accent while typing) and the lift. */
     private val box = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         background = ground
@@ -312,7 +267,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
 
     val view: View = activity.column().apply {
         setPadding(activity.dp(12), activity.dp(8), activity.dp(12), activity.dp(10))
-        // The composer's lift draws above it, over the transcript's end.
         clipChildren = false
         clipToPadding = false
         addView(cardBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = activity.dp(10) })
@@ -321,30 +275,22 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
-    /** The field shows 1–6 lines, 3 in landscape (spec §5, §7). */
     fun oriented(landscape: Boolean) {
         field.maxLines = if (landscape) 3 else 6
         bar.requestLayout()
     }
 
-    /** The composer's height as last laid out (before its first layout: a one-line field and the bar). */
     private fun composerHeight(): Int = box.measuredHeight.takeIf { it > 0 } ?: activity.dp(96)
 
     private fun statusHeight(): Int = if (status.visibility == View.GONE) 0 else status.measuredHeight
 
-    /** The keyboard is up: the question card's transcript peek gives way to it. */
     private fun keyboardUp(): Boolean = activity.window?.decorView?.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
 
-    /**
-     * The card takes at most half the space above the composer (spec §5, §7), out of [room]: what
-     * the chat's column has below the bar now, so a keyboard shrinks the card, never the composer.
-     */
     private fun cardMax(room: Int): Int = maxOf(activity.dp(96), (room - composerHeight()) / 2)
 
     private var chat: JsonObject? = null
     private var snapshot: JsonObject? = null
 
-    // The draft, kept in step with the device's (typing here said once it rests; theirs shown here).
     private var showingDraft = false
     private val drafts: DraftSync = DraftSync(
         send = { text -> link()?.command(dev.kore.link.node.Control.setDraft(chatId, text)) },
@@ -356,13 +302,42 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         },
     )
     private val draftTick = Runnable { drafts.tick(clock()); scheduleDraft() }
+    private val pictures = DraftPictures()
+
+    private fun minePictures(): List<DraftPictures.Mine> = store.items.value.filter { it.sha != null && it.mime.startsWith("image/") }
+        .map { DraftPictures.Mine(DraftPictures.Pic(it.sha!!, it.name, it.mime, it.size), it.blobId) }
+
+    private fun sayPictures() {
+        if (!hasCap(DraftPictures.CAP)) return
+        val l = link() ?: return
+        val say = pictures.toSay(minePictures()) ?: return
+        val files = say.map { (p, blob) -> dev.kore.link.node.Control.DraftFile(p.sha, p.name, p.mime, p.size, blob) }
+        pending[l.command(dev.kore.link.node.Control.setDraftFiles(chatId, files))] = "draftFiles"
+        pictures.said(say.map { it.first })
+    }
+
+    private fun devicePictures(controls: JsonObject) {
+        if (!hasCap(DraftPictures.CAP)) return
+        val list = (controls["draftFiles"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { e ->
+            val o = e as? JsonObject ?: return@mapNotNull null
+            DraftPictures.Pic(o.str("sha256") ?: return@mapNotNull null, o.str("name") ?: "picture", o.str("mime") ?: "image/png", o["size"].int()?.toLong() ?: 0)
+        }
+        val change = pictures.remote(list, minePictures().map { it.pic }) ?: return
+        if (change.remove.isNotEmpty()) store.removeShas(change.remove)
+        val node = link() ?: return
+        if (change.add.isNotEmpty()) activity.kore.scope.launch {
+            for (p in change.add) {
+                val thumb = runCatching { node.blobGet(chatId, DraftPictures.REF + p.sha, "thumb") }.getOrNull()
+                if (pictures.device.orEmpty().any { it.sha == p.sha }) store.addRemote(p.sha, p.name, p.mime, p.size, thumb)
+            }
+        }
+    }
     private fun clock() = android.os.SystemClock.uptimeMillis()
     private fun scheduleDraft() {
         field.removeCallbacks(draftTick)
         drafts.due?.let { field.postDelayed(draftTick, maxOf(0L, it - clock())) }
     }
 
-    /** Leaving the chat or going to the background: what's typed is said now. */
     fun leave() {
         field.removeCallbacks(draftTick)
         drafts.flush(clock())
@@ -370,58 +345,42 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         watching = null
     }
 
-    /**
-     * On screen (again): the chips as the chat's [store] holds them (a screen made again, or a
-     * process started again after the camera, finds them there), and their uploads going.
-     */
     fun shown() {
         watching?.cancel()
         watching = activity.kore.scope.launch {
-            launch { store.items.collect { activity.runOnUiThread { sync() } } }
+            launch { store.items.collect { activity.runOnUiThread { sync(); sayPictures() } } }
             launch { store.refused.collect { r -> activity.runOnUiThread { Uploads.refusedLine(listOf(r))?.let(::quiet) } } }
         }
         kick()
     }
     private var watching: kotlinx.coroutines.Job? = null
-    /** Sheets drawn from the chat's state, redrawn as it changes. */
     private val live = ArrayList<Sheet>()
-    /** Choices sent and not yet in the Mac's state: model, effort, fast, autoCompact. */
     private val want = HashMap<String, String>()
     private var canSend = false
     private var running = false
     private var note = ""
     private var cardKey: String? = null
     private val pending = HashMap<String, String>()
-    /** A message went: the transcript goes to its end and follows it. */
     var sent: () -> Unit = {}
 
-    /**
-     * What each send carried until its result: on any failure the text and files go back to the
-     * composer ([SendRecovery]); [retried] once their files were uploaded again; [atReset] a
-     * send at the plan limit's reset.
-     */
     private class Outgoing(val text: String, val files: List<Attachment>, val atReset: Boolean = false, val retried: Boolean = false)
     private val outgoing = HashMap<String, Outgoing>()
-    /** A failed message is back in the composer: a tap on the status line sends it again. */
     private var retryable = false
 
     fun render(chat: JsonObject?, snapshot: JsonObject? = this.snapshot) {
         this.chat = chat
         this.snapshot = snapshot
-        // What the phone asked for shows at once; the Mac's own value takes over once it matches.
         chat?.obj("controls")?.let { c ->
             if (want["model"] == c.str("modelId")) want.remove("model")
             if (want["effort"] == c.str("effort")) want.remove("effort")
             if (want["fast"] == c.bool("fast").toString()) want.remove("fast")
             if (want["autoCompact"] == (c["autoCompactAt"].int()?.toString() ?: "off")) want.remove("autoCompact")
         }
-        chat?.obj("controls")?.let { c -> drafts.remote(c.str("draft"), c["draftRev"].int(), clock()); scheduleDraft() }
+        chat?.obj("controls")?.let { c -> drafts.remote(c.str("draft"), c["draftRev"].int(), clock()); scheduleDraft(); devicePictures(c) }
         canSend = chat?.obj("can")?.bool("send") ?: false
         running = chat?.bool("running") == true
-        // The field is always there and always takes a tap; only Send waits for the chat.
         field.alpha = if (chat == null || canSend) 1f else 0.6f
         val mode = chat?.let { modeLabel(it, it.obj("mode")?.str("id")) }
-        // The pill's words are set by the bar's step-down (fit), which may show only its dot.
         modeText = mode ?: ""
         val dot = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.OVAL
@@ -440,7 +399,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             modelShort = chip?.substringBefore(" · ")
             modelChip.text = ""
         }
-        // The bar measures again and takes the step that fits (spec §5).
         bar.requestLayout()
         val tier = chat?.str("arsenal")?.takeIf { it != "off" }
         arsenalMark.visibility = if (tier != null) View.VISIBLE else View.GONE
@@ -457,7 +415,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
     }
 
-    /** `result {id, ok, code?}` for a command sent from here. */
     fun result(r: JsonObject) {
         val id = r.str("id") ?: return
         val kind = pending.remove(id) ?: return
@@ -477,7 +434,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         showStatus()
     }
 
-    /** A message that didn't go: its files uploaded again once when the device lost them, else it's back in the composer. */
     private fun failed(out: Outgoing, r: JsonObject) {
         val code = r.str("code")
         when (SendRecovery.step(false, code, out.files.isNotEmpty(), out.retried)) {
@@ -486,12 +442,10 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
     }
 
-    /** The message's text and files back in the composer, before anything typed since, with [line] under it. */
     private fun restore(out: Outgoing, line: String) {
         val typed = field.text.toString()
         val text = SendRecovery.restored(out.text, typed)
         if (text != typed) {
-            // Typing, as far as the draft goes: the device's draft gets the text back too.
             field.setText(text)
             field.setSelection(text.length)
         }
@@ -502,11 +456,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         showStatus()
     }
 
-    /**
-     * The device lost the message's uploads (a new connection): each file read again from where
-     * it was picked and uploaded, then the message sent once more; any file that can't go keeps
-     * the whole message in the composer.
-     */
     private fun reupload(out: Outgoing) {
         quiet("Sending the files again…")
         activity.kore.scope.launch {
@@ -514,7 +463,7 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             var why: String? = null
             for (a in out.files) uploading.withLock {
                 if (why != null) return@withLock
-                // The bytes as first read, kept with the chat: the picker's grant may be gone by now.
+                if (a.remote) { why = Uploads.unread(); return@withLock }
                 val bytes = runCatching { store.file(a.id).readBytes() }.getOrNull()
                     ?: run { why = Uploads.unread(); return@withLock }
                 val r = runCatching { link()?.uploadResult(a.name, a.mime, bytes) }.getOrNull()
@@ -536,9 +485,8 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
     }
 
-    /** Sends [out] (a message, or one for the reset) and keeps it until its result. */
     private fun dispatch(l: NodeClient, out: Outgoing) {
-        val blobs = out.files.mapNotNull { it.blobId }
+        val blobs = out.files.mapNotNull { pictures.sendRef(it.pic(), it.blobId) }
         val id = if (out.atReset) l.command(dev.kore.link.node.Control.sendAtReset(chatId, out.text, blobs)) else l.send(chatId, out.text, blobs)
         pending[id] = if (out.atReset) "sendAtReset" else "send"
         outgoing[id] = out
@@ -547,18 +495,14 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         quiet(if (id in l.queued.value) "⟳ Waiting for the connection, sends when it's back" else "Sending…")
     }
 
-    /** Something to send: typed text, or an attachment. */
     private val hasSomething: Boolean get() = this.field.text.isNotBlank() || attachments.isNotEmpty()
 
-    /** What Send/Stop shows now (0 at rest, 1 ready, 2 Stop): its ground is drawn again only on a change. */
     private var actionLook = -1
 
     private fun refreshAction() {
         val atLimit = ControlModel.limitReset(chat?.obj("rescue")) != null && chat?.obj("can")?.bool("sendAtReset") == true
         ring.visibility = if (atLimit) View.VISIBLE else View.GONE
         ring.alpha = if (field.text.isNotBlank()) 1f else 0.45f
-        // As the full-control mockup: Stop a raised square with a light ■; Send at rest raised with
-        // a dim arrow, lit once there is something to send.
         val ready = canSend && hasSomething
         val look = if (running && !hasSomething) 2 else if (ready) 1 else 0
         if (look == actionLook) return
@@ -575,7 +519,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         action.pressFill(fill, pressed, 18)
     }
 
-    /** One line at most: what just happened, else why sending is off. */
     private fun showStatus() {
         val text = when {
             note.isNotEmpty() -> note
@@ -592,7 +535,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         showStatus()
     }
 
-    /** The status line, tapped under a message that didn't go (it's back in the composer): send it again. */
     private fun retry() {
         if (retryable && hasSomething) send()
     }
@@ -609,39 +551,36 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         store.take(files.map { it.id })
         sync()
         dispatch(l, Outgoing(text, files))
-        // Sent: the draft goes everywhere (after the message, so it never goes first).
         drafts.sent(clock())
         scheduleDraft()
+        if (Reminders.came(chat)) run("reminder", dev.kore.link.node.Control.reminder(chatId, null))
     }
 
-    // Attachments: picked with the system's own pickers, uploaded at once, sent with the message.
-
-    /** One of [store]'s files as the composer shows it; [uri] is its kept copy, an image opens full screen from it. */
-    private class Attachment(val id: String, val name: String, val mime: String, val thumb: Bitmap?, val uri: Uri) {
+    private class Attachment(
+        val id: String, val name: String, val mime: String, val thumb: Bitmap?, val uri: Uri,
+        val sha: String? = null, val size: Long = 0, val remote: Boolean = false,
+    ) {
         var blobId: String? = null
         var failed = false
-        fun item() = PendingFiles.Item(id, name, mime, blobId)
+        fun item() = PendingFiles.Item(id, name, mime, blobId, sha, size, remote)
+        fun pic(): DraftPictures.Pic? = sha?.let { DraftPictures.Pic(it, name, mime, size) }
     }
-    /** The composer's chips, drawn from [store] ([sync]). */
     private val attachments = ArrayList<Attachment>()
-    /** The chat's files not yet sent, and the camera's target: on disk, so the camera or a picker (or the process ending meanwhile) loses none. */
     private val store = PendingFiles.of(activity.cacheDir, chatId, activity.kore.scope)
 
     private fun keptUri(id: String): Uri = androidx.core.content.FileProvider.getUriForFile(activity, activity.packageName + ".files", store.file(id))
 
-    /** The chips again from [store]; a kept photo without its thumbnail (a new process) gets it decoded off the main thread. */
     private fun sync() {
         val old = attachments.associateBy { it.id }
         attachments.clear()
         for (i in store.items.value) {
             val a = old[i.id]?.takeIf { it.thumb != null || thumbs[i.id] == null }
-                ?: Attachment(i.id, i.name, i.mime, thumbs[i.id], keptUri(i.id))
+                ?: Attachment(i.id, i.name, i.mime, thumbs[i.id], keptUri(i.id), i.sha, i.size, i.remote)
             a.blobId = i.blobId
             attachments.add(a)
         }
         showChips()
         val missing = attachments.filter { it.thumb == null && it.mime.startsWith("image/") && it.id !in noThumb }
-        // Marked first, so a sync meanwhile doesn't decode them twice; a thumbnail made unmarks it.
         noThumb.addAll(missing.map { it.id })
         if (missing.isNotEmpty()) activity.kore.scope.launch {
             for (a in missing) {
@@ -657,17 +596,12 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
     }
 
-    /** A message went: its files are done with. */
     private fun forget(files: List<Attachment>) {
         val ids = files.map { it.id }
         store.forget(ids)
         ids.forEach { thumbs.remove(it) }
     }
 
-    /**
-     * Uploads what waits, once the link is up (the camera's return may come before it): a link
-     * that drops meanwhile means the file waits for the next, never that it's lost.
-     */
     private fun kick() {
         val node = link() ?: return
         store.drain(node.state.map { it == dev.kore.link.node.NodeMachine.State.Up }) { item, bytes ->
@@ -681,10 +615,8 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
     }
 
-    /** What the Mac side offers this link (welcome `caps`): "blob" for uploads, "commands" for the "/" list. */
     private fun hasCap(name: String): Boolean = name in activity.kore.mesh.caps(link())
 
-    /** The Attach sheet (spec §6): three tiles, Photos, Camera and File, and the size limit under them. */
     private fun chooseAttachment() {
         lateinit var s: Sheet
         fun tile(icon: Int, title: String, go: () -> Unit) = LinearLayout(activity).apply {
@@ -737,10 +669,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
     }
 
-    /**
-     * Photos (spec §6): the system's photo picker, several at once, up to what the message has
-     * room for (10 in all); a pick of one where only one fits.
-     */
     private fun pickPhotos() {
         val room = Uploads.room(attachments.size + queued)
         if (room == 0) return quiet("A message takes ${Uploads.MAX_FILES} attachments at most.")
@@ -750,10 +678,8 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         activity.startActivityForResult(pick, PICK)
     }
 
-    /** From the activity: the picked files (one or several) or the shot. */
     fun onResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == CAMERA) {
-            // The target as kept on disk: this screen (or the whole process) may be new since.
             val file = store.shot ?: return
             store.shot = null
             if (resultCode != Activity.RESULT_OK || !file.exists() || file.length() == 0L) { file.delete(); return }
@@ -764,16 +690,9 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         addAll(data?.clipData?.let { clip -> (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri } } ?: listOfNotNull(data?.data))
     }
 
-    /** Files read and uploaded one at a time: one picture decoded at once, and the Mac takes 3 uploads at a time. */
     private val uploading = kotlinx.coroutines.sync.Mutex()
-    /** Picked, not yet read: counted against the message's 10. */
     private var queued = 0
 
-    /**
-     * Attaches [uris] in order: each read, checked (the message's 10, 12 MB, this hour's 256 MB)
-     * and uploaded in turn, its chip shown once read. What didn't come is said once, in one line,
-     * each with why.
-     */
     private fun addAll(uris: List<Uri>, after: () -> Unit = {}) {
         if (uris.isEmpty()) return after()
         val resolver = activity.contentResolver
@@ -798,7 +717,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
                     activity.runOnUiThread { queued-- }
                     return@withLock
                 }
-                // Kept with the chat first, then shown and uploaded when the link is up.
                 val item = store.add(read.name ?: name, read.mime, read.bytes)
                 read.thumb?.let { thumbs[item.id] = it }
                 activity.runOnUiThread { queued--; sync() }
@@ -809,12 +727,10 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
     }
 
-    /** A picked file's name as its provider says it. */
     private fun nameOf(uri: Uri): String = runCatching {
         activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
     }.getOrNull() ?: uri.lastPathSegment ?: "file"
 
-    /** The attachments as 52 thumbnails (radius 12), each with its × as a 20 circle on `l3`; a file shows its icon. */
     private fun showChips() {
         chips.removeAllViews()
         for (a in attachments) {
@@ -828,7 +744,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
                 contentDescription = a.name
                 if (a.thumb != null) {
                     setImageBitmap(a.thumb); scaleType = ImageView.ScaleType.CENTER_CROP
-                    // A tap shows it full screen, decoded at the screen's size from where it came.
                     setOnClickListener { ImageActivity.open(activity, a.uri, a.name) }
                 }
                 else {
@@ -857,8 +772,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         chipsRow.visibility = if (attachments.isEmpty()) View.GONE else View.VISIBLE
         refreshAction()
     }
-
-    // The "/" menu: the chat's commands, filtered by what follows the slash.
 
     private fun showSlash() {
         if (!hasCap("commands")) { slashList.removeAllViews(); slashList.visibility = View.GONE; return }
@@ -890,8 +803,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         pending[l.stop(chatId)] = "stop"
     }
 
-    // Modes
-
     private fun modes(chat: JsonObject): List<JsonObject> {
         val providers = link()?.welcome?.value?.objs("providers") ?: return emptyList()
         return providers.firstOrNull { it.str("id") == chat.str("provider") }?.objs("modes").orEmpty()
@@ -900,14 +811,8 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
     private fun modeLabel(chat: JsonObject, id: String?): String? =
         modes(chat).firstOrNull { it.str("id") == id }?.str("label") ?: id
 
-    /**
-     * The mode pill's one sheet (decision 4): the modes (those above what the phone may choose
-     * stay faint), the Plan switch where the CLI has one, then model, effort and fast where the
-     * model offers them. Its corners take the mode's colour.
-     */
     private fun chooseMode() {
         val chat = chat ?: return
-        // Its account's usage read again where due (at most once a minute); it comes in `clis`.
         chat.str("provider")?.let { link()?.askUsage(listOf(it)) }
         openLive { modeSheet() }
     }
@@ -919,7 +824,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         s.show(build)
     }
 
-    /** The chat's options, one sheet (option B): model and effort, mode, Arsenal. */
     private fun Sheet.modeSheet() {
         val chat = chat ?: return
         val current = chat.obj("mode")
@@ -938,7 +842,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         for (m in modes) {
             val id = m.str("id") ?: continue
             val level = m["level"].int() ?: 1
-            // Above what the phone may choose but at most Auto: a raise, with the fingerprint.
             val raise = id !in allowed && level <= RAISE_CAP
             item(m.str("label") ?: id, dot = modeColor(level), checked = id == current?.str("id"), enabled = id in allowed || raise,
                 detail = if (raise && id != current?.str("id")) "fingerprint" else null, tag = "mode $id") {
@@ -949,11 +852,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         arsenalPart(chat)
     }
 
-    /**
-     * Model and effort, at the top of the options sheet (the picker, take 1): one row per family
-     * with its versions as chips, the chat's own lit, then one effort segment for that model with
-     * the levels it doesn't offer struck. The lists are the CLI's own (`clis`).
-     */
     private fun Sheet.modelPart(chat: JsonObject) {
         val controls = chat.obj("controls") ?: return
         val provider = chat.str("provider")
@@ -963,7 +861,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             section("Model")
             for (f in ControlModel.families(models)) family(f.name, f.versions, modelId) { id ->
                 pick("model", id)
-                // The effort the Mac will settle on for it, shown at once.
                 val scale = ControlModel.efforts(snapshot, provider, models.firstOrNull { it.str("id") == id }).map { it.level }
                 val offered = models.firstOrNull { it.str("id") == id }?.strs("efforts").orEmpty()
                 ControlModel.effortFallback(want["effort"] ?: controls.str("effort"), offered, scale)?.let { want["effort"] = it }
@@ -983,17 +880,12 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
     }
 
-    /**
-     * The chat's account under the model (link 1.14): its login, plan and meters, as the device
-     * pushed them; nothing from a device that sends none.
-     */
     private fun Sheet.usagePart(chat: JsonObject) {
         val row = UsageMeters.forChat(snapshot, chat, System.currentTimeMillis()) ?: return
         section("Usage")
         custom(activity.usageRow(row, logo = false).apply { setPadding(activity.dp(4), activity.dp(2), activity.dp(4), activity.dp(4)) })
     }
 
-    /** Arsenal at the foot of the options sheet: its tiers in one segment, a raise marked; the reason when it can't. */
     private fun Sheet.arsenalPart(chat: JsonObject) {
         if (!chat.containsKey("arsenal") && snapshot?.obj("mac")?.containsKey("arsenalTiers") != true) return
         val C = dev.kore.link.node.Control
@@ -1005,12 +897,15 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
         val tiers = arsenalTiers()
         segmented(tiers.map { it to arsenalShort(it) }, current, marked = tiers.filter { C.arsenalRaises(current, it) }.toSet()) { t ->
-            if (C.arsenalRaises(current, t)) { dismiss(); raisePrompt(C.arsenalName(t), "arsenal.$t") } else run("arsenal", C.setArsenal(chatId, t))
+            when {
+                t == "device" && C.arsenalRaises(current, t) -> { dismiss(); quiet(DEVICE_AT_MAC) }
+                C.arsenalRaises(current, t) -> { dismiss(); raisePrompt(C.arsenalName(t), "arsenal.$t") }
+                else -> run("arsenal", C.setArsenal(chatId, t))
+            }
         }
         if (current != "off") item("Stop agent control", glyph = "■", danger = true, tag = "arsenal stop") { run("arsenalStop", C.arsenalStopAll()) }
     }
 
-    /** A tier's name short enough for a quarter of the segment; the raise sheet says it in full. */
     private fun arsenalShort(tier: String) = when (tier) {
         "own" -> "Window"
         "drive" -> "Workspace"
@@ -1021,7 +916,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
 
     private fun modeCmd(id: String) = JsonObject(mapOf("type" to JsonPrimitive("chat.setMode"), "chatId" to JsonPrimitive(chatId), "modeId" to JsonPrimitive(id)))
 
-    /** A model, effort or fast choice: shown at once, sent, and undone if the Mac says no. */
     private fun pick(what: String, value: String) {
         want[what] = value
         val C = dev.kore.link.node.Control
@@ -1034,7 +928,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         live.forEach { if (it.isShowing) it.refresh() }
     }
 
-    /** Sends a 1.2 command from this chat; its result comes back through [result]. */
     private fun run(kind: String, cmd: JsonObject) {
         val l = link() ?: return quiet("Not connected")
         pending[l.command(cmd)] = kind
@@ -1058,19 +951,17 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             return
         }
         val code = r.str("code")
-        // No fingerprint given: nothing changed, nothing to say.
         if (code == "cancelled") return
         if (kind == "close" && code == "confirm.close") {
             activity.confirmClose("${chat?.str("title") ?: "This chat"} is working. Closing stops it.") { run("close", dev.kore.link.node.Control.close(chatId, force = true)) }
             return
         }
         if (kind in setOf("model", "effort", "fast", "autoCompact")) want.remove(kind)
+        if (kind == "draftFiles") pictures.refused()
         val words = refusalWords(code, r.str("message"))
         val sheet = live.lastOrNull { it.isShowing }
         if (sheet != null) { sheet.say(words); sheet.refresh() } else quiet(words)
     }
-
-    // The chat's ⋮ sheet (frame 1): rename, compact, auto-compact, show on the Mac, close.
 
     fun openMenu() {
         if (chat == null) return
@@ -1093,25 +984,42 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             item("Auto-compact", glyph = "⤓", detail = at?.let { "at $it%" } ?: "Off", chevron = true) { dismiss(); compactSheet() }
         }
         val box = link()?.device?.value?.kind == dev.kore.link.trust.NodeKind.BOX
-        if (link().hasControl(snapshot) && !box) item("Show on the Mac", glyph = "⇢") { run("select", dev.kore.link.node.Control.select(chatId)); dismiss() }
-        // As Arsenal's close: refused, with its reason, while closing would lose work (this composer's too).
+        val shownOn = snapshot?.objs("windows")?.firstOrNull { w -> w.objs("tabs").any { it.str("chatId") == chatId } }?.str("shownOn")
+        if (link().hasControl(snapshot) && (!box || shownOn != null)) item("Show on the Mac", glyph = "⇢") { run("select", dev.kore.link.node.Control.select(chatId)); dismiss() }
+        if (box && Offers.laid(activity.kore.mesh.caps(link()), snapshot)) {
+            val zone = java.time.ZoneId.systemDefault()
+            val at = Reminders.at(chat)
+            when {
+                Reminders.came(chat) -> item("Clear reminder", glyph = "●", detail = at?.let { "came ${Reminders.whenText(it, System.currentTimeMillis(), zone)}" }) {
+                    dismiss(); run("reminder", dev.kore.link.node.Control.reminder(chatId, null))
+                }
+                else -> item(if (at != null) "Reminder" else "Remind me", glyph = "⌛", detail = at?.let { Reminders.whenText(it, System.currentTimeMillis(), zone) }, chevron = true) {
+                    dismiss(); reminderSheet(at != null)
+                }
+            }
+        }
         if (CloseHold.offered(chat, box)) item("Close tab", glyph = "×", danger = true) {
             dismiss()
             activity.closeChat(chat, field.text.toString(), attachments.size) { activity.finish() }
         }
     }
 
-    // Arsenal (link 1.3): its tiers are a segment at the foot of the options sheet (`arsenalPart`).
+    private fun reminderSheet(set: Boolean) {
+        lateinit var s: Sheet
+        s = Sheet(activity).show {
+            title("Remind me", chat?.str("title"))
+            val zone = java.time.ZoneId.systemDefault()
+            for ((name, at) in Reminders.picks(System.currentTimeMillis(), zone)) item(name) {
+                s.dismiss(); run("reminder", dev.kore.link.node.Control.reminder(chatId, at, zone = zone.id))
+            }
+            if (set) item("Clear reminder", danger = true) { s.dismiss(); run("reminder", dev.kore.link.node.Control.reminder(chatId, null)) }
+        }
+    }
 
-    /** Kore's tiers, lowest first, as the Mac offers them (never `full`). */
     private fun arsenalTiers(): List<String> =
         snapshot?.obj("mac")?.strs("arsenalTiers")?.filter { it in dev.kore.link.node.Control.ARSENAL_TIERS }?.takeIf { it.isNotEmpty() }
             ?: dev.kore.link.node.Control.ARSENAL_TIERS
 
-    /**
-     * Raising (a mode, or an Arsenal tier as `arsenal.<tier>`): one line saying what it lets the
-     * chat do, then the fingerprint, signed over this link's binding and the node's nonce.
-     */
     private fun raisePrompt(label: String, modeId: String) {
         lateinit var s: Sheet
         s = Sheet(activity, KS.danger).show {
@@ -1142,7 +1050,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
     }
 
-    /** Frame 1's third phone: the auto-compact point (the Mac's notches), then Compact with optional words. */
     private fun compactSheet() {
         var words = ""
         lateinit var s: Sheet
@@ -1182,7 +1089,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         scheduleDraft()
     }
 
-    /** From the transcript: rescue actions, fork. */
     fun rescue(action: String, turnId: String? = null) {
         val C = dev.kore.link.node.Control
         when (action) {
@@ -1199,13 +1105,8 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         run("fork", dev.kore.link.node.Control.fork(chatId, entryId, after))
     }
 
-    /** Whether a turn runs now: going back waits for it to stop (the Mac's rule). */
     val turnRunning: Boolean get() = running
 
-    /**
-     * "Roll back to here", the Mac's rollback: asks first (what follows leaves the chat; files stay
-     * as they are), never under a running turn.
-     */
     fun revert(entryId: String, after: Boolean) {
         if (running) return quiet("Stop the turn first, then roll back.")
         lateinit var s: Sheet
@@ -1218,13 +1119,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
     }
 
-    // Cards
-
-    /**
-     * The need-you card (spec §5): "Needs you" over its title (Headline). A permission shows what it
-     * runs in a mono block (the owner never allows without seeing it), then Deny and Allow. Questions
-     * are [showQuestions]'.
-     */
     private fun showCard(card: JsonObject?) {
         sheet.removeAllViews()
         cardHead.removeAllViews()
@@ -1245,7 +1139,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(activity.point(Tone.warn, 6))
-            // The tool or ask it comes from ("Bash") follows the overline, quiet.
             val from = card.str("title")?.takeIf { card.str("detail")?.isNotBlank() == true }
             addView(activity.label(if (from != null) "Needs you · $from" else "Needs you").apply {
                 type(Type.Caption)
@@ -1254,15 +1147,12 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
                 setPadding(dp(6), 0, 0, 0)
             })
         }, lp())
-        // Its headline is what it asks ("Run a command?"), the Mac's detail, else its title.
         val title = card.str("detail")?.takeIf { it.isNotBlank() }?.let { if (card.str("kind") == "permission" && !it.endsWith("?")) "$it?" else it }
             ?: card.str("title") ?: "Needs you"
         sheet.addView(activity.label(title).apply { type(Type.Headline); setTextColor(Tone.text) }, lp(6))
         val permission = card.str("kind") == "permission"
         val body = card.str("body")?.takeIf { it.isNotBlank() && it != title }
         body?.let {
-            // Whole: the card scrolls, and nothing is allowed or approved unread. A plan reads as
-            // the Mac shows it (its headings, lists and code), a command as it runs.
             val whole = it.take(MAX_CARD_BODY)
             val shown = activity.label(if (permission) whole else Doc.render(Markdown.parse(whole)))
             if (permission) cardKeep = shown
@@ -1281,16 +1171,13 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             return
         }
         val shown = card.objs("actions").filter { a ->
-            // Only what the phone may do: the Mac refuses the rest anyway.
             val id = a.str("id")
             id != null && !a.bool("refused") && id != "allowAlways" && id != "approvePlanAcceptEdits"
         }
         if (shown.isEmpty()) return
         val row = cardButtons
-        // Primary last (at the thumb's side), as the spec's Deny · Allow.
         shown.sortedBy { if (it.str("style") == "primary") 1 else 0 }.forEachIndexed { i, a ->
             val id = a.str("id")!!
-            // Spec §5: Deny is secondary beside Allow, even where the Mac calls it destructive.
             val role = if (a.str("style") == "primary") Btn.Primary else Btn.Secondary
             row.addView(activity.button(a.str("label") ?: id, role) { answer(cardId, id, null) },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(10) })
@@ -1299,15 +1186,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         (row.layoutParams as LinearLayout.LayoutParams).topMargin = dp(if (permission) 14 else 12)
     }
 
-    /**
-     * The CLI's questions (phone-question-card.html), the Mac card's parts: a top line, "Needs you"
-     * with Skip at its right; tabs when there are several questions, one shown at a time in a body
-     * as tall as the tallest; each question in full, then its options as one group of rows (a
-     * radio or checkbox, the label on one line, the description in full, "Preview · hold to see
-     * it" where there's one), then "Type an answer". One single-choice question answers on a tap;
-     * otherwise Submit (Next while another is unanswered) sends every answer. A hold on an option
-     * shows it in a sheet without choosing it.
-     */
     private fun showQuestions(card: JsonObject, cardId: String, questions: List<JsonObject>) {
         questionCard = true
         val dp = activity::dp
@@ -1327,7 +1205,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         fun send() = answer(cardId, "submitAnswers", picks.answers(fields.mapValues { it.value.text.toString() }))
         fun refresh() = refreshers.forEach { it() }
 
-        // The top line: never scrolls, Skip at its right as quiet words.
         cardHead.visibility = View.VISIBLE
         cardHead.addView(LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1350,7 +1227,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
                 setOnClickListener { answer(cardId, skip.str("id")!!, null) }
             })
         })
-        // Tabs past the card's width scroll sideways (no fade); the shown one is brought in view.
         val strip = HorizontalScrollView(activity).apply { isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = false }
         if (tabs) strip.addView(LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1380,8 +1256,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         })
         if (tabs) cardHead.addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
 
-        // The questions, stacked in one frame: those not shown are invisible, not gone, so the
-        // body is as tall as the tallest and a tab change moves nothing.
         val pages = android.widget.FrameLayout(activity)
         questions.forEachIndexed { i, q ->
             val qid = qids[i]
@@ -1417,7 +1291,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
                 if (k > 0) group.addView(View(activity).apply { setBackgroundColor(Tone.hair) },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, dp(1) / 2)).apply { marginStart = dp(38) })
                 group.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                // Set only when it changes: a fill set again drops the press it's answering.
                 var was: Boolean? = null
                 fun lit(on: Boolean) {
                     if (was == on) return
@@ -1453,7 +1326,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
                             keys?.showSoftInput(field, 0)
                         }
                     }
-                    // The field shows only while it's the answer (its words are kept), so what's typed is what's sent.
                     refreshers += {
                         val on = qid in picks.other
                         lit(on)
@@ -1468,7 +1340,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
                         else { picks.pick(qid, r.label, multiple); refresh() }
                     }
                     row.setOnClickListener { choose() }
-                    // A hold reads the option in full, its preview too, without choosing it.
                     row.setOnLongClickListener { showOption(r, choose); true }
                     row.accessibilityDelegate = object : View.AccessibilityDelegate() {
                         override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
@@ -1486,8 +1357,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
         sheet.addView(pages, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        // The bottom line, right-aligned: Send for a typed answer to a tap-answered question, else
-        // Submit (Next while another question is unanswered), dim until a press would do something.
         if (canSubmit) {
             val go = activity.label("").apply {
                 type(Type.Body)
@@ -1502,7 +1371,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             refreshers += {
                 val footer = if (tap) QuestionLook.Footer("Send", null, live = !typed(qids[0]).isNullOrBlank())
                     else QuestionLook.footer(shown, answered())
-                // A tap-answered question shows its bottom line only while its typed answer is picked.
                 cardButtons.visibility = if (tap && qids[0] !in picks.other) View.GONE else View.VISIBLE
                 go.text = footer.label
                 go.contentDescription = footer.label
@@ -1521,7 +1389,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         refresh()
     }
 
-    /** An option read in full in a sheet: its label, description and preview; Choose picks it. */
     private fun showOption(row: QuestionLook.Row, choose: () -> Unit) {
         Sheet(activity).show {
             title(row.label, row.description?.takeIf { it.isNotBlank() })
@@ -1551,35 +1418,25 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
                 }
             } }
         }
-        // A plain tap answers (owner, 2026-11-14); the fingerprint is only for raises.
         go()
     }
 
     companion object {
-        /** A card's body past this is cut (a text view's own limit, far past any plan or command). */
         const val MAX_CARD_BODY = 100_000
-        /** The highest mode level a raise from the phone asks for (Auto); Bypass and Full access never. */
-        const val RAISE_CAP = 3
+        const val RAISE_CAP = 4
         const val PICK = 41
-        /** What a paste attaches rather than inserts: any file but plain text. */
         val PASTE_TYPES = arrayOf("image/*", "video/*", "audio/*", "application/*")
         const val CAMERA = 42
-        /** Kept photos' thumbnails, by [PendingFiles.Item.id]: a screen made again shows them at once. */
         private val thumbs = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
         private val noThumb: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-        /** Commands of KoreLink 1.2 sent from a chat; their results go to [controlResult]. */
+        const val DEVICE_AT_MAC = "Arsenal's Device is turned on at your Mac, with Touch ID."
         val CONTROL = setOf("mode", "plan", "model", "effort", "fast", "autoCompact", "compact", "rename", "close", "select", "fork",
-            "retry", "continue", "cancelContinue", "sendAtReset", "arsenal", "arsenalStop", "revert")
+            "retry", "continue", "cancelContinue", "sendAtReset", "arsenal", "arsenalStop", "revert", "draftFiles", "reminder")
     }
 
-    /**
-     * A scroll that grows with its content up to a cap, so a long card never pushes the composer
-     * away. Cut, it draws a hairline at each edge with more past it (never a fade).
-     */
     private class MaxHeightScroll(context: android.content.Context, private val max: (Int, () -> Int) -> Int) : ScrollView(context) {
         private val hair = android.graphics.Paint().apply { color = Tone.hair2; strokeWidth = maxOf(1f, context.resources.displayMetrics.density) }
 
-        /** [max] gets the height its parent offers (all of it when unbounded), and its content's whole height. */
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val room = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE / 2 else MeasureSpec.getSize(heightMeasureSpec)
             super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(max(room) { contentHeight(widthMeasureSpec) }, MeasureSpec.AT_MOST))
@@ -1602,11 +1459,6 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
     }
 }
 
-/**
- * Arsenal's tier colours, the Mac's (Theme.Arsenal, the owner 2026-12-04): Read (watch) #A3C3DC,
- * Window (own) #6AB1E7, Workspace (drive) #3C97DD, Device #4F6BED, Full #E1C08D. ARGB, for the
- * mark's tint and the chat's logo, spinner and ">_".
- */
 fun arsenalTint(tier: String?): Int = when (tier) {
     "watch" -> Tone.b200
     "own" -> Tone.b300
@@ -1616,18 +1468,10 @@ fun arsenalTint(tier: String?): Int = when (tier) {
     else -> Tone.accent
 }
 
-/**
- * The Roll back sheet's line (design spec §8), as this rollback does it: the chat goes back, and on a
- * prompt its text returns to the field. Files aren't touched by it, so the spec's files line never shows.
- */
 fun revertLine(prompt: Boolean): String =
     if (prompt) "The chat goes back to before this message. Its text returns to the field."
     else "The chat goes back to this answer; what came after it leaves."
 
-/**
- * A question row's pick, as the Mac's: a radio (one of) or a checkbox (any of), 16 dp, faint at
- * rest, accent and filled when picked.
- */
 private class PickGlyph(context: android.content.Context, private val multiple: Boolean) : View(context) {
     var on = false
         set(v) { if (field != v) { field = v; invalidate() } }

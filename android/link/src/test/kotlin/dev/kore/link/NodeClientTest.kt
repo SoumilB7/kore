@@ -38,18 +38,17 @@ class NodeClientTest {
     private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.content
     private fun JsonObject.cmd() = this["cmd"] as JsonObject
 
-    /** A node client whose dials are answered, in order, by [plan] (a link, or a failure). */
     private class Rig(
         scope: TestScope, plan: List<() -> Any>, signer: RaiseSigner? = null, device: dev.kore.link.trust.Device = mac(),
         logs: (() -> String)? = null, onLogsAsked: () -> Unit = {}, onRevoked: () -> Unit = {},
         records: (() -> List<dev.kore.link.trust.Device>)? = null,
         onKeyChanged: (java.util.UUID, Long) -> Unit = { _, _ -> },
+        onRecord: (dev.kore.link.trust.Device) -> Unit = {},
     ) {
         val clock = { scope.testScheduler.currentTime }
         val links = mutableListOf<FakeLink>()
         val dials = mutableListOf<Long>()
         val resumes = mutableListOf<dev.kore.link.node.NetResume?>()
-        /** What [NodeClient.resume] reported: (ms, how). */
         val heard = mutableListOf<Pair<Long, String>>()
         private val queue = ArrayDeque(plan)
         val client = NodeClient(device, scope.backgroundScope, NodeDialer { device, resume, enrolling ->
@@ -64,7 +63,8 @@ class NodeClientTest {
         }, clock = clock, raiseSigner = signer, machineRandom = object : kotlin.random.Random() {
             override fun nextBits(bitCount: Int) = 0
             override fun nextDouble() = 0.5
-        }, logs = logs, onLogsAsked = onLogsAsked, onRevoked = onRevoked, records = records, onKeyChanged = onKeyChanged, onResumed = { ms, how -> heard += ms to how })
+        }, logs = logs, onLogsAsked = onLogsAsked, onRevoked = onRevoked, records = records, onKeyChanged = onKeyChanged, onResumed = { ms, how -> heard += ms to how },
+            onRecord = onRecord)
     }
 
     private fun TestScope.link() = FakeLink(mac(), { testScheduler.currentTime })
@@ -104,7 +104,6 @@ class NodeClientTest {
         assertEquals(1, rig.dials.size)
     }
 
-    /** C28: the Mac's directory gives a waiting box a key it didn't have (its other node): dialled now. */
     @Test fun aRecordThatGainsANodeKeyDialsAnAwayBoxAtOnce() = runTest {
         val link = FakeLink(box(), { testScheduler.currentTime })
         val rig = Rig(this, listOf({ PeerOffline() }, { link }), device = box())
@@ -112,7 +111,6 @@ class NodeClientTest {
         runCurrent()
         assertEquals(NodeMachine.AwayWhy.OFFLINE, (rig.client.state.value as State.Away).why)
         advanceTimeBy(100)
-        // The same record again: nothing.
         rig.client.recordChanged(box())
         runCurrent()
         assertEquals(1, rig.dials.size)
@@ -122,7 +120,6 @@ class NodeClientTest {
         assertEquals(listOf(0L, 100L), rig.dials)
     }
 
-    /** Item 6: the tailnet's bus says a key came online; the box waiting on it dials now, others don't. */
     @Test fun aPeerComingOnlineOnTheBusWakesTheNodeThatWaitsForIt() = runTest {
         val link = FakeLink(box(), { testScheduler.currentTime })
         val rig = Rig(this, listOf({ PeerOffline() }, { link }), device = box())
@@ -133,7 +130,6 @@ class NodeClientTest {
         assertEquals(NodeMachine.AwayWhy.OFFLINE, (rig.client.state.value as State.Away).why)
         val net = FakeTailnet(Tailnet.RUNNING).apply {
             onlineNow = "nodekey:mac"
-            // Another node first (nothing), then the box's.
             peerSets.addAll(listOf("nodekey:mac,nodekey:other", "nodekey:box,nodekey:mac,nodekey:other"))
         }
         val watch = dev.kore.link.node.PeerWatch(net, backgroundScope, { listOf(rig.client, up.client) }, io = StandardTestDispatcher(testScheduler))
@@ -141,11 +137,9 @@ class NodeClientTest {
         runCurrent()
         assertEquals(State.Up, rig.client.state.value)
         assertEquals(2, rig.dials.size)
-        // The Mac was up all along: never dialled again.
         assertEquals(1, up.dials.size)
     }
 
-    /** A box that moved to a node no record holds (`mybox-kore`): the bus's new key, named after it, wakes it. */
     @Test fun aMovedBoxIsWokenByItsNewNodeByName() = runTest {
         val link = FakeLink(box(), { testScheduler.currentTime })
         val rig = Rig(this, listOf({ PeerOffline() }, { link }), device = box())
@@ -163,7 +157,6 @@ class NodeClientTest {
         assertEquals(State.Up, rig.client.state.value)
     }
 
-    /** Nothing waits: the watch never starts (no bus held). */
     @Test fun thePeerWatchRunsOnlyWhileANodeWaits() = runTest {
         val up = Rig(this, listOf({ link() }))
         up.client.start()
@@ -186,6 +179,24 @@ class NodeClientTest {
         assertEquals(1, rig.dials.size)
     }
 
+    @Test fun aWelcomeWithDeflateIsAnsweredAndTurnsItOn() = runTest {
+        for (caps in listOf(listOf("tx", "deflate"), listOf("tx"))) {
+            val link = link()
+            val rig = Rig(this, listOf({ link }))
+            rig.client.start()
+            runCurrent()
+            link.push(buildJsonObject {
+                put("t", "welcome"); put("caps", kotlinx.serialization.json.JsonArray(caps.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            })
+            runCurrent()
+            val said = link.sent.filter { it.s("t") == dev.kore.link.net.LinkZip.CAPS_TYPE }
+            assertEquals("$caps", if ("deflate" in caps) 1 else 0, said.size)
+            assertEquals("$caps", "deflate" in caps, link.deflated)
+            rig.client.stop()
+            runCurrent()
+        }
+    }
+
     @Test fun startDialsAndRoutesTheSnapshotAndDeltas() = runTest {
         val link = link()
         val rig = Rig(this, listOf({ link }))
@@ -205,7 +216,6 @@ class NodeClientTest {
         val away = Rig(this, listOf({ PeerOffline() }))
         away.client.start()
         runCurrent()
-        // Away: nothing asked, nothing queued (the next screen opening asks again).
         assertEquals(emptyList<String>(), away.client.askUsage(listOf("claude")))
         assertEquals(emptySet<String>(), away.client.queued.value)
         val link = link()
@@ -216,7 +226,6 @@ class NodeClientTest {
         val asked = link.sent.filter { it.s("t") == "cmd" }.map { it.cmd() }
         assertEquals(listOf("claude", "codex"), asked.map { it.s("provider") })
         assertEquals(setOf("account.usage"), asked.map { it.s("type") }.toSet())
-        // No login named: read-only, the node's own logins.
         assertTrue(asked.none { it.containsKey("login") })
         advanceTimeBy(59_000)
         assertEquals(emptyList<String>(), rig.client.askUsage(listOf("claude", "codex")))
@@ -244,16 +253,101 @@ class NodeClientTest {
         runCurrent()
         assertEquals(listOf(a, b), results.map { it.s("id") })
         assertEquals(emptySet<String>(), rig.client.queued.value)
-        // Offline is retried by backoff (1 s, 2 s, 4 s …), never left waiting with no timer.
         assertTrue(rig.dials.size in 3..8)
         val gaps = rig.dials.zipWithNext { x, y -> y - x }
         assertTrue(gaps.toString(), gaps.zipWithNext().all { (x, y) -> y >= x * 8 / 10 })
     }
 
+    @Test fun aBoxAwayQueuesMessagesADayAndRefusesLayoutAtOnce() = runTest {
+        val rig = Rig(this, listOf({ PeerOffline() }), device = box())
+        val results = mutableListOf<JsonObject>()
+        backgroundScope.launch { rig.client.results.collect { results += it } }
+        rig.client.start()
+        runCurrent()
+        assertTrue(rig.client.state.value is State.Away)
+        val message = rig.client.send("c1", "when you're back")
+        val moved = rig.client.command(dev.kore.link.node.Control.tabMove("w1", "chat:c1", 0))
+        val closed = rig.client.command(dev.kore.link.node.Control.close("c1"))
+        val stop = rig.client.stop("c1")
+        runCurrent()
+        assertEquals(listOf(moved, closed), results.map { it.s("id") })
+        assertTrue(results.all { it.s("code") == dev.kore.link.node.BoxAway.CODE && it.s("message")!!.contains("out of reach") })
+        assertEquals(setOf(message, stop), rig.client.queued.value)
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertEquals(setOf(message), rig.client.queued.value)
+        advanceTimeBy(dev.kore.link.node.BoxAway.QUEUE_MS - 32_000)
+        runCurrent()
+        assertEquals(setOf(message), rig.client.queued.value)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(emptySet<String>(), rig.client.queued.value)
+        assertEquals("expired", results.last { it.s("id") == message }.s("code"))
+    }
+
+    @Test fun aMacAwayKeepsItsThirtySeconds() = runTest {
+        val rig = Rig(this, listOf({ PeerOffline() }))
+        rig.client.start()
+        runCurrent()
+        val message = rig.client.send("c1", "hi")
+        val moved = rig.client.command(dev.kore.link.node.Control.tabMove("w1", "chat:c1", 0))
+        runCurrent()
+        assertEquals(setOf(message, moved), rig.client.queued.value)
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertEquals(emptySet<String>(), rig.client.queued.value)
+    }
+
+    private fun j(s: String) = kotlinx.serialization.json.Json.parseToJsonElement(s) as JsonObject
+    private fun FakeLink.acks() = cmds().filter { it.cmd().s("type") == "attn.ack" }.map { it.cmd().s("chatId") to it.cmd().s("seen") }
+
+    @Test fun aBoxChatShownAcksItsTurnEndsOnceAndOneSeenElsewhereGoes() = runTest {
+        val link = FakeLink(box(), { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ link }), device = box())
+        rig.client.start()
+        runCurrent()
+        assertEquals(State.Up, rig.client.state.value)
+        link.push(j("""{"t":"attn.state","aid":7,"open":[],"recent":[{"chatId":"c1","turnId":"t1","at":100}]}"""))
+        link.push(j("""{"t":"attn.event","aid":8,"op":"turn","turn":{"chatId":"c2","turnId":"t2","at":200}}"""))
+        link.push(j("""{"t":"attn.event","aid":9,"op":"turn","turn":{"chatId":"c3","turnId":"t3","at":300}}"""))
+        runCurrent()
+        assertEquals(emptyList<Pair<String?, String?>>(), link.acks())
+        rig.client.setPresence(true, "c1")
+        rig.client.setPresence(true, "c1")
+        runCurrent()
+        assertEquals(listOf("c1" to "7"), link.acks())
+        link.push(j("""{"t":"attn.event","aid":10,"op":"turn","turn":{"chatId":"c1","turnId":"t4","at":400}}"""))
+        runCurrent()
+        assertEquals(listOf("c1" to "7", "c1" to "10"), link.acks())
+        link.push(j("""{"t":"attn.event","aid":11,"op":"seen","key":"c2","turn":{"chatId":"c2","turnId":"t2","at":200}}"""))
+        link.push(j("""{"t":"attn.event","aid":12,"op":"seen","key":"c3","turn":{"chatId":"c3","turnId":"t0","at":250}}"""))
+        runCurrent()
+        rig.client.setPresence(true, "c2")
+        rig.client.setPresence(true, "c3")
+        runCurrent()
+        assertEquals(listOf("c1" to "7", "c1" to "10", "c3" to "9"), link.acks())
+        rig.client.setPresence(false)
+        link.push(j("""{"t":"attn.event","aid":13,"op":"turn","turn":{"chatId":"c3","turnId":"t5","at":500}}"""))
+        runCurrent()
+        assertEquals(3, link.acks().size)
+    }
+
+    @Test fun aMacsChatShownIsNeverAcked() = runTest {
+        val link = link()
+        val rig = Rig(this, listOf({ link }))
+        rig.client.start()
+        runCurrent()
+        rig.client.setPresence(true, "c1")
+        link.push(j("""{"t":"attn.event","aid":3,"op":"turn","turn":{"chatId":"c1","turnId":"t1","at":100}}"""))
+        runCurrent()
+        rig.client.setPresence(true, "c1")
+        runCurrent()
+        assertEquals(emptyList<Pair<String?, String?>>(), link.acks())
+    }
+
     @Test fun aCallThatTimedOutIsNeverSentWhenTheNodeComesBack() = runTest {
         val link = link()
         val clock = { testScheduler.currentTime }
-        // Away until 25 s, then the next dial reaches the node.
         val rig = Rig(this, List(40) { { if (clock() >= 25_000) link else PeerOffline() } })
         rig.client.start()
         runCurrent()
@@ -299,7 +393,6 @@ class NodeClientTest {
         second.push(buildJsonObject { put("t", "result"); put("id", asked.s("id")!!); put("ok", true) })
         runCurrent()
         assertEquals("true", answer.await().s("ok"))
-        // Answered: a later link asks nothing.
         assertEquals(1, first.cmds().size + second.cmds().size - 1)
     }
 
@@ -352,7 +445,6 @@ class NodeClientTest {
         advanceTimeBy(2_000)
         runCurrent()
         assertEquals("timeout", answer.await().s("code"))
-        // A link that's up the whole while waits for the answer however long the copy takes.
         val up = link()
         val steady = Rig(this, listOf({ up }))
         steady.client.start()
@@ -382,12 +474,13 @@ class NodeClientTest {
         assertEquals(emptySet<String>(), rig.client.queued.value)
     }
 
-    @Test fun openTranscriptsAreFollowedAgainOnTheNextLink() = runTest {
+    @Test fun theTranscriptOnScreenIsFollowedAgainOnTheNextLink() = runTest {
         val first = link()
         val second = link()
         val rig = Rig(this, listOf({ first }, { second }))
         rig.client.start()
         runCurrent()
+        rig.client.setPresence(true, "c1")
         rig.client.openTranscript("c1", 40)
         first.drop(null)
         advanceTimeBy(1_000)
@@ -397,7 +490,33 @@ class NodeClientTest {
         assertEquals("40", second.sent[1].s("last"))
     }
 
-    /** 0.3.12: a Mac's `bye revoked` is told once (the phone leaves KoreNet when no Mac keeps it); a box's isn't. */
+    @Test fun aNewLinkOpensOnlyTheChatOnScreenAndTheOthersWhenShown() = runTest {
+        val first = link()
+        val second = link()
+        val rig = Rig(this, listOf({ first }, { second }))
+        rig.client.start()
+        runCurrent()
+        val chats = (0 until 10).map { "chat-$it" }
+        for (c in chats) rig.client.openTranscript(c, 60)
+        rig.client.setPresence(true, "chat-0")
+        first.drop(null)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(State.Up, rig.client.state.value)
+        val opened = second.sent.filter { it.s("t") == "tx.open" }.map { it.s("chatId") }
+        val bytes = second.sent.sumOf { it.toString().toByteArray().size }
+        println("phone resume, 10 followed: ${opened.size} tx.open, $bytes B sent on the new link")
+        assertEquals(listOf("chat-0"), opened)
+        rig.client.setPresence(true, "chat-3")
+        rig.client.setPresence(true, "chat-3")
+        runCurrent()
+        assertEquals(listOf("chat-0", "chat-3"), second.sent.filter { it.s("t") == "tx.open" }.map { it.s("chatId") })
+        val before = second.sent.size
+        rig.client.setPresence(false)
+        runCurrent()
+        assertEquals(listOf("presence"), second.sent.drop(before).map { it.s("t") })
+    }
+
     @Test fun aMacsRevokeIsToldABoxsIsnt() = runTest {
         var told = 0
         val mac = link()
@@ -427,7 +546,6 @@ class NodeClientTest {
         assertEquals(1, rig.dials.size)
     }
 
-    /** Removed on the Mac, then Join again (same phone, new enroll, allowed): Up, not "removed". */
     @Test fun revokedThenAllowedAgainDialsAndIsUp() = runTest {
         val first = link()
         val second = link()
@@ -458,7 +576,6 @@ class NodeClientTest {
         rig.client.reconnectNow()
         rig.client.reconnectNow()
         runCurrent()
-        // One ping on stream 0, never a link command.
         assertEquals(1, dead.pings.size)
         assertEquals(listOf("presence"), dead.types())
         advanceTimeBy(4_999)
@@ -469,8 +586,6 @@ class NodeClientTest {
         assertEquals(2, rig.dials.size)
         assertEquals(State.Up, rig.client.state.value)
     }
-
-    // MARK: off screen and back (0.3.10: every app switch relinked)
 
     private fun snapshot(vararg chats: Pair<String, String>) = buildJsonObject {
         put("t", "snapshot"); put("rev", 3); put("windows", kotlinx.serialization.json.JsonArray(emptyList()))
@@ -487,7 +602,6 @@ class NodeClientTest {
         rig.client.setPresence(true, "c1")
         rig.client.resume()
         runCurrent()
-        // One ping, its pong at once: the same link, no dial, never Connecting.
         assertEquals(1, link.pings.size)
         assertEquals(1, rig.dials.size)
         assertTrue(!link.ended.isCompleted)
@@ -513,14 +627,12 @@ class NodeClientTest {
         runCurrent()
         assertEquals("abandoned", dead.ended.getCompleted())
         assertEquals(2, rig.dials.size)
-        // The new link resumes: the old link's ticket and the snapshot's rev.
         val resume = rig.resumes[1]!!
         assertArrayEquals(byteArrayOf(4, 2), resume.ticket)
         assertEquals("3", (resume.cursors["snapshot"] as JsonObject).s("rev"))
         assertEquals(State.Up, rig.client.state.value)
         assertEquals("new", rig.heard.single().second)
         assertTrue(rig.heard.single().first <= NodeClient.RESUME_PROBE_MS + 1)
-        // The snapshot the screen shows was never dropped.
         assertEquals("3", rig.client.snapshot.value!!.s("rev"))
     }
 
@@ -532,7 +644,6 @@ class NodeClientTest {
         runCurrent()
         first.push(snapshot("c1" to "idle"))
         runCurrent()
-        // Past the linger: the keeper stops the clients (a bye), the tailnet goes.
         rig.client.setPresence(false)
         advanceTimeBy(5 * 60_000)
         rig.client.stop()
@@ -540,8 +651,6 @@ class NodeClientTest {
         assertEquals(State.Idle, rig.client.state.value)
         assertTrue(first.ended.isCompleted)
         advanceTimeBy(5 * 60_000)
-        // Back: started with the tailnet, then the resume. One dial, with the cursors; the
-        // snapshot shown meanwhile is the one it had.
         rig.client.start()
         rig.client.post(NodeMachine.Event.Screen(true))
         rig.client.resume()
@@ -560,8 +669,6 @@ class NodeClientTest {
         runCurrent()
         rig.client.setPresence(false)
         advanceTimeBy(30_000)
-        // Wi-Fi to mobile data while in another app: the kept link is probed (5 s), dropped,
-        // dialled once; that dial fails and nothing dials again by the clock off screen.
         rig.client.reconnectNow()
         advanceTimeBy(NodeClient.PROBE_MS + 1)
         runCurrent()
@@ -571,7 +678,6 @@ class NodeClientTest {
         assertEquals(null, away.at)
         advanceTimeBy(10 * 60_000)
         assertEquals(2, rig.dials.size)
-        // Back on screen: dialled at once.
         rig.client.post(NodeMachine.Event.Screen(true))
         rig.client.resume()
         runCurrent()
@@ -587,15 +693,12 @@ class NodeClientTest {
         runCurrent()
         link.push(snapshot("c1" to "working", "c2" to "working"))
         runCurrent()
-        // Only chats open in a screen count.
         assertTrue(!rig.client.followsWork())
         rig.client.openTranscript("c1")
         assertTrue(rig.client.followsWork())
-        // Off screen no deltas come: the turn's end in the attention stream says it.
         link.push(buildJsonObject { put("t", "attn.event"); put("aid", 4); put("op", "turn"); put("turn", buildJsonObject { put("chatId", "c1") }) })
         runCurrent()
         assertTrue(!rig.client.followsWork())
-        // A later snapshot is the truth again.
         link.push(snapshot("c1" to "working"))
         runCurrent()
         assertTrue(rig.client.followsWork())
@@ -624,7 +727,6 @@ class NodeClientTest {
         })))
     }
 
-    /** A node that hands out [nonce] for `raise.chal` and records what it was asked. */
     private fun TestScope.raiseNode(nonce: ByteArray) = link().apply {
         respond = { m -> if (m.s("t") == "raise.chal") buildJsonObject { put("t", "raise.chal"); put("id", m.s("id")); put("nonce", Base64.getEncoder().encodeToString(nonce)) } else null }
     }
@@ -642,7 +744,6 @@ class NodeClientTest {
             ids += rig.client.answer("c1", "k1", action)
             runCurrent()
         }
-        // No fingerprint, no nonce asked for, nothing signed: the answer alone, over the card's digest.
         assertEquals(0, asked)
         assertEquals(0, link.sent.count { it.s("t") == "raise.chal" })
         val cmds = link.sent.filter { it.s("t") == "cmd" }
@@ -667,7 +768,6 @@ class NodeClientTest {
         runCurrent()
         val sent = link.sent.single { it.s("t") == "raise.key" }
         assertEquals(Base64.getEncoder().encodeToString(pub), sent.s("pub"))
-        // The owner takes a while; the answer is keyed raise.key:<id>.
         advanceTimeBy(90_000)
         assertTrue(!answer.isCompleted)
         link.push(buildJsonObject { put("t", "result"); put("id", "raise.key:" + sent.s("id")); put("ok", true) })
@@ -692,7 +792,6 @@ class NodeClientTest {
         link.push(buildJsonObject { put("t", "paused") })
         runCurrent()
         assertEquals(NodeMachine.AwayWhy.OFF, (rig.client.state.value as State.Away).why)
-        // The app opening, the peer coming online: the parked link is the way back, no dial.
         rig.client.post(NodeMachine.Event.Trigger)
         rig.client.post(NodeMachine.Event.PeerOnline)
         advanceTimeBy(600_000)
@@ -713,7 +812,6 @@ class NodeClientTest {
         assertEquals(State.Up, rig.client.state.value)
     }
 
-    /** A Mac's `device.rekey`, signed by [old] and [new] at [atS] (unix seconds). */
     private fun rekey(device: java.util.UUID, old: dev.kore.link.trust.SoftwareIdentity, new: dev.kore.link.trust.SoftwareIdentity, atS: Long): JsonObject {
         val h = dev.kore.link.trust.KeyHandover(device, old.publicKey, new.publicKey, atS)
         val b64 = { b: ByteArray -> Base64.getEncoder().encodeToString(b) }
@@ -727,7 +825,6 @@ class NodeClientTest {
         }
     }
 
-    /** RC1: the pinned Mac hands over to its new key; the phone keeps it, says ok, and dials straight back on `bye rekeyed`. */
     @Test fun aMacsKeyHandoverIsTakenAndTheLinkDialledAgain() = runTest {
         val old = dev.kore.link.trust.SoftwareIdentity.fresh()
         val new = dev.kore.link.trust.SoftwareIdentity.fresh()
@@ -742,18 +839,15 @@ class NodeClientTest {
         val answer = first.sent.single { it.s("t") == "device.rekey.result" }
         assertEquals("true", answer.s("ok"))
         assertArrayEquals(new.publicKey, rig.client.device.value.identityKey)
-        // Marked an enclave key, and when, for the phone's plain line (N5-3).
         assertEquals(true, rig.client.device.value.enclaveKey)
         assertEquals(testScheduler.currentTime, rig.client.device.value.keyChangedAt)
         assertEquals(1, rig.dials.size)
-        // The Mac kept it and ends the link: dialled straight back.
         first.drop("rekeyed")
         runCurrent()
         assertEquals(2, rig.dials.size)
         assertEquals(State.Up, rig.client.state.value)
     }
 
-    /** Refused (its clock 10 min off, or another device's key): the one line why, the key and link kept. */
     @Test fun aRefusedHandoverSaysWhyAndKeepsTheKey() = runTest {
         val old = dev.kore.link.trust.SoftwareIdentity.fresh()
         val new = dev.kore.link.trust.SoftwareIdentity.fresh()
@@ -776,7 +870,6 @@ class NodeClientTest {
         assertEquals(State.Up, rig.client.state.value)
     }
 
-    /** R1-N1: after its one handover a Mac's key never moves this way again: refused, the key kept. */
     @Test fun aSecondHandoverIsRefused() = runTest {
         val enclave = dev.kore.link.trust.SoftwareIdentity.fresh()
         val pinned = mac().copy(identityKey = enclave.publicKey, enclaveKey = true)
@@ -792,7 +885,6 @@ class NodeClientTest {
         assertArrayEquals(enclave.publicKey, rig.client.device.value.identityKey)
     }
 
-    /** A box's word that a Mac's key changed there reaches the phone's book (its row's line). */
     @Test fun aBoxsWordOfAKeyChangeIsKept() = runTest {
         val heard = mutableListOf<Pair<java.util.UUID, Long>>()
         val boxed = box()
@@ -806,7 +898,37 @@ class NodeClientTest {
         assertEquals(listOf(mac to 1_800_000_000_000L), heard)
     }
 
-    /** A service's ask for [machine], as a box or Mac sends it. */
+    @Test fun aBoxSaysTheNameTheOwnerGaveItAndThePhoneKeepsIt() = runTest {
+        val fixture = Fixtures.json("box-named.json")
+        val kept = mutableListOf<String>()
+        val boxed = box()
+        val first = FakeLink(boxed, { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ first }), device = boxed, onRecord = { kept += it.name })
+        rig.client.start()
+        runCurrent()
+        first.push(fixture["older"] as JsonObject)
+        runCurrent()
+        assertEquals("mybox", rig.client.name)
+        assertEquals(emptyList<String>(), kept)
+        first.push(fixture["welcome"] as JsonObject)
+        runCurrent()
+        assertEquals("build box", rig.client.name)
+        first.push(fixture["told"] as JsonObject)
+        (fixture["refused"] as kotlinx.serialization.json.JsonArray).forEach { first.push(it as JsonObject) }
+        runCurrent()
+        assertEquals("lab box", rig.client.name)
+        assertEquals("lab box", rig.client.device.value.name)
+        assertEquals(listOf("build box", "lab box"), kept)
+        val macLink = link()
+        val onMac = Rig(this, listOf({ macLink }), onRecord = { kept += it.name })
+        onMac.client.start()
+        runCurrent()
+        macLink.push(fixture["told"] as JsonObject)
+        runCurrent()
+        assertEquals("MacBook", onMac.client.device.value.name)
+        assertEquals(2, kept.size)
+    }
+
     private fun serviceAsk(id: String, machine: java.util.UUID, name: String = "watcher") = buildJsonObject {
         put("t", "service.ask"); put("id", id); put("machineName", "mybox"); put("replaces", false)
         put("approval", buildJsonObject {
@@ -815,11 +937,6 @@ class NodeClientTest {
         })
     }
 
-    /**
-     * A box's service asking the owner: its card waits here; Allow signs the approval, `by` this
-     * phone, with kore_raise and answers on that link; a box's word that it's over (answered on the
-     * Mac) closes it; one for another machine is answered no at once.
-     */
     @Test fun aServiceAskIsAllowedWithTheFingerprintOrClosesWhenOver() = runTest {
         val key = dev.kore.link.trust.SoftwareIdentity.fresh()
         val me = java.util.UUID.randomUUID()
@@ -836,7 +953,6 @@ class NodeClientTest {
         val refused = first.sent.single { it.s("t") == "service.answer" }
         assertEquals("x", refused.s("id"))
         assertEquals(null, refused["by"])
-        // Allow: signed by this phone's fingerprint key, over the approval with `by` set.
         val ask = rig.client.serviceAsks.value[0]
         assertEquals(null, rig.client.allowService(ask, me))
         val answer = first.sent.single { it.s("t") == "service.answer" && it.s("id") == "s1" }
@@ -844,7 +960,6 @@ class NodeClientTest {
         val signed = ask.approval.copy(by = me)
         assertTrue(signed.verify(Base64.getDecoder().decode(answer.s("signature")), key.publicKey))
         assertEquals(listOf("s2"), rig.client.serviceAsks.value.map { it.id })
-        // Answered on the Mac: the box says it's over; a late Allow sends nothing.
         val other = rig.client.serviceAsks.value[0]
         first.push(buildJsonObject { put("t", "service.answer"); put("id", "s2") })
         runCurrent()
@@ -853,7 +968,6 @@ class NodeClientTest {
         assertEquals(2, first.sent.count { it.s("t") == "service.answer" })
     }
 
-    /** Deny (the default) answers without `by`; no fingerprint sends nothing and keeps the card; the link going takes the cards. */
     @Test fun aServiceDeniedOrWithoutAFingerprint() = runTest {
         val boxed = box()
         val first = FakeLink(boxed, { testScheduler.currentTime })
@@ -877,7 +991,6 @@ class NodeClientTest {
         assertTrue(rig.client.serviceAsks.value.isEmpty())
     }
 
-    /** Only a Mac moves its own key here: a box's handover is never taken. */
     @Test fun aBoxsHandoverIsIgnored() = runTest {
         val old = dev.kore.link.trust.SoftwareIdentity.fresh()
         val boxed = box().copy(identityKey = old.publicKey)
@@ -983,7 +1096,6 @@ class NodeClientTest {
         assertEquals("{\"t\":\"blob.put.end\",\"uploadId\":\"u1\"}", frames[3])
     }
 
-    /** 1.13: a Mac asks for the phone's log: pieces from the one read of its first ask, said once on screen. */
     @Test fun aLogAskIsAnsweredInPiecesFromOneRead() = runTest {
         val link = link()
         var reads = 0

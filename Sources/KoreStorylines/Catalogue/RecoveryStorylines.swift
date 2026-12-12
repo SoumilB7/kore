@@ -1,8 +1,6 @@
 import KoreCore
 import KoreUI
 
-/// Closed tabs return in reverse close order, with the exact unsent composer text. Opening
-/// a closed session from history first makes Reopen focus that tab rather than duplicate it.
 final class RecoverClosedDrafts: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Saved reply.")]) }
@@ -44,8 +42,6 @@ final class RecoverClosedDrafts: ChatStoryline {
             WaitForFocus(.id(StoryID.Composer.field)), Self.draft(Self.thirdDraft),
             Self.nothingSent,
             Snapshot("recovered-unsent-draft"),
-            // Close the saved session, then open it through History before Reopen consumes
-            // its stack entry: the existing session must be selected, never duplicated.
             Do("Select the second session again") { $0.app.workspace?.storySelect(tabAt: 1) },
             Command(.closeTab),
             Do("Open the same closed session through history") { story in
@@ -107,9 +103,6 @@ private struct RecoverClosedTab: Step {
     var session: String?
 }
 
-/// The composer is shared across chat tabs. A model switch can precede its next AppKit
-/// update while the previous chat's text view still owns focus: wait for its bound value,
-/// then click the mounted field before sending real input.
 private struct FocusActiveRecoveryComposer: Step {
     var label: String { "Focus the active chat's mounted composer" }
     @MainActor func run(_ story: StoryContext) async throws {

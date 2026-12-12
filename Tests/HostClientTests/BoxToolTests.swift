@@ -5,9 +5,6 @@ import LinkProtocol
 import src
 import Testing
 
-/// Link 1.6 on the Mac's side of the link: a message carries the chat's Arsenal tier and the note
-/// owed, and a box chat's tool call is answered on the link it came on, by whatever Kore installed
-/// (the agent channel), and only on a full grant's link.
 @MainActor
 @Suite(.serialized)
 struct BoxToolTests {
@@ -48,7 +45,6 @@ struct BoxToolTests {
         #expect(answer["id"] as? String == "a1" && answer["ok"] as? Bool == true && answer["text"] as? String == "{\"chats\":[]}")
         #expect(asked == [BoxToolCall(id: "a1", chatId: "c1", tool: "kore_list_chats", args: .object(["chat": .string(".")]))])
 
-        // Nothing installed: refused, never left waiting.
         HostConnection.toolCalls = nil
         host.send(json: ["t": "agent.call", "id": "a2", "chatId": "c1", "tool": "kore_list_chats"])
         let refused = try #require(await host.next("agent.result"))
@@ -86,7 +82,6 @@ struct BoxToolTests {
         host.send(json: ["t": "result", "id": call["id"] ?? "", "ok": true, "value": ["bool": true]])
         _ = try await first
 
-        // The note goes once; off says no tier.
         tier = nil
         async let second = backend.send("again", files: [], queued: nil, id: "m2")
         let next = try #require(await host.next("chat.call"))

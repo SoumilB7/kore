@@ -8,8 +8,6 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// A client on the link's socket, as a companion would be: blocking reads with a timeout, on a
-/// thread of its own.
 final class TestClient: @unchecked Sendable {
     let fd: Int32
     private var buffer = Data()
@@ -42,11 +40,9 @@ final class TestClient: @unchecked Sendable {
 
     func sendRaw(_ data: Data) { _ = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } }
 
-    /// The next message, or nil when the socket closed or nothing came within the timeout.
     func next() -> LinkMessage? {
         while true {
             if let frames = try? LinkFrame.take(&buffer, max: LinkFrame.outboundMax), let first = frames.first {
-                // Put back what came after it.
                 var rest = Data()
                 for frame in frames.dropFirst() { rest.append(LinkFrame.frame(frame)) }
                 buffer = rest + buffer
@@ -59,7 +55,6 @@ final class TestClient: @unchecked Sendable {
         }
     }
 
-    /// Messages until one matches, or nil.
     func next(where match: (LinkMessage) -> Bool) -> LinkMessage? {
         while let message = next() {
             if match(message) { return message }
@@ -67,7 +62,6 @@ final class TestClient: @unchecked Sendable {
         return nil
     }
 
-    /// The socket closed (a read returns 0).
     func closedByPeer() -> Bool {
         while let _ = next() {}
         var byte: UInt8 = 0
@@ -77,7 +71,6 @@ final class TestClient: @unchecked Sendable {
     func close() { Darwin.close(fd) }
 }
 
-/// Runs blocking client work off the main actor, so the host can answer.
 func off<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
     await Task.detached { work() }.value
 }
@@ -95,7 +88,6 @@ struct LinkHostTests {
         return try LinkHost.wake(name: "Test companion", requirement: pinned, directory: directory())
     }
 
-    /// Connects and proves itself; returns the client and the welcome.
     static func link(_ host: LinkHost, commands: [LinkMessage.CompanionCommand]? = nil) async throws -> (TestClient, LinkMessage.Welcome) {
         let path = host.socketPath
         let secret = host.secret
@@ -221,8 +213,6 @@ struct LinkHostTests {
         defer { LinkRun.current?.revoke() }
         let (client, _) = try await Self.link(host)
         defer { client.close() }
-        // Kore keeps reading (and dropping) the flood while its bye goes, so a client still
-        // writing gets it, then the link's end.
         let (limited, bye, ended): (Bool, LinkMessage?, Bool) = await off {
             for i in 0..<400 { client.send(.cmd(id: "\(i)", .stop(chatId: "x"))) }
             var limited = false
@@ -263,7 +253,6 @@ struct LinkHostTests {
         let path = host.socketPath
         let (client, _) = try await Self.link(host)
         defer { client.close() }
-        // Disconnect in Kore: the connection and the run's allowance both end.
         try #require(LinkRun.current).revoke()
         let bye = await off { client.next(where: { if case .bye = $0 { true } else { false } }) }
         #expect(bye == .bye(.disconnected))
@@ -290,7 +279,6 @@ struct LinkHostTests {
         let (client, _) = try await Self.link(host)
         client.close()
         for _ in 0..<50 where LinkHost.current != nil { try await Task.sleep(for: .milliseconds(20)) }
-        // Allowed but not connected: no socket, no taps, no tick, no mark.
         #expect(LinkHost.current == nil)
         #expect(LinkRun.current != nil)
         #expect(!FileManager.default.fileExists(atPath: path))
@@ -325,7 +313,6 @@ struct LinkHostTests {
         #expect(!FileManager.default.fileExists(atPath: path))
     }
 
-    /// The allowed companion's re-ring proof, now.
     static func proof(_ run: LinkRun, at ts: Int = Int(Date().timeIntervalSince1970)) -> (String, Int) {
         (LinkProof.ringProof(runSecret: run.runSecret, epoch: LinkRun.epoch, ts: ts), ts)
     }
@@ -409,7 +396,6 @@ struct LinkHostTests {
         LinkHost.current?.end(.disconnected)
         let run = try #require(LinkRun.current)
         let (proof, ts) = Self.proof(run)
-        // The proof is right, but this process isn't what was pinned.
         #expect(LinkDoorbell.rering(token: token, proof: proof, ts: ts, directory: Self.directory()) == nil)
     }
 
@@ -428,7 +414,6 @@ struct LinkHostTests {
         LinkTaps.slashChosen?(LinkRun.commandPrefix + "x")
         let told = await off { client.next(where: { if case .command = $0 { true } else { false } }) }
         #expect(told == .command(id: "x"))
-        // An id it didn't offer is never sent.
         LinkTaps.slashChosen?(LinkRun.commandPrefix + "c8")
         #expect(await off { client.next(where: { if case .command = $0 { true } else { false } }) } == nil)
     }
@@ -458,8 +443,6 @@ struct LinkHostTests {
     }
 }
 
-/// The doorbell's Apple Event, built here with this process's own audit token: who rang is read
-/// from the event's sender attribute, and the immediate answers fill the reply.
 extension LinkHostTests {
     static func ownToken() -> Data? {
         var token = audit_token_t()

@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A chat is at work whatever started its turn: each CLI's output in a turn Kore saw no start
-/// of opens one, and the CLI's end of it closes it.
 @MainActor
 @Suite("Turn origins")
 struct TurnOriginsTests {

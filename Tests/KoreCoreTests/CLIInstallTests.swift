@@ -3,12 +3,8 @@ import Testing
 
 @testable import KoreCore
 
-/// Finding the claude and codex CLIs in the fixed list of places, and installing them: the ways a
-/// Mac has, the installer's stages and its failure's one reason. Nothing here touches the real
-/// installs: a temp HOME stands in for the Mac, and a script for the installer.
 @Suite("CLI lookup and install", .serialized)
 struct CLIInstallTests {
-    /// A temp HOME with `files` (relative paths) as executables answering `--version`.
     private func mac(_ files: [String]) throws -> URL {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("cli-home-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -89,7 +85,6 @@ struct CLIInstallTests {
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(
             at: bin.appendingPathComponent("claude"), withDestinationURL: home.appendingPathComponent(".local/share/claude/versions/2.1.0"))
-        // The desktop app's `Claude` isn't `claude` on a volume that ignores case.
         #expect(found("claude", in: home) == ["local-bin:.local/bin/claude"])
         #expect(found("git", in: home).isEmpty)
     }
@@ -107,7 +102,6 @@ struct CLIInstallTests {
     func versionCheck() async throws {
         let home = try mac([".local/share/claude/versions/2.0.1"])
         defer { try? FileManager.default.removeItem(at: home) }
-        // A broken binary first: it exits 1 to --version.
         let broken = home.appendingPathComponent(".local/bin/claude")
         try FileManager.default.createDirectory(at: broken.deletingLastPathComponent(), withIntermediateDirectories: true)
         try "#!/bin/sh\nexit 1\n".write(to: broken, atomically: true, encoding: .utf8)
@@ -120,7 +114,6 @@ struct CLIInstallTests {
 
     @Test("a CLI mid-update is found once it answers again, without a restart")
     func midUpdate() async throws {
-        // npm's link in place, its native binary not unpacked yet: --version fails.
         let home = try mac([])
         defer { try? FileManager.default.removeItem(at: home) }
         let codex = home.appendingPathComponent(".npm-global/bin/codex")
@@ -130,7 +123,6 @@ struct CLIInstallTests {
         CLIExecutable.look(in: places(home))
         defer { CLIExecutable.look(in: nil) }
         #expect(await CLIExecutable.located("codex") == nil)
-        // The update lands: the same path answers, and a long-running kore-host finds it now.
         try "#!/bin/sh\necho codex-cli 0.171.0\n".write(to: codex, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: codex.path)
         #expect(await CLIExecutable.located("codex")?.path == codex.path)
@@ -178,7 +170,6 @@ struct CLIInstallTests {
         #expect(progress.stage == .verifying && progress.fraction > half)
         progress = CLIInstaller.progress(after: "Installing to ~/.local/bin", progress)
         #expect(progress.text == "Installing")
-        // Never back: a later "download" word doesn't undo it.
         progress = CLIInstaller.progress(after: "downloaded", progress)
         #expect(progress.stage == .installing)
         #expect(CLIInstaller.progress(after: "######  62.5%", CLIInstaller.Progress()).percent == 0.625)
@@ -217,7 +208,6 @@ struct CLIInstallTests {
         defer { CLIInstaller.standIn.value = nil }
         let running = Locked(false)
         let run = Task { try await CLIInstaller.install("claude", method: .official) { _ in running.set(true) } }
-        // Cancelled once it runs (its first line in), not before it starts.
         while !running.value { try await Task.sleep(for: .milliseconds(20)) }
         let started = ContinuousClock.now
         run.cancel()

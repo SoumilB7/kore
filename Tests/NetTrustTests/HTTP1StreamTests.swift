@@ -2,9 +2,6 @@ import Foundation
 import Testing
 @testable import Tailnet
 
-/// The IPN bus is one long chunked response read line by line. Reading more moves the unread
-/// bytes to the front once 64 KiB are behind the reader; a chunk-size line split across that
-/// move must still be found (it once read past the buffer's end and trapped).
 @Suite("http1 stream")
 struct HTTP1StreamTests {
     @Test(arguments: [1, 7, 333, 699, 700, 1021, 1499, 4093, 8191])

@@ -1,8 +1,6 @@
 import Foundation
 @testable import KoreHost
 
-/// Boxes made in tests: each its own model lists (two daemons in one process share
-/// `ModelCatalog` otherwise), and a `gh` that's never this Mac's own (`FakeGh`).
 extension HostDaemon {
     @MainActor static func forTest(paths: HostPaths) -> HostDaemon {
         let host = HostDaemon(paths: paths)
@@ -12,8 +10,6 @@ extension HostDaemon {
     }
 }
 
-/// A `gh` that says "not signed in" and notes each call: a test box never runs the real one
-/// (it reads this Mac's GitHub login, over the network).
 enum FakeGh {
     static let folder: URL = {
         let folder = URL(fileURLWithPath: "/tmp/kore-fake-gh-\(getpid())", isDirectory: true)
@@ -25,10 +21,8 @@ enum FakeGh {
         return folder
     }()
 
-    /// `PATH` with the fake first.
     static func path(_ path: String?) -> String { folder.path + ":" + (path ?? "/usr/bin:/bin") }
 
-    /// Each call the fake took, as its arguments.
     static var calls: [String] {
         ((try? String(contentsOf: folder.appendingPathComponent("calls"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }

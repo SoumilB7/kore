@@ -26,7 +26,6 @@ struct PinchZoomTests {
         var writes: [CGFloat] = []
         let zoom = Zoom(saved: 1, persist: { writes.append($0) })
         let pinch = PinchZoom(zoom: zoom)
-        // Neither the shared keyboard model nor the actual text may change.
         let frame = text.frame, bounds = text.bounds, font = text.font
         let selection = NSRange(location: 10, length: 7)
         text.setSelectedRange(selection)
@@ -135,7 +134,6 @@ struct PinchZoomTests {
         #expect(scroll.magnification == 3)
         #expect(pinch.receive(-100, phase: .began, at: point))
         #expect(pinch.receive(0, phase: .ended, at: point))
-        // Pinching out stops at the page's own size: never below what ⌘+ / ⌘− set.
         #expect(scroll.magnification == 1 && zoom.scale == 1 && zoom.commits == 0)
     }
 
@@ -160,9 +158,6 @@ struct PinchZoomTests {
         #expect(!PinchZoom.isAdjusting(scroll) && scroll.magnification == 1 && writes == 1)
     }
 
-    /// A pinch ended early (a key, a click) leaves its gesture going: the rest of its samples
-    /// are still the pinch's, swallowed, and none reaches AppKit's own magnification. The next
-    /// pinch is a pinch again.
     @Test func aGestureEndedEarlyKeepsItsLastSamples() {
         let (window, scroll, _, point) = editor()
         let pinch = PinchZoom()
@@ -174,7 +169,6 @@ struct PinchZoomTests {
         #expect(pinch.receive(0.1, phase: .changed, at: point))
         #expect(pinch.receive(0, phase: .ended, at: point))
         #expect(scroll.magnification == 1)
-        // That gesture is over: an unphased sample after it isn't Kore's.
         #expect(!pinch.receive(0.1, phase: [], at: point))
         #expect(pinch.receive(0.2, phase: .began, at: point))
         #expect(scroll.magnification > 1)
@@ -267,8 +261,6 @@ struct PinchZoomTests {
     }
 
 
-    /// Back at its natural size, a page keeps no place of its own: its tab comes back where its
-    /// transcript put it (the end moved on while it was out of sight), and nothing scrolls sideways.
     @Test func aPageBackAtItsSizeKeepsNoPlaceAndNoSidewaysScroll() {
         let (window, scroll, _, point) = editor()
         let elasticity = scroll.horizontalScrollElasticity
@@ -285,20 +277,15 @@ struct PinchZoomTests {
         pinch.completeLayout()
         #expect(scroll.magnification == 1 && scroll.horizontalScrollElasticity == elasticity && abs(scroll.contentView.bounds.minX) < 0.001)
         pinch.setActiveTab(second, openTabs: [first, second])
-        // The tab's own view moves on meanwhile (a reply came, followed to its end).
         scroll.contentView.scroll(to: CGPoint(x: 0, y: 1200))
         pinch.setActiveTab(first, openTabs: [first, second])
         pinch.completeLayout()
         #expect(scroll.magnification == 1 && abs(scroll.contentView.bounds.minY - 1200) < 0.001)
     }
 
-    /// A page wider than its view keeps the sideways place its own scroll gave it when a pinch
-    /// ends with nothing magnified (owner, 0.3.10: "I cannot scroll to the right and keep it
-    /// there"), and text starting left of 0 under a gutter keeps its left edge.
     @Test(arguments: [(inset: CGFloat(0), x: CGFloat(200)), (inset: 50, x: 200), (inset: 50, x: -50)])
     func aWidePagesOwnSidewaysScrollStays(inset: CGFloat, x: CGFloat) {
         let (window, scroll, text, point) = editor()
-        // Unwrapped, as the editor is with wrap off: as wide as its longest line.
         text.isHorizontallyResizable = true
         text.textContainer?.widthTracksTextView = false
         text.textContainer?.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
@@ -307,7 +294,6 @@ struct PinchZoomTests {
         if let container = text.textContainer { text.layoutManager?.ensureLayout(for: container) }
         text.sizeToFit()
         if inset > 0 {
-            // The editor's line-number gutter: a ruler the text runs under.
             let ruler = NSRulerView(scrollView: scroll, orientation: .verticalRuler)
             ruler.ruleThickness = inset
             scroll.verticalRulerView = ruler
@@ -325,7 +311,6 @@ struct PinchZoomTests {
         #expect(pinch.receive(0, phase: .ended, at: point))
         pinch.completeLayout()
         #expect(scroll.magnification == 1 && abs(scroll.contentView.bounds.minX - x) < 0.001, "x \(scroll.contentView.bounds.minX), page \(text.frame.width)")
-        // Pinched in and back out: the page's own scroll still holds it, within its bounds.
         #expect(pinch.receive(0.5, phase: .began, at: point))
         #expect(pinch.receive(0, phase: .ended, at: point))
         #expect(pinch.receive(-1, phase: .began, at: point))
@@ -335,8 +320,6 @@ struct PinchZoomTests {
         #expect(scroll.magnification == 1 && clip.constrainBoundsRect(clip.bounds).minX == clip.bounds.minX, "x \(clip.bounds.minX)")
     }
 
-    /// A page as wide as its view (wrapped text) comes back to its text's left edge after a pinch:
-    /// under the editor's gutter that's left of 0, so no text sits under the gutter.
     @Test func aWrappedPageUnderAGutterComesBackToItsTextsLeftEdge() {
         let (window, scroll, _, point) = editor()
         let ruler = NSRulerView(scrollView: scroll, orientation: .verticalRuler)
@@ -357,8 +340,6 @@ struct PinchZoomTests {
         #expect(left == -50 && scroll.magnification == 1 && abs(scroll.contentView.bounds.minX - left) < 0.001, "x \(scroll.contentView.bounds.minX)")
     }
 
-    /// Left magnified, a page comes back so, where it was; at the natural size meanwhile it's drawn
-    /// from its left edge. Other content in its place starts at the natural size.
     @Test func aPageLeftMagnifiedComesBackOnlyToItsOwnContent() {
         let (window, scroll, _, point) = editor()
         let pinch = PinchZoom(zoom: Zoom(saved: 1, persist: { _ in }))

@@ -4,11 +4,8 @@ import Testing
 
 @testable import KoreUI
 
-/// The text tokens keep WCAG contrast on the grounds they're drawn on, and the three steps of
-/// text stay apart.
 @Suite("Theme contrast")
 struct ThemeContrastTests {
-    /// sRGB components, laid over `ground` by their opacity.
     private static func rgb(_ color: Color, over ground: Color? = nil) -> [Double] {
         let c = NSColor(color).usingColorSpace(.sRGB) ?? .black
         let top = [c.redComponent, c.greenComponent, c.blueComponent].map(Double.init)

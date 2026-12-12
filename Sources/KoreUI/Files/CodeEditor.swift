@@ -2,9 +2,6 @@ import AppKit
 import KoreCore
 import SwiftUI
 
-/// The editor for one open file: an NSTextView (TextKit 1, laid out only where it's seen) with
-/// a line-number gutter, the caret's line, syntax colour for what's on screen, and the
-/// editing keys people bring from VS Code. Owned by the document, so it survives tab switches.
 @MainActor
 final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate {
     unowned let document: FileDocument
@@ -13,32 +10,20 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
     let gutter: GutterView
     let lines = LineIndex()
     private(set) var colorer: SyntaxColorer
-    /// `.env` values show as bullets (`SecretMask`) but on these lines: the caret's while the
-    /// editor has the keys, and the pointer's.
     var secretCaretLine: Int?
     var secretHoverLine: Int?
     private var zoom: CGFloat = 0
     private var wraps: Bool?
     private var colored: ClosedRange<Int>?
     private var flash: Task<Void, Never>?
-    /// ⌃G: opens go-to-line (quick open's line mode).
     var onGoToLine: () -> Void = {}
-    /// Each file keeps its own undo history, as in VS Code (not the window's).
     let undo = UndoManager()
     let find = FindModel()
-    /// The text against git `HEAD`, for the gutter's bars. Worked out off the main thread at
-    /// load, save and a reload from disk, and once typing stops; between those, edits move the
-    /// marks by the lines they add or remove.
     private(set) var changes = LineChanges()
     private var diffing: Task<Void, Never>?
-    /// Bumped by each edit: a diff started before one is stale.
     private var editCount = 0
-    /// The peek of one change's old text, under its line.
     private var peek: (line: Int, view: NSView)?
-    /// Folded text, sorted: each from the end of a fold's first line to the end of its last
-    /// (that line's break stays, so the next line starts below). The text itself is untouched.
     var folds: [NSRange] = []
-    /// Where code can fold, worked out at idle.
     var regions = FoldRegions()
     var regionsPending: Task<Void, Never>?
 
@@ -68,7 +53,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         text.importsGraphics = false
         text.allowsUndo = true
         text.isAutomaticQuoteSubstitutionEnabled = false
-        // No Writing Tools / "Write with Siri" badge or inline predictions over Kore's own fields.
         text.writingToolsBehavior = .none
         text.inlinePredictionType = .no
         text.isAutomaticDashSubstitutionEnabled = false
@@ -80,8 +64,7 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         text.isAutomaticLinkDetectionEnabled = false
         text.isAutomaticDataDetectionEnabled = false
         text.usesFontPanel = false
-        // The ground comes from the SwiftUI view behind; a text view that paints its own
-        // keeps a second window-sized buffer.
+        // A text view that paints its own background keeps an extra window-sized backing buffer.
         text.drawsBackground = false
         text.insertionPointColor = NSColor(Theme.Editor.caret)
         text.isVerticallyResizable = true
@@ -90,10 +73,9 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         text.autoresizingMask = [.width]
         text.textContainerInset = NSSize(width: Size.Editor.textInsetLeading, height: Size.Editor.textInsetTop)
         text.delegate = self
-        // Folded text: no glyphs, and its line breaks don't break lines.
         text.layoutManager?.delegate = self
 
-        // Unclipped views get an overdraw layer the size of the scroll area (macOS 14+).
+        // Since macOS 14 views draw outside their bounds; unclipped ones get a scroll-area-sized overdraw layer.
         scrollView.clipsToBounds = true
         text.clipsToBounds = true
         gutter.clipsToBounds = true
@@ -103,8 +85,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.scrollerStyle = .overlay
-        // Only the text view paints the ground: a scroll view or clip view that draws gets
-        // a window-sized backing store of its own.
         scrollView.drawsBackground = false
         scrollView.contentView.drawsBackground = false
         scrollView.verticalRulerView = gutter
@@ -114,8 +94,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         NotificationCenter.default.addObserver(
             self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
     }
-
-    // MARK: - Settings from the view
 
     func setZoom(_ scale: CGFloat) {
         guard scale != zoom else { return }
@@ -179,14 +157,8 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         recolor(force: true)
     }
 
-    // MARK: - Text from the document
-
-    /// The document is replacing all its text: the storage's edit leaves the lines to
-    /// `textReplaced`.
     var replacingAll = false
 
-    /// The document replaced all its text (load); `starts`: its lines, worked out off the main
-    /// actor (`LineIndex.starts(of:)`), so a large file's aren't scanned here.
     func textReplaced(starts: [Int]? = nil) {
         closePeek()
         refreshChanges()
@@ -200,8 +172,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         textView.setSelectedRange(NSRange(location: 0, length: 0))
     }
 
-    /// The disk changed and there were no unsaved edits: replace the changed part, keep the
-    /// caret, and flash the new lines.
     func replaceFromDisk(_ range: NSRange, with text: String) {
         let selection = textView.selectedRange()
         let storage = document.storage
@@ -209,7 +179,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         storage.replaceCharacters(in: range, with: text)
         storage.setAttributes(baseAttributes, range: NSRange(location: range.location, length: (text as NSString).length))
         storage.endEditing()
-        // Our undo steps point at text that's gone.
         undo.removeAllActions()
         let delta = (text as NSString).length - range.length
         var caret = selection.location
@@ -239,7 +208,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
                     layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: safe)
                     return
                 }
-                // Ease-out to nothing.
                 let alpha = base.alphaComponent * pow(1 - progress, 2)
                 layout.addTemporaryAttribute(.backgroundColor, value: base.withAlphaComponent(alpha), forCharacterRange: safe)
                 try? await Task.sleep(for: .milliseconds(33))
@@ -247,15 +215,12 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         }
     }
 
-    // MARK: - Edits
-
     func textStorage(
         _ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange,
         changeInLength delta: Int
     ) {
         guard editedMask.contains(.editedCharacters) else { return }
         editCount &+= 1
-        // A whole replace: `textReplaced` sets its lines, once.
         if replacingAll { return }
         let before = lines.count
         lines.update(textStorage.string as NSString, edited: editedRange, delta: delta)
@@ -303,9 +268,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         textView.updateDecorations()
     }
 
-    // MARK: - Colour
-
-    /// Colours the lines on screen (and a screenful either side), from each line's starting state.
     func recolor(force: Bool = false) {
         guard let layout = textView.layoutManager, let container = textView.textContainer else { return }
         let storage = document.storage
@@ -323,9 +285,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         colorer.color(range, storage: storage, lines: lines, layout: layout)
     }
 
-    // MARK: - Moving around
-
-    /// Selects the document's pending place (a search hit) and scrolls it to the middle.
     func applyPendingPlace() {
         guard let place = document.pendingPlace, document.storage.length > 0 || place.line == 1 else { return }
         document.pendingPlace = nil
@@ -336,8 +295,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         let selection = NSRange(location: start, length: max(length, 0))
         textView.setSelectedRange(selection)
         if let layout = textView.layoutManager, let container = textView.textContainer {
-            // Centred vertically, as VS Code reveals a match; sideways only when the match is
-            // past the right edge (the clip's own left inset, under the gutter, stays).
             let glyphs = layout.glyphRange(forCharacterRange: selection, actualCharacterRange: nil)
             let box = layout.boundingRect(forGlyphRange: glyphs, in: container)
                 .offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
@@ -345,7 +302,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
             let visible = clip.bounds
             let left = gutter.textLeft
             let y = max(0, box.midY - visible.height / 2)
-            // Back to the left edge unless the match is past the right one.
             var x = left
             if box.maxX > left + visible.width { x = box.maxX - visible.width * 0.7 }
             clip.scroll(to: NSPoint(x: x, y: y))
@@ -363,16 +319,11 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         textView.window?.makeFirstResponder(textView)
     }
 
-    /// The caret was asked for before the text view was in a window (a file just opened, its
-    /// view not built yet): the text view takes it as it moves into one.
     private var focusPending = false
 
-    /// Puts the caret in the editor: now when its text view is in a window, else as it moves
-    /// into one.
     func focus() {
         guard let window = textView.window else {
             focusPending = true
-            // Or the file's preview, when that's what shows.
             document.rendering.focusPending = true
             return
         }
@@ -380,13 +331,11 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         window.makeFirstResponder(textView)
     }
 
-    /// Something else takes the keys before the text view is in a window: its ask is off.
     func dropPendingFocus() {
         focusPending = false
         document.rendering.focusPending = false
     }
 
-    /// The text view is in a window now: it takes the caret if that was asked for meanwhile.
     func movedToWindow() {
         guard focusPending, textView.window != nil else { return }
         document.rendering.focusPending = false
@@ -395,9 +344,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
 
     func gutterNeedsDisplay() { gutter.needsDisplay = true }
 
-    // MARK: - Changes against git HEAD
-
-    /// Diffs the text against `HEAD` once `delay` passes with no newer call (typing).
     func refreshChanges(after delay: Duration = .zero) {
         diffing?.cancel()
         guard document.isText, !document.readOnly else { return }
@@ -413,14 +359,12 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
             let edits = editCount
             let text = document.storage.string
             let result: LineChanges
-            // A box's file: its HEAD text from the box (`BoxGitStatus`); the diff runs here.
             let base = document.box != nil ? await BoxGitHook.base(of: document) : await GitBaseline.head(of: url)
             if let base {
                 result = await GitBaseline.changes(from: base, to: text)
             } else {
                 result = LineChanges()
             }
-            // Typed over meanwhile: the next pause diffs again.
             guard !Task.isCancelled, edits == editCount else { return }
             if result != changes {
                 changes = result
@@ -429,8 +373,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         }
     }
 
-    /// Opens (or, on the same line, closes) the old text of the change at 0-based `line`, under
-    /// that line, as VS Code's peek does.
     func togglePeek(at line: Int) {
         if peek?.line == line {
             closePeek()
@@ -440,7 +382,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         guard let hunk = changes.hunk(at: line), let layout = textView.layoutManager else { return }
         let change = FileChange(path: document.url.path, kind: .update, hunks: [hunk])
         let string = document.storage.string as NSString
-        // Under the change's last line (a deletion: under the line above where it was).
         let lastNew = hunk.lines.compactMap { $0.kind == .add ? $0.new : nil }.last.map { $0 - 1 } ?? max(line - 1, 0)
         let anchor = min(lastNew, lines.count - 1)
         let start = min(lines.start(of: anchor), max(string.length - 1, 0))
@@ -460,7 +401,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         peek = (line, host)
     }
 
-    /// Closes the peek; whether one was open.
     @discardableResult
     func closePeek() -> Bool {
         guard let open = peek else { return false }
@@ -470,7 +410,6 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
     }
 }
 
-/// One change's old and new lines (the phase 08 DiffView) in a bordered box, with a close ×.
 struct ChangePeek: View {
     let change: FileChange
     let folder: URL
@@ -487,10 +426,6 @@ struct ChangePeek: View {
     }
 }
 
-// MARK: - The view
-
-/// Hosts the document's editor; a fresh container each time, so a tab switch never pulls the
-/// editor out of a view that's still on screen.
 struct CodeEditorView: NSViewRepresentable {
     let document: FileDocument
     let zoom: CGFloat
@@ -499,7 +434,7 @@ struct CodeEditorView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
-        // Since macOS 14 views draw outside their bounds unless told not to.
+        // Since macOS 14 views draw outside their bounds unless clipsToBounds is set.
         container.clipsToBounds = true
         attach(document.editor.scrollView, to: container)
         return container
@@ -512,7 +447,6 @@ struct CodeEditorView: NSViewRepresentable {
         editor.setZoom(zoom)
         editor.setWrap(wrap)
         if document.pendingPlace != nil {
-            // After this layout pass, so the text is laid out to scroll to.
             DispatchQueue.main.async { editor.applyPendingPlace() }
         }
     }
@@ -534,11 +468,7 @@ struct CodeEditorView: NSViewRepresentable {
     }
 }
 
-// MARK: - Lines
-
-/// Where each line starts (UTF-16 offsets), kept up to date edit by edit. A line ends where
-/// NSString's `getLineStart` ends one: at `\n`, `\r\n` (one break), a lone `\r`, or U+2028 /
-/// U+2029, so the gutter, go-to-line, find ticks and the caret's line agree with AppKit's.
+// Line breaks must match NSString getLineStart: \n, \r\n, lone \r, U+2028 and U+2029.
 final class LineIndex: @unchecked Sendable {
     private(set) var starts: [Int] = [0]
 
@@ -546,7 +476,6 @@ final class LineIndex: @unchecked Sendable {
 
     func start(of line: Int) -> Int { starts[min(max(line, 0), starts.count - 1)] }
 
-    /// The 0-based line holding `offset`.
     func line(at offset: Int) -> Int {
         var low = 0
         var high = starts.count - 1
@@ -557,7 +486,6 @@ final class LineIndex: @unchecked Sendable {
         return low
     }
 
-    /// The line's range without its line break (two characters for `\r\n`).
     func range(of line: Int, in string: NSString) -> NSRange {
         let start = self.start(of: line)
         var end = string.length
@@ -572,23 +500,17 @@ final class LineIndex: @unchecked Sendable {
         starts = Self.starts(of: string)
     }
 
-    /// Every line's start in `string`: what `rebuild` scans, for working out off the main actor.
     nonisolated static func starts(of string: NSString) -> [Int] {
         [0] + newlines(in: string, range: NSRange(location: 0, length: string.length))
     }
 
-    /// Lines from `starts(of:)` for the text now in the storage.
     func set(_ starts: [Int]) {
         self.starts = starts
     }
 
-    /// After `edited` (in the new text) replaced `edited.length - delta` characters. Only the
-    /// edit is scanned, with one character either side: a `\r\n` pair can be joined or split
-    /// at its edges.
     func update(_ string: NSString, edited: NSRange, delta: Int) {
         let from = max(0, edited.location - 1)
         let to = min(string.length, NSMaxRange(edited) + 1)
-        // The same span before the edit: its line starts are the ones replaced.
         let oldTo = min(string.length - delta, NSMaxRange(edited) - delta + 1)
         let low = firstIndex(after: from)
         let high = firstIndex(after: oldTo)
@@ -609,8 +531,6 @@ final class LineIndex: @unchecked Sendable {
         return low
     }
 
-    /// The offsets after each line break that ends in `range`. A `\r` is a break of its own
-    /// unless a `\n` follows it (looked up past the range when it's the last character).
     nonisolated static func newlines(in string: NSString, range: NSRange) -> [Int] {
         var result: [Int] = []
         let chunk = 1 << 16
@@ -637,7 +557,6 @@ final class LineIndex: @unchecked Sendable {
         return result
     }
 
-    /// The text ends in a line break, so the caret after it sits on a line of its own.
     static func endsWithBreak(_ string: NSString) -> Bool {
         guard string.length > 0 else { return false }
         let last = string.character(at: string.length - 1)
@@ -646,22 +565,14 @@ final class LineIndex: @unchecked Sendable {
 
     static let lf: unichar = 0x0A
     static let cr: unichar = 0x0D
-    /// U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR.
     static let ls: unichar = 0x2028
     static let ps: unichar = 0x2029
 }
 
-// MARK: - Syntax colour
-
-/// Colours lines with the language's scanner, as temporary attributes (not part of the text
-/// or its undo). Each line's starting state is kept, so colouring line 5,000 scans only the
-/// states of the lines above it, and an edit re-scans from its own line.
 @MainActor
 final class SyntaxColorer {
     let language: Language
-    /// The state at the start of line i, known for i < states.count.
     private var states: [Language.State] = [.normal]
-    /// Lines longer than this aren't coloured (minified files); VS Code stops at 20k.
     private static let longLine = 10_000
 
     init(language: Language) { self.language = language }
@@ -670,7 +581,6 @@ final class SyntaxColorer {
         if states.count > line + 1 { states.removeSubrange((line + 1)...) }
     }
 
-    /// The state line `line` starts in, scanning the lines above it not yet known.
     func state(at line: Int, string: NSString, lines: LineIndex) -> Language.State {
         var buffer: [UInt16] = []
         while states.count <= line {
@@ -698,7 +608,6 @@ final class SyntaxColorer {
             string.getCharacters(&buffer, range: NSRange(location: lineRange.location, length: length))
             return (lineRange, buffer)
         }
-        // States down to the first line, cheaply.
         _ = state(at: range.lowerBound, string: string, lines: lines)
         var tokens: [Language.Token] = []
         for line in range {
@@ -729,11 +638,6 @@ final class SyntaxColorer {
     }
 }
 
-// MARK: - The gutter
-
-/// The editor's scroll view. The clip runs under the gutter and its left inset (the gutter's
-/// width) only exists once the view is laid out at a real size; until then its origin is 0,
-/// which then leaves the first columns, and the caret on an empty line, under the gutter.
 final class EditorScrollView: NSScrollView {
     override func tile() {
         let clip = contentView
@@ -745,11 +649,8 @@ final class EditorScrollView: NSScrollView {
     }
 }
 
-/// Line numbers, right-aligned, the caret's line brighter, and git change bars at the right
-/// edge (look §4); a click on a bar opens its peek.
 final class GutterView: NSRulerView {
     weak var controller: CodeEditorController?
-    /// Fold chevrons show while the pointer is over the gutter (a folded line's always).
     private var hovering = false
 
     override var isFlipped: Bool { true }
@@ -776,9 +677,6 @@ final class GutterView: NSRulerView {
         let width = ("8" as NSString).size(withAttributes: [.font: controller.font]).width
         let thickness = ceil(Size.Editor.gutterLeading + CGFloat(digits) * width + Size.Editor.gutterTrailing)
         guard ruleThickness != thickness, let scrollView else { return }
-        // The clip view runs under the gutter, its bounds shifted left by the gutter's width.
-        // A change after the scroll view is on screen doesn't move them, so text would sit
-        // under the gutter: retile, and keep a view that was at the left edge at the new edge.
         let clip = scrollView.contentView
         let atLeft = clip.bounds.origin.x <= -ruleThickness + 0.5
         ruleThickness = thickness
@@ -790,7 +688,6 @@ final class GutterView: NSRulerView {
         controller.recolor(force: true)
     }
 
-    /// Where the text starts in the clip view: left of it is under the gutter.
     var textLeft: CGFloat { -ruleThickness }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -800,8 +697,6 @@ final class GutterView: NSRulerView {
         if StoryHost.installed { MainActor.assumeIsolated { registerChevrons() } }
     }
 
-    /// Storylines: each foldable line on screen, registered by line (`editor.gutter.fold[n]`)
-    /// with its chevron's box and the fold it toggles, whether or not the chevron is drawn.
     private var storyChevrons: [Int: StoryRegistry.Token] = [:]
 
     @MainActor private func registerChevrons() {
@@ -834,7 +729,6 @@ final class GutterView: NSRulerView {
         }
     }
 
-    /// The chevron's box on a line: the trailing space left of the change bars.
     @MainActor private func chevronBox(_ line: Int) -> NSRect? {
         guard let controller, let top = lineTop(line) else { return nil }
         let box = Size.Editor.gutterTrailing - Size.Editor.changeBar
@@ -863,7 +757,6 @@ final class GutterView: NSRulerView {
         var line = lines.line(at: chars.location)
         let last = lines.line(at: NSMaxRange(chars))
         while line <= last {
-            // Lines under a fold have no row of their own.
             if let fold = controller.hiddenFold(line: line) {
                 line = lines.line(at: NSMaxRange(fold)) + 1
                 continue
@@ -893,8 +786,6 @@ final class GutterView: NSRulerView {
         }
     }
 
-    /// A fold chevron in the trailing space, left of the bars: down where a region can fold,
-    /// right where it's folded.
     @MainActor private func drawChevron(_ line: Int, top: CGFloat) {
         guard let controller, controller.regions.end(of: line) != nil else { return }
         let folded = controller.fold(startingOn: line) != nil
@@ -910,8 +801,6 @@ final class GutterView: NSRulerView {
             x: x, y: top + (controller.lineHeight - image.size.height) / 2, width: image.size.width, height: image.size.height))
     }
 
-    /// The line's bar (all its wrapped rows), and a deletion's triangle on its top edge. A
-    /// folded line shows a bar when a line under it changed, as in VS Code.
     @MainActor private func drawChange(_ line: Int, _ changes: LineChanges, top: CGFloat, layout: NSLayoutManager, string: NSString) {
         guard let controller else { return }
         var mark = changes.marks[line]
@@ -944,13 +833,8 @@ final class GutterView: NSRulerView {
         path.fill()
     }
 
-    /// A bar answers the first click, as the text beside it does.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    /// A click near the right edge on a changed line, or a deletion's triangle, opens its peek;
-    /// left of the bars, a fold chevron folds or unfolds its line. Each reaches `Size.hitTarget`
-    /// into the gutter: the bars across a line with no chevron, and the chevron over the line's
-    /// number, the bars keeping their own strip at the edge.
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let handled = MainActor.assumeIsolated { () -> Bool in
@@ -969,8 +853,6 @@ final class GutterView: NSRulerView {
         if !handled { super.mouseDown(with: event) }
     }
 
-    /// The changed line a click on a line's bars opens: near the line's top edge, a deletion
-    /// above it wins.
     @MainActor private func peekTarget(_ line: Int, at y: CGFloat) -> Int? {
         guard let changes = controller?.changes else { return nil }
         let top = lineTop(line) ?? y
@@ -979,8 +861,6 @@ final class GutterView: NSRulerView {
         return changes.deletions.contains(line + 1) ? line + 1 : nil
     }
 
-    /// The line whose fold chevron is on a line's row, if there's one: a folded row's hidden
-    /// lines are its first line's.
     @MainActor private func chevronLine(_ line: Int) -> Int? {
         guard let controller else { return nil }
         var line = line
@@ -990,7 +870,6 @@ final class GutterView: NSRulerView {
         return controller.regions.end(of: line) != nil || controller.fold(startingOn: line) != nil ? line : nil
     }
 
-    /// The 0-based line at a height in the gutter.
     @MainActor private func line(at y: CGFloat) -> Int? {
         guard let controller, let layout = controller.textView.layoutManager, let container = controller.textView.textContainer
         else { return nil }
@@ -1001,7 +880,6 @@ final class GutterView: NSRulerView {
         return controller.lines.line(at: layout.characterIndexForGlyph(at: glyph))
     }
 
-    /// A line's top in the gutter.
     @MainActor private func lineTop(_ line: Int) -> CGFloat? {
         guard let controller, let layout = controller.textView.layoutManager else { return nil }
         let text = controller.textView
@@ -1013,14 +891,9 @@ final class GutterView: NSRulerView {
     }
 }
 
-// MARK: - The text view
-
-/// NSTextView with the editing keys of VS Code: auto-indent, tab stops, closing pairs,
-/// comment toggling, moving and copying lines, and the caret's line drawn behind the text.
 final class EditorTextView: NSTextView {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let menu = super.menu(for: event) else { return nil }
-        // AppKit's prose extras have no place in code: Speech, Layout Orientation, Substitutions.
         let prose: Set<Selector> = [
             #selector(startSpeaking(_:)), #selector(changeLayoutOrientation(_:)), #selector(orderFrontSubstitutionsPanel(_:)),
         ]
@@ -1032,9 +905,7 @@ final class EditorTextView: NSTextView {
 
     weak var controller: CodeEditorController?
 
-    /// Esc closes an open change peek first.
     override func cancelOperation(_ sender: Any?) {
-        // NSTextView has no base cancelOperation implementation to forward to.
         _ = MainActor.assumeIsolated { controller?.closePeek() }
     }
 
@@ -1042,21 +913,14 @@ final class EditorTextView: NSTextView {
     private var language: Language { MainActor.assumeIsolated { controller?.document.language ?? .plain } }
     private var nsString: NSString { string as NSString }
 
-    // MARK: Drawing
-
-    /// The bracket at the caret and its match, outlined.
     var bracketPair: (Int, Int)?
 
-    // Decorations are shape layers behind the text: drawing them in the view (draw or
-    // drawBackground) gives the text view a second window-sized bitmap.
     private let lineLayer = CALayer()
     private let guideLayer = CAShapeLayer()
     private let occurrenceLayer = CAShapeLayer()
     private let bracketLayer = CAShapeLayer()
-    /// The " ⋯ " chips after folded lines, and where they are (a click opens the fold).
     private let foldLayer = CALayer()
     private var foldChips: [(rect: NSRect, fold: NSRange)] = []
-    /// Storylines: the chips' registrations (`editor.foldchip[n]`), placed again with them.
     private var storyChips: [StoryRegistry.Token] = []
 
     private func installDecorations(in host: CALayer) {
@@ -1073,8 +937,6 @@ final class EditorTextView: NSTextView {
         bracketLayer.lineWidth = Stroke.hairline
     }
 
-    /// Redraws the decorations for what's on screen: the caret's line, indent guides, other
-    /// occurrences of the selected word, and the bracket pair.
     func updateDecorations() {
         guard let host = layer, let layout = layoutManager, let container = textContainer else { return }
         installDecorations(in: host)
@@ -1165,7 +1027,6 @@ final class EditorTextView: NSTextView {
         return box.height > 0 ? box : nil
     }
 
-    /// 1pt lines at each indent stop, as in the tree; a blank line keeps the line above's.
     private func guidePath(_ visible: NSRange, layout: NSLayoutManager) -> CGPath? {
         guard let controller = MainActor.assumeIsolated({ controller }) else { return nil }
         let string = nsString
@@ -1208,7 +1069,6 @@ final class EditorTextView: NSTextView {
         return path
     }
 
-    /// Other places the selected word appears, on screen.
     private func occurrencePath(_ visible: NSRange, layout: NSLayoutManager) -> CGPath? {
         let selection = selectedRange()
         guard selection.length > 0, selection.length <= 100, NSMaxRange(selection) <= nsString.length else { return nil }
@@ -1240,7 +1100,6 @@ final class EditorTextView: NSTextView {
         return path
     }
 
-    /// The bracket before or after the caret and its partner (within 20k characters).
     func findBracketPair() -> (Int, Int)? {
         let selection = selectedRange()
         guard selection.length == 0 else { return nil }
@@ -1275,9 +1134,7 @@ final class EditorTextView: NSTextView {
         return nil
     }
 
-    /// A resize can come inside the window's layout pass (a tab switch with the page zoomed),
-    /// where laying out text for the decorations resizes this view again and AppKit throws.
-    /// The caret's line takes the new width now; the rest follows on the next turn.
+    // Laying out text during the window's layout pass resizes the view again and AppKit throws; defer it.
     private var decorationsPending = false
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -1304,15 +1161,12 @@ final class EditorTextView: NSTextView {
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         selectedTextAttributes[.backgroundColor] = NSColor(Theme.Editor.selectionInactive)
-        // The window's first responder changes after this returns.
         DispatchQueue.main.async { [weak self] in
             self?.updateDecorations()
             MainActor.assumeIsolated { self?.controller?.revealSecrets() }
         }
         return resigned
     }
-
-    // MARK: A `.env` value under the pointer
 
     private var secretTracking: NSTrackingArea?
 
@@ -1348,11 +1202,7 @@ final class EditorTextView: NSTextView {
         MainActor.assumeIsolated { controller?.hoverSecrets(line: nil) }
     }
 
-    // MARK: Editing helpers
-
-    /// Replaces text through the undo-aware path.
     private func replace(_ range: NSRange, with text: String, select: NSRange? = nil) {
-        // Each command is its own undo step, not merged with the typing around it.
         breakUndoCoalescing()
         guard shouldChangeText(in: range, replacementString: text) else { return }
         textStorage?.replaceCharacters(in: range, with: text)
@@ -1364,7 +1214,6 @@ final class EditorTextView: NSTextView {
         index >= 0 && index < nsString.length ? nsString.character(at: index) : nil
     }
 
-    /// The full lines the selection touches, with their newline.
     private var selectedLines: NSRange { nsString.lineRange(for: selectedRange()) }
 
     private func leadingWhitespace(of lineRange: NSRange) -> String {
@@ -1379,8 +1228,6 @@ final class EditorTextView: NSTextView {
 
     private var pairsEnabled: Bool { language.family == .code || language.family == .markup }
 
-    // MARK: Typing
-
     override func insertText(_ insert: Any, replacementRange: NSRange) {
         guard let typed = (insert as? String) ?? (insert as? NSAttributedString)?.string, typed.utf16.count == 1,
             pairsEnabled, replacementRange.location == NSNotFound
@@ -1388,7 +1235,6 @@ final class EditorTextView: NSTextView {
         let c = typed.utf16.first!
         let selection = selectedRange()
         let next = char(at: selection.location)
-        // Typing the closer that's already there steps over it.
         if selection.length == 0, next == c, Self.closers.contains(c) || Self.quotes.contains(c) {
             setSelectedRange(NSRange(location: selection.location + 1, length: 0))
             return
@@ -1397,7 +1243,6 @@ final class EditorTextView: NSTextView {
         guard let close else { return super.insertText(insert, replacementRange: replacementRange) }
         let closeString = String(utf16CodeUnits: [close], count: 1)
         if selection.length > 0 {
-            // Wraps the selection.
             let inner = nsString.substring(with: selection)
             replace(selection, with: typed + inner + closeString, select: NSRange(location: selection.location + 1, length: selection.length))
             return
@@ -1425,7 +1270,6 @@ final class EditorTextView: NSTextView {
         let after = char(at: selection.location + selection.length)
         let opens = before.map { Self.pairs[$0] != nil || ($0 == .colon && language.id == "python") } ?? false
         if let before, let close = Self.pairs[before], after == close {
-            // Between a pair: the caret goes on its own indented line, the closer below.
             let inner = "\n" + indent + indentUnit
             replace(selection, with: inner + "\n" + indent, select: NSRange(location: selection.location + (inner as NSString).length, length: 0))
         } else if opens {
@@ -1446,7 +1290,6 @@ final class EditorTextView: NSTextView {
             replace(selection, with: "\t")
             return
         }
-        // Spaces to the next tab stop.
         let lineStart = nsString.lineRange(for: NSRange(location: selection.location, length: 0)).location
         let column = selection.location - lineStart
         let width = unit.count
@@ -1464,7 +1307,6 @@ final class EditorTextView: NSTextView {
             replace(NSRange(location: selection.location - 1, length: 2), with: "", select: NSRange(location: selection.location - 1, length: 0))
             return
         }
-        // In leading spaces, back to the previous tab stop.
         let unit = indentUnit
         let lineStart = nsString.lineRange(for: NSRange(location: selection.location, length: 0)).location
         let column = selection.location - lineStart
@@ -1477,8 +1319,6 @@ final class EditorTextView: NSTextView {
         }
         super.deleteBackward(sender)
     }
-
-    // MARK: Lines
 
     func shiftLines(right: Bool) {
         let lines = selectedLines
@@ -1538,13 +1378,11 @@ final class EditorTextView: NSTextView {
         replace(lines, with: joined, select: NSRange(location: lines.location, length: (joined as NSString).length - (trailing ? 1 : 0)))
     }
 
-    /// ⌥↑ / ⌥↓ moves the selected lines (the selection moves with them); with ⇧ it copies them.
     func moveLines(down: Bool, copy: Bool) {
         let selection = selectedRange()
         let before = nsString.length
         let start = selectedLines.location
         moveOrCopy(down: down, copy: copy)
-        // Same place within the moved lines.
         let moved = selectedRange().location
         if moved != start || nsString.length != before {
             let offset = selection.location - start
@@ -1592,14 +1430,12 @@ final class EditorTextView: NSTextView {
     func deleteLines() {
         let lines = selectedLines
         var range = lines
-        // The last line takes the newline before it instead.
         if NSMaxRange(lines) == nsString.length, !nsString.substring(with: lines).hasSuffix("\n"), lines.location > 0 {
             range = NSRange(location: lines.location - 1, length: lines.length + 1)
         }
         replace(range, with: "", select: NSRange(location: min(range.location, nsString.length - range.length), length: 0))
     }
 
-    /// ⌘L: the caret's line, then each next line.
     func selectLine() {
         let selection = selectedRange()
         var lines = nsString.lineRange(for: selection)
@@ -1609,12 +1445,9 @@ final class EditorTextView: NSTextView {
         setSelectedRange(lines)
     }
 
-    // MARK: Keys
-
     private var finder: FindModel? { MainActor.assumeIsolated { controller?.find } }
 
-    /// VS Code's editor keys, taken before anything else sees them: SwiftUI's host claims some
-    /// ⌘ keys (⌘Z for its own undo) before an embedded view's key equivalents.
+    // SwiftUI's host claims some Cmd keys (Cmd-Z) before an embedded view's key equivalents; catch them first.
     nonisolated(unsafe) private static var keys: Any?
 
     override func viewDidMoveToWindow() {
@@ -1652,7 +1485,6 @@ final class EditorTextView: NSTextView {
         case ([.option, .shift], _, 126): moveLines(down: false, copy: true)
         case ([.option, .shift], _, 125): moveLines(down: true, copy: true)
         case (.option, _, 6):
-            // ⌥Z: word wrap.
             MainActor.assumeIsolated { controller?.document.wrap.toggle() }
         default:
             return false
@@ -1660,7 +1492,6 @@ final class EditorTextView: NSTextView {
         return true
     }
 
-    // Edit ▸ Undo / Redo reach the first responder; this file's own history answers them.
     @objc func undo(_ sender: Any?) { undoManager?.undo() }
     @objc func redo(_ sender: Any?) { undoManager?.redo() }
 

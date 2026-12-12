@@ -2,29 +2,6 @@ import AppKit
 import OSLog
 import src
 
-/// The navigation bench (phase 11 research-harness.md): runs a plan of steps through hooks, not
-/// input events, measuring each to its settled frame, and writes one NDJSON record per step.
-/// Costs nothing unless KORE_BENCH is set.
-///
-///   KORE_BENCH=<plan>          steps separated by ";":
-///     ready                     the open chats replayed and settled (open_kore_ms)
-///     switch:all*<n>            cycle through every tab n times (tab_switch_ms, late_jumps)
-///     scroll:top@<px/s>[/<px>] | scroll:bottom@<px/s>[/<px>] [,clip]   hitches while scrolling
-///                               up to <px> (default 10000: a long chat's whole height is minutes),
-///                               as trackpad events (in-process); clip sets the offset directly,
-///                               which the transcript's pinning to the bottom undoes; stream has a
-///                               reply streaming in meanwhile (local, no CLI: a turn, words at 30 Hz)
-///     fling*<n>:<px>            n momentum flings of about px, alternating up and down
-///     earlier*<n>               "Load earlier turns" n times (earlier_ms, earlier_drift_pt)
-///     earlierconv               "Load earlier conversation" once (earlier_conv_ms)
-///     fold*<n>                  open/close the last turn's fold n times (fold_ms, fold_drift_pt)
-///     send:local*<n>            add a user row locally, no CLI (send_row_ms)
-///     resize:<from>-<to>/<steps> content width from one to the other and back
-///     idle:<s>                  nothing for s seconds
-///     mem                       memory at rest
-///   KORE_BENCH_OUT=<path>      the NDJSON file (stderr when unset); the app quits at the end
-///   KORE_BENCH_SHA / _FIXTURE / _RUN   labels copied into every record
-///   KORE_BENCH_TRACE=1         also writes each step's raw 10 Hz samples
 @MainActor
 enum DevBench {
     nonisolated static let plan = ProcessInfo.processInfo.environment["KORE_BENCH"]
@@ -35,7 +12,6 @@ enum DevBench {
     private static var started = false
     private static var activity: NSObjectProtocol?
 
-    /// From Chat.dispatch's replay timing (DevSnapshot.logReplay).
     static func replayApplied(_ elapsedMS: Double) {
         replays.append((CACurrentMediaTime(), elapsedMS))
     }
@@ -45,8 +21,6 @@ enum DevBench {
         started = true
         Task { @MainActor in await Runner(workspace: workspace, plan: plan).run() }
     }
-
-    // MARK: - The runner
 
     @MainActor
     private final class Runner {
@@ -65,7 +39,6 @@ enum DevBench {
             steps = plan.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         }
 
-        /// When the process started, in seconds of uptime.
         nonisolated static func processStart() -> Double {
             var info = kinfo_proc()
             var size = MemoryLayout<kinfo_proc>.stride
@@ -83,7 +56,6 @@ enum DevBench {
             }
             DevBench.activity = ProcessInfo.processInfo.beginActivity(
                 options: [.userInitiated, .latencyCritical], reason: "Kore Dev: navigation bench")
-            // The window first.
             for _ in 0..<200 where window == nil {
                 window = NSApp.windows.first { $0.isVisible && $0.styleMask.contains(.fullSizeContentView) }
                 if window == nil { try? await Task.sleep(for: .milliseconds(50)) }
@@ -94,9 +66,6 @@ enum DevBench {
             {
                 window.setContentSize(NSSize(width: size[0], height: size[1]))
             }
-            // A covered window, or one on another Space, isn't composited, so its frames mean
-            // nothing: the bench window floats on whichever Space is showing, full screen included.
-            // The behaviour takes effect when the window is next ordered in.
             window.orderOut(nil)
             window.level = .floating
             window.collectionBehavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary])
@@ -108,7 +77,6 @@ enum DevBench {
             pacer.start(on: content) { [unowned self] in probe() }
             write(environment(window))
             for step in steps {
-                // A step's own measuring starts from a still screen.
                 _ = await pacer.waitSettled(timeout: 20)
                 try? await Task.sleep(for: .milliseconds(300))
                 await run(step)
@@ -124,9 +92,6 @@ enum DevBench {
             exit(0)
         }
 
-        // MARK: Probing
-
-        /// The active transcript's height and offset; ready once the active chat has rows.
         func probe() -> DevFramePacer.Probe? {
             guard let window else { return nil }
             let tab = workspace.activeTab
@@ -140,8 +105,6 @@ enum DevBench {
             let hasRows = tab.chat.map { !$0.transcript.sections.isEmpty } ?? true
             return DevFramePacer.Probe(height: document.frame.height, offset: DevScroller.offset(scroll), ready: hasRows)
         }
-
-        // MARK: Steps
 
         private func run(_ step: String) async {
             let id = signposter.makeSignpostID()
@@ -161,6 +124,8 @@ enum DevBench {
             case let fold where fold.hasPrefix("fold"): settledAt = await folds(step, &record)
             case "send": settledAt = await sends(step, &record)
             case "resize": settledAt = await resize(step, &record)
+            case "explorer": settledAt = await openExplorer()
+            case "sash": settledAt = await sash(step, &record)
             case "idle": settledAt = await idle(step)
             case "mem": settledAt = await pacer.waitSettled()
             default:
@@ -201,10 +166,7 @@ enum DevBench {
             write(record)
         }
 
-        /// Open: the replay arriving to the first settled frame.
         private func ready(_ record: inout [String: Any]) async -> CFTimeInterval? {
-            // Every open chat replays (a restored tab's CLI starts once it's shown), then the
-            // first one is shown again.
             let first = workspace.activeTab
             var settled = await pacer.waitSettled(timeout: 60)
             if let settled, let replay = DevBench.replays.first {
@@ -262,7 +224,6 @@ enum DevBench {
         }
 
         private func scroll(_ step: String, _ record: inout [String: Any]) async -> CFTimeInterval? {
-            // "scroll:top@2000", "scroll:top@2000/20000" or "scroll:bottom@2000,clip"
             let spec = step.dropFirst("scroll:".count)
             let parts = spec.split(separator: ",")
             let target = parts.first ?? "top"
@@ -291,8 +252,6 @@ enum DevBench {
             return await pacer.waitSettled()
         }
 
-        /// A reply streaming into the active chat until cancelled, as a CLI's would: its turn
-        /// starts, then a few words every 33 ms, a paragraph every dozen; finished when cancelled.
         private func stream() -> Task<Void, Never>? {
             guard let store = workspace.activeTab.chat?.transcript else { return nil }
             let turn = "bench-\(UUID().uuidString)"
@@ -309,7 +268,6 @@ enum DevBench {
         }
 
         private func flings(_ step: String, _ record: inout [String: Any]) async -> CFTimeInterval? {
-            // "fling*5:4000"
             let rounds = count(step, default: 5)
             let distance = Double(step.split(separator: ":").last ?? "4000") ?? 4000
             guard let scroll = scrollView else {
@@ -347,8 +305,6 @@ enum DevBench {
                 signposter.endInterval("LoadEarlier", interval)
                 guard let settled, let before, let after = probe() else { break }
                 times.append((settled - start) * 1000)
-                // Anchored: what was on screen stays put, so its distance from the bottom grows by
-                // exactly the content added above it.
                 drifts.append(abs((after.height - after.offset) - (before.height - before.offset) - (after.height - before.height)))
             }
             if times.isEmpty {
@@ -369,7 +325,6 @@ enum DevBench {
             let start = CACurrentMediaTime()
             let interval = signposter.beginInterval("LoadEarlierConversation", id: signposter.makeSignpostID())
             chat.loadEarlierConversation()
-            // Wait for it to arrive, then for the screen to still.
             for _ in 0..<400 where chat.transcript.loadingEarlier { try? await Task.sleep(for: .milliseconds(10)) }
             let settled = await pacer.waitSettled()
             signposter.endInterval("LoadEarlierConversation", interval)
@@ -400,7 +355,6 @@ enum DevBench {
                 signposter.endInterval("FoldToggle", interval)
                 guard let settled, let before, let after = probe() else { break }
                 times.append((settled - start) * 1000)
-                // The fold row stays where it was: its top's distance from the screen's top.
                 drifts.append(abs(after.offset - before.offset) > 0.5 && abs(after.height - before.height) < 0.5 ? abs(after.offset - before.offset) : 0)
             }
             summarize(times, as: "fold_ms", into: &record)
@@ -425,7 +379,6 @@ enum DevBench {
         }
 
         private func resize(_ step: String, _ record: inout [String: Any]) async -> CFTimeInterval? {
-            // "resize:700-1400/8"
             guard let window else { return nil }
             let spec = step.dropFirst("resize:".count)
             let range = spec.split(separator: "/").first?.split(separator: "-").compactMap { Double($0) } ?? [700, 1400]
@@ -443,14 +396,35 @@ enum DevBench {
             return await pacer.waitSettled()
         }
 
+        private func openExplorer() async -> CFTimeInterval? {
+            if !workspace.showsExplorer { workspace.perform(.toggleExplorer) }
+            return await pacer.waitSettled()
+        }
+
+        private func sash(_ step: String, _ record: inout [String: Any]) async -> CFTimeInterval? {
+            guard let drag = PaneSash.benched else {
+                record["valid"] = false
+                record["reason"] = "no sash"
+                return nil
+            }
+            let spec = step.dropFirst("sash:".count).split(separator: "/")
+            let span = Double(spec.first ?? "200") ?? 200
+            let steps = Int(spec.last ?? "30") ?? 30
+            for i in 0...(steps * 2) {
+                let phase = i <= steps ? Double(i) / Double(steps) : Double(steps * 2 - i) / Double(steps)
+                drag(CGFloat(span * phase))
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            drag(nil)
+            return await pacer.waitSettled()
+        }
+
         private func idle(_ step: String) async -> CFTimeInterval? {
             let seconds = Double(step.split(separator: ":").last ?? "10") ?? 10
             let start = CACurrentMediaTime()
             try? await Task.sleep(for: .seconds(seconds))
             return start
         }
-
-        // MARK: Output
 
         private func environment(_ window: NSWindow) -> [String: Any] {
             [
@@ -481,9 +455,6 @@ enum DevBench {
             if let output { output.write(data) } else { FileHandle.standardError.write(data) }
         }
 
-        // MARK: Helpers
-
-        /// "switch:all*20" → 20.
         private func count(_ step: String, default fallback: Int) -> Int {
             guard let star = step.firstIndex(of: "*") else { return fallback }
             return Int(step[step.index(after: star)...].prefix { $0.isNumber }) ?? fallback

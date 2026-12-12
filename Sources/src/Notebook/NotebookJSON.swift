@@ -1,13 +1,9 @@
-#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
+#if canImport(Darwin)
 import Foundation
 
-/// JSON as an .ipynb holds it, kept exactly enough to write the file back byte for byte as
-/// Jupyter's nbformat does (`json.dumps(nb, indent=1, sort_keys=True, ensure_ascii=False)` and a
-/// newline): numbers keep their literal text, so `1e-05` and `0.30000000000000004` come back as read.
 package enum NotebookJSON: Hashable, Sendable {
     case null
     case bool(Bool)
-    /// The number's literal, as written (JSON grammar).
     case number(String)
     case string(String)
     case array([NotebookJSON])
@@ -23,7 +19,6 @@ package enum NotebookJSON: Hashable, Sendable {
     package var int: Int? { if case .number(let n) = self { Int(n) ?? Double(n).flatMap { $0.rounded() == $0 ? Int($0) : nil } } else { nil } }
     package static func int(_ n: Int) -> NotebookJSON { .number(String(n)) }
 
-    /// nbformat's multiline string: a string, or a list of lines joined.
     package var text: String? {
         switch self {
         case .string(let s): s
@@ -32,13 +27,11 @@ package enum NotebookJSON: Hashable, Sendable {
         }
     }
 
-    /// A string as nbformat writes multiline values: Python's `str.splitlines(True)`.
     package static func lines(_ s: String) -> NotebookJSON {
         .array(splitLines(s).map { .string($0) })
     }
 
-    /// Python's `str.splitlines(keepends=True)`: \n, \r, \r\n, \v, \f, \x1c–\x1e, \x85, \u{2028}, \u{2029}.
-    package static func splitLines(_ s: String) -> [String] {
+    static func splitLines(_ s: String) -> [String] {
         var out: [String] = []
         var current = String.UnicodeScalarView()
         var scalars = s.unicodeScalars.makeIterator()
@@ -60,10 +53,8 @@ package enum NotebookJSON: Hashable, Sendable {
     }
 }
 
-// MARK: Reading
-
 extension NotebookJSON {
-    package struct ParseError: Error, CustomStringConvertible {
+    struct ParseError: Error, CustomStringConvertible {
         package let offset: Int
         package let reason: String
         package var description: String { "not JSON at byte \(offset): \(reason)" }
@@ -151,7 +142,7 @@ extension NotebookJSON {
         }
 
         mutating func string() throws -> String {
-            i += 1  // the opening quote
+            i += 1
             var out = [UInt8]()
             while true {
                 guard i < bytes.count else { throw fail("unterminated string") }
@@ -194,11 +185,8 @@ extension NotebookJSON {
     }
 }
 
-// MARK: Writing
-
 extension NotebookJSON {
-    /// Python's `json.dumps(self, indent=1, sort_keys=True, ensure_ascii=False)`.
-    package func pythonJSON() -> String {
+    func pythonJSON() -> String {
         var out = ""
         write(into: &out, level: 0)
         return out
@@ -222,7 +210,6 @@ extension NotebookJSON {
         case .object(let o):
             if o.isEmpty { out += "{}"; return }
             out += "{\n"
-            // Python sorts str keys by code point.
             let keys = o.keys.sorted { $0.unicodeScalars.lexicographicallyPrecedes($1.unicodeScalars) }
             for (k, key) in keys.enumerated() {
                 out += String(repeating: " ", count: level + 1)
@@ -235,7 +222,6 @@ extension NotebookJSON {
         }
     }
 
-    /// Python's encoder with ensure_ascii off: quote, backslash and C0 controls escaped, the rest as is.
     private static func quote(_ s: String, into out: inout String) {
         out += "\""
         for c in s.unicodeScalars {

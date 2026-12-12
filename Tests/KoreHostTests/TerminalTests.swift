@@ -5,12 +5,9 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// Link 1.8's terminals through a kore-host on this Mac: a shell's round trip, its size, its
-/// exit, a reattach's replay, the cap, and what's refused.
 @Suite("kore-host terminals", .serialized)
 @MainActor
 struct TerminalTests {
-    /// A daemon with a full grant's client on it; shells start in `sh` with the rig's own home.
     @MainActor private final class Rig {
         let rig: HostRig
         let store: GrantStore
@@ -72,13 +69,11 @@ struct TerminalTests {
         #expect(rig.results().first?.shell == "sh")
         rig.type(pty, "echo h''i\r")
         try await until { rig.text(pty).contains("hi\r\n") }
-        // It started in the served folder.
         rig.type(pty, "pwd\r")
         try await until { rig.text(pty).contains("/work\r\n") }
         rig.send(PtyResize(ptyId: pty, cols: 101, rows: 33))
         rig.type(pty, "stty size\r")
         try await until { rig.text(pty).contains("33 101") }
-        // Each output frame starts where the last ended.
         let outputs = rig.outputs(pty)
         for (a, b) in zip(outputs, outputs.dropFirst()) { #expect(b.seq == a.seq + Int64(a.bytes?.count ?? 0)) }
         rig.type(pty, "exit 3\r")
@@ -96,16 +91,12 @@ struct TerminalTests {
         rig.type(pty, "echo fir''st\r")
         try await until { rig.text(pty).contains("first\r\n") }
         let stood = rig.outputs(pty).last.map { $0.seq + Int64($0.bytes?.count ?? 0) } ?? 0
-        // The link drops; the shell runs on and writes meanwhile.
         rig.type(pty, "sleep 0.3; echo sec''ond\r")
         try await until { !rig.text(pty).isEmpty }
         rig.client.socket.close()
-        // The shell writes on with no one attached: kept by the box (not a fixed wait, which a
-        // busy Mac's shell can outlast).
         try await until { rig.rig.host.terminals.kept(pty).contains("second\r\n") }
         #expect(rig.rig.host.terminals.count == 1)
 
-        // From where this client stood: only what it missed, no reset.
         try await rig.connect()
         rig.send(PtyAttach(id: "a1", ptyId: pty, after: stood))
         #expect(try await rig.result("a1").ok)
@@ -114,7 +105,6 @@ struct TerminalTests {
         #expect(rig.outputs(pty).first?.seq == stood)
         #expect(!rig.text(pty).contains("first\r\n"))
 
-        // A client with nothing: the whole scrollback, as a reset.
         rig.client.socket.close()
         try await rig.connect()
         rig.send(PtyAttach(id: "a2", ptyId: pty, after: nil, cols: 90, rows: 20))
@@ -125,16 +115,12 @@ struct TerminalTests {
         rig.type(pty, "stty size\r")
         try await until { rig.text(pty).contains("20 90") }
 
-        // A pty the box doesn't have.
         rig.send(PtyAttach(id: "a3", ptyId: "pnope", after: 0))
         #expect(try await rig.result("a3").gone == true)
-        // Closed: the shell is hung up, reaped, and gone.
         rig.send(PtyClose(ptyId: pty))
         try await until { rig.rig.host.terminals.count == 0 && rig.rig.host.terminals.reaping == 0 }
     }
 
-    /// T18: Kore quitting says goodbye and lets its box shells go without closing them: each runs
-    /// on, listed (`pty.list`) for that grant only, and attached to again with its output kept.
     @Test func aGoodbyeLeavesItsShellsListedToAttachAgain() async throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -146,7 +132,6 @@ struct TerminalTests {
         try await until { rig.client.ended || rig.rig.host.terminals.left(grant: "mac").count == 1 }
         #expect(rig.rig.host.terminals.count == 1)
         #expect(rig.rig.host.terminals.left(grant: "other").isEmpty)
-        // The next Kore: listed, then attached, its output from the start.
         try await rig.connect()
         rig.send(PtyList(id: "l1"))
         try await until { rig.client.raws.contains { StreamWire.id($0) == "l1" } }
@@ -155,7 +140,6 @@ struct TerminalTests {
         rig.send(PtyAttach(id: "a1", ptyId: pty, after: nil))
         #expect(try await rig.result("a1").ok)
         try await until { rig.text(pty).contains("first\r\n") }
-        // Shown again: not listed.
         rig.send(PtyList(id: "l2"))
         try await until { rig.client.raws.contains { StreamWire.id($0) == "l2" } }
         #expect(rig.client.raws.first { StreamWire.id($0) == "l2" }.flatMap { try? JSONDecoder().decode(PtyListed.self, from: $0) }?.ptys == [])
@@ -163,8 +147,6 @@ struct TerminalTests {
         try await until { rig.rig.host.terminals.count == 0 }
     }
 
-    /// FC2-4: a device removed from the box (or paused) has its shells ended at once, not after a
-    /// dropped link's day; a device still allowed, and a grant's own, keep theirs.
     @Test func aRemovedDevicesShellsEndAtOnce() async throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -187,8 +169,6 @@ struct TerminalTests {
         rig.rig.host.terminals.stopAll()
     }
 
-    /// FC2-4: `kore-host revoke` of a grant never upgraded to a device (its shells held by its
-    /// name) ends them when the daemon hears it, shown or left; another grant's stay.
     @Test func aRevokedGrantsShellsEndAtOnce() async throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -197,7 +177,6 @@ struct TerminalTests {
         let first = rig.client!
         try await rig.connect("kept")
         let kept = try await rig.open("o2")
-        // One of the legacy grant's left by a link that went.
         try await rig.connect("legacy")
         let left = try await rig.open("o3")
         rig.client.socket.close()
@@ -220,7 +199,6 @@ struct TerminalTests {
         let over = try await rig.result("over")
         #expect(!over.ok)
         #expect(over.code == .busy)
-        // Detached (the link went): the oldest gives way to a new one.
         rig.client.socket.close()
         try await until { rig.rig.host.terminals.count == PtyWire.maxPerGrant }
         try await rig.connect()
@@ -256,7 +234,6 @@ struct TerminalTests {
             #expect(result.code == code, "\(id)")
         }
         #expect(rig.rig.host.terminals.count == 0)
-        // Another grant can't type into, size or close this one's shell.
         let pty = try await rig.open("mine")
         rig.client.socket.close()
         try await rig.connect("other")
@@ -268,8 +245,6 @@ struct TerminalTests {
         rig.rig.host.terminals.stopAll()
     }
 
-    /// A box terminal's shell never holds an agent credential, and the daemon started with one
-    /// drops it, so nothing it starts inherits it (Edge Cases, 2026-12-04).
     @Test func noAgentCredentialReachesAShellOrAChild() throws {
         let base = ["PATH": "/usr/bin:/bin", "HOME": "/home/me", "KORE_AGENT_PASS": "chats-pass", "KORE_AGENT_SOCKET": "/run/kore.sock", "KORE_AGENT_CHAT": "c1"]
         let env = HostTerminals.environment(shell: "/bin/sh", cwd: "/home/me", base: base)
@@ -279,7 +254,6 @@ struct TerminalTests {
         setenv("KORE_AGENT_LATER", "x", 1)
         HostDaemon.dropInheritedAgentCredentials()
         #expect(getenv("KORE_AGENT_PASS") == nil && getenv("KORE_AGENT_LATER") == nil)
-        // A child started with no environment of its own (as `open` and helpers are).
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         let pipe = Pipe()

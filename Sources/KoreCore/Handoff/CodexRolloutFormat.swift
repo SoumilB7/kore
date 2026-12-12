@@ -1,12 +1,5 @@
 import Foundation
 
-/// Codex rollouts (`~/.codex/sessions/…/rollout-…-<thread>.jsonl`, or a copy from anywhere)
-/// into the neutral form, read from the file itself: its `response_item` lines are what the
-/// model saw, in every rollout generation, and its turn events say where turns start and how
-/// they ended. A compaction leaves the raw items before it in place (its own summary is
-/// encrypted), so they're read back to the start. Reasoning is dropped (encrypted, and its
-/// summary isn't model-visible on the other side either); a sub-agent keeps its name and final
-/// answer, its task text being encrypted too.
 public struct CodexRolloutFormat: HandoffFormat {
     public let id = "codex"
     public let product = "Codex"
@@ -18,13 +11,10 @@ public struct CodexRolloutFormat: HandoffFormat {
 
     public init() {}
 
-    /// A user message the harness wrote: environment, instructions, notices.
     static func isContext(_ text: String) -> Bool {
         HandoffHarness.isHarness(text) || text.hasPrefix("# AGENTS.md instructions")
     }
 
-    /// The first line is the rollout's `session_meta` (with the thread's id), and the lines after
-    /// it are `{timestamp, type, payload}` records.
     public func identify(_ head: HandoffHead) -> HandoffIdentity? {
         guard head.allObjects, let first = head.lines.first ?? nil, first["type"]?.string == "session_meta",
             let meta = first["payload"], let thread = meta["id"]?.string, !thread.isEmpty,
@@ -33,23 +23,14 @@ public struct CodexRolloutFormat: HandoffFormat {
         return HandoffIdentity(format: id, product: product, file: head.file, sessionId: thread, cwd: meta["cwd"]?.string)
     }
 
-    /// Read from the file's end, newest turn first, only as far as the target's budget takes
-    /// turns (a rollout can be well over a GB): lines are cut into turns at each turn's start
-    /// (`task_started`, or `turn_context` in rollouts without it), and each turn is read by
-    /// itself, oldest line first. The turns before the last one read are counted with a byte scan
-    /// when the file is small enough, else left uncounted. With no window, the whole file.
     public func read(_ file: URL, identity: HandoffIdentity, window: Int?) throws -> HandoffSegment {
         guard var tail = TailLines(file: file) else { throw HandoffReadError("Couldn't read the file") }
         let folder = URL(fileURLWithPath: identity.cwd ?? file.deletingLastPathComponent().path)
-        // A thread Kore made by an import holds that import's items before its first turn starts
-        // (after the context Codex writes as the thread starts): a translation, not Codex's own.
-        // Its turns are cut at `task_started` only, and what comes before the first is left out.
         let made = HandoffRecords.record(target: identity.sessionId) != nil
         var budget = window.map(HandoffBudget.init(window:))
         var segment = HandoffSegment(source: id, product: product, sessionId: identity.sessionId)
         segment.cwd = identity.cwd
         var newestFirst: [HandoffTurn] = []
-        /// One turn's records, newest first, until its start.
         var lines: [JSONValue] = []
         var started = 0
         var cutAtContext = false
@@ -58,7 +39,6 @@ public struct CodexRolloutFormat: HandoffFormat {
             var reader = Reader(folder: folder)
             for record in records.reversed() { reader.read(record) }
             reader.close()
-            // The newest turn that says each one.
             segment.model = segment.model ?? reader.model
             segment.mode = segment.mode ?? reader.mode
             segment.effort = segment.effort ?? reader.effort
@@ -71,8 +51,6 @@ public struct CodexRolloutFormat: HandoffFormat {
         while !full, let (_, line) = tail.next() {
             let head = line.prefix(240)
             guard Self.wanted.contains(where: { head.range(of: $0) != nil }) else { continue }
-            // What the turns still to come can't carry isn't parsed: outputs once they can't be
-            // full, tool calls once they can only be bare.
             if let level = budget?.level, level != .full, Self.outputs.contains(where: { head.range(of: $0) != nil }) { continue }
             if budget?.level == .bare, Self.calls.contains(where: { head.range(of: $0) != nil }) { continue }
             guard let record = try? JSONValue.parse(line) else { throw HandoffReadError("A line isn't valid JSON") }
@@ -80,7 +58,6 @@ public struct CodexRolloutFormat: HandoffFormat {
             let start = record["type"]?.string == "event_msg" && record["payload"]?["type"]?.string == "task_started"
             if start { started += 1 }
             let context = !made && record["type"]?.string == "turn_context"
-            // A turn cut at its context still has its start just before it: counted as read.
             if context { started += 1 } else if start, cutAtContext { started -= 1 }
             cutAtContext = context
             if start || context {
@@ -90,12 +67,10 @@ public struct CodexRolloutFormat: HandoffFormat {
         }
         if !full, !made { take(lines) }
         segment.turns = newestFirst.reversed()
-        // Codex keeps a thread's name apart from its rollout.
         segment.title = Self.threadName(identity.sessionId, index: store.deletingLastPathComponent().appendingPathComponent("session_index.jsonl"))
         if !full {
             segment.earlier = 0
         } else if let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= Self.countLimit {
-            // Older rollouts mark no turn starts: their turn contexts count instead.
             let starts = Self.count(Self.taskStarted, in: file)
             segment.earlier = max(0, (starts > 0 ? starts : Self.count(Self.turnContext, in: file)) - started)
         } else {
@@ -104,7 +79,6 @@ public struct CodexRolloutFormat: HandoffFormat {
         return segment
     }
 
-    /// A thread's newest name in Codex's index (`{id, thread_name}` lines, appended as it's renamed).
     static func threadName(_ thread: String, index: URL) -> String? {
         guard let data = try? Data(contentsOf: index) else { return nil }
         for line in data.jsonLines(containing: thread).reversed() {
@@ -116,13 +90,10 @@ public struct CodexRolloutFormat: HandoffFormat {
         return nil
     }
 
-    /// Files up to this size have their turns counted (a byte scan, no parsing); a longer one's
-    /// older turns are "earlier turns", uncounted.
     static let countLimit = 256 << 20
     private static let taskStarted = Data(#""type":"task_started""#.utf8)
     private static let turnContext = Data(#""type":"turn_context""#.utf8)
 
-    /// How many times `needle` occurs in the file, scanned in place.
     static func count(_ needle: Data, in file: URL) -> Int {
         guard let data = try? Data(contentsOf: file, options: .alwaysMapped) else { return 0 }
         return data.withUnsafeBytes { bytes -> Int in
@@ -144,19 +115,15 @@ public struct CodexRolloutFormat: HandoffFormat {
     private static let wanted = [#""type":"response_item""#, #""type":"turn_context""#, #""type":"task_started""#, #""type":"turn_aborted""#, #""type":"error""#]
         .map { Data($0.utf8) }
 
-    /// Images in prompts over this size don't carry (Claude takes 5 MB a block).
     static let imageLimit = 5 << 20
 
     private struct Reader {
         let folder: URL
         var turns: [HandoffTurn] = []
         var current: HandoffTurn?
-        /// The turn the next prompt belongs to (`turn_context`).
         var turnId: String?
         var at: Date?
-        /// Calls waiting for their outputs, by call id: the step's index in `current`.
         var pending: [String: Int] = [:]
-        /// apply_patch calls make a step per file: their indexes.
         var patches: [String: [Int]] = [:]
         var model: String?
         var mode: String?
@@ -216,7 +183,6 @@ public struct CodexRolloutFormat: HandoffFormat {
             let texts = content.compactMap { $0["text"]?.string }
             switch item["role"]?.string {
             case "user":
-                // The harness's own user messages: environment, instructions, notices.
                 let prompt = texts.filter { !Self.isContext($0) }
                 var images: [HandoffImage] = []
                 var files: [String] = []
@@ -229,8 +195,6 @@ public struct CodexRolloutFormat: HandoffFormat {
                     }
                 }
                 guard !prompt.isEmpty || !images.isEmpty else { return }
-                // A message steered into a running turn joins it (older rollouts name no turns:
-                // each prompt is one).
                 if var turn = current, let turnId, turn.id == turnId {
                     turn.prompt += (turn.prompt.isEmpty ? "" : "\n\n") + prompt.joined(separator: "\n\n")
                     turn.images += images
@@ -242,12 +206,10 @@ public struct CodexRolloutFormat: HandoffFormat {
                 current?.images = images
                 current?.files = files
             case "assistant":
-                // Every message, in its place: the last one becomes the reply at the turn's end. A
-                // turn whose prompt was all context still has its words.
                 if current == nil { current = HandoffTurn(id: turnId ?? HandoffRecords.untracked + UUID().uuidString, prompt: "", at: at) }
                 current?.say(texts.joined(separator: "\n"))
             default:
-                break  // developer: Codex's own instructions
+                break
             }
         }
 
@@ -283,7 +245,6 @@ public struct CodexRolloutFormat: HandoffFormat {
             case "request_user_input", "request_user_input_async":
                 let questions = (arguments["questions"]?.array ?? []).compactMap { $0["question"]?.string }
                 step = HandoffStep(kind: .question, tool: name, title: questions.first ?? "a question", detail: questions.joined(separator: "\n"))
-            // Waiting, polling and messaging agents (their texts are encrypted) say nothing to carry.
             case "wait", "write_stdin", "sleep", "wait_agent", "send_message", "followup_task", "list_agents", "close_agent":
                 step = nil
             default:
@@ -294,7 +255,6 @@ public struct CodexRolloutFormat: HandoffFormat {
             add(step, call: call)
         }
 
-        /// Code mode's `exec` (a script) or `apply_patch` (the patch text).
         mutating func custom(_ item: JSONValue) {
             let name = item["name"]?.string ?? "tool"
             let input = item["input"]?.string ?? ""
@@ -313,7 +273,6 @@ public struct CodexRolloutFormat: HandoffFormat {
             }
         }
 
-        /// One step per file the patch touches, with its part of the patch as the diff.
         mutating func patch(_ text: String, call: String) {
             var indexes: [Int] = []
             for file in CodexRolloutFormat.patchFiles(text) {
@@ -340,7 +299,6 @@ public struct CodexRolloutFormat: HandoffFormat {
                 return
             }
             guard let index = pending.removeValue(forKey: call), index < (current?.steps.count ?? 0) else { return }
-            // Only its start and end are ever carried: a long output isn't held whole.
             current?.steps[index].output = HandoffRender.cut(text)
             if let exit = Self.exitCode(text) {
                 current?.steps[index].exitCode = exit
@@ -348,7 +306,6 @@ public struct CodexRolloutFormat: HandoffFormat {
             }
         }
 
-        /// A sub-agent's message to its parent: its final answer when it says so.
         mutating func agentMessage(_ item: JSONValue) {
             let text = (item["content"]?.array ?? []).compactMap { $0["text"]?.string }.joined(separator: "\n")
             guard text.contains("FINAL_ANSWER") else { return }
@@ -368,7 +325,6 @@ public struct CodexRolloutFormat: HandoffFormat {
             if let call, !call.isEmpty { pending[call] = (current?.steps.count ?? 1) - 1 }
         }
 
-        /// Ends the current turn: calls that never got an output were cut off.
         mutating func close() {
             guard var turn = current else { return }
             for index in pending.values where index < turn.steps.count && turn.steps[index].kind != .agent {
@@ -382,14 +338,12 @@ public struct CodexRolloutFormat: HandoffFormat {
             current = nil
         }
 
-        /// "Process exited with code 1" in exec_command's output.
         static func exitCode(_ text: String) -> Int? {
             guard let range = text.range(of: "exited with code ") else { return nil }
             return Int(text[range.upperBound...].prefix { $0.isNumber || $0 == "-" })
         }
     }
 
-    /// The command of a script whose only call is `tools.exec_command({cmd: "…"})`.
     static func execCommand(_ script: String) -> String? {
         guard script.components(separatedBy: "tools.").count == 2,
             let call = script.range(of: #"tools\.exec_command\(\s*\{\s*"?cmd"?\s*:\s*"#, options: .regularExpression)
@@ -413,7 +367,6 @@ public struct CodexRolloutFormat: HandoffFormat {
         return nil
     }
 
-    /// The files of an apply_patch text (`*** Update File: path` … ), each with its lines.
     static func patchFiles(_ text: String) -> [(path: String, kind: HandoffStep.Kind, body: String, added: Int, removed: Int)] {
         var files: [(path: String, kind: HandoffStep.Kind, body: String, added: Int, removed: Int)] = []
         var lines: [Substring] = []

@@ -1,7 +1,5 @@
 import Foundation
 
-/// One file's change, as hunks of a unified diff. Every source maps to it: Claude's
-/// `tool_use_result` (Edit / Write), Codex's `fileChange` items, and a git turn diff.
 public struct FileChange: Sendable, Hashable, Identifiable, Codable {
     public enum Kind: Sendable, Hashable, Codable {
         case add, update, delete
@@ -12,9 +10,7 @@ public struct FileChange: Sendable, Hashable, Identifiable, Codable {
         public enum Kind: Sendable, Hashable, Codable { case context, add, remove }
         public let kind: Kind
         public let text: String
-        /// Line number in the old file (context and removed lines).
         public let old: Int?
-        /// Line number in the new file (context and added lines).
         public let new: Int?
     }
 
@@ -24,19 +20,16 @@ public struct FileChange: Sendable, Hashable, Identifiable, Codable {
         public let lines: [Line]
     }
 
-    /// Absolute path.
     public let path: String
     public let kind: Kind
     public let hunks: [Hunk]
     public let added: Int
     public let removed: Int
     public let isBinary: Bool
-    /// Hunks stop after `lineLimit` lines; `added` / `removed` still count all of them.
     public let isTruncated: Bool
 
     public var id: String { path }
 
-    /// Lines kept per file. Past this a viewer offers the file instead of the diff.
     public static let lineLimit = 4000
 
     public init(path: String, kind: Kind, hunks: [Hunk], isBinary: Bool = false) {
@@ -55,15 +48,12 @@ public struct FileChange: Sendable, Hashable, Identifiable, Codable {
         self.isTruncated = isTruncated
     }
 
-    /// The same change under other paths (a box's file as its window here names it).
     public func at(_ place: (String) -> String) -> FileChange {
         let kind: Kind = if case .move(let from) = self.kind { .move(from: place(from)) } else { self.kind }
         return FileChange(
             path: place(path), kind: kind, hunks: hunks, added: added, removed: removed, isBinary: isBinary, isTruncated: isTruncated)
     }
 
-    /// The same change, with the hunks of another of the same file appended (one tool call
-    /// editing a file twice, or a turn's edits merged per file).
     public func merged(with later: FileChange) -> FileChange {
         let kind: Kind =
             switch (self.kind, later.kind) {
@@ -77,8 +67,6 @@ public struct FileChange: Sendable, Hashable, Identifiable, Codable {
             isTruncated: isTruncated || later.isTruncated)
     }
 
-    /// One change per path, in first-seen order: a turn's edits as one list (Claude reports
-    /// each tool call separately; Codex's `turn/diff/updated` and git already come merged).
     public static func mergedByPath(_ changes: [FileChange]) -> [FileChange] {
         var order: [String] = []
         var byPath: [String: FileChange] = [:]
@@ -94,14 +82,7 @@ public struct FileChange: Sendable, Hashable, Identifiable, Codable {
     }
 }
 
-// MARK: - Claude
-
 extension FileChange {
-    /// From the `tool_use_result` of a Claude Edit, MultiEdit or Write. Nil for other tools.
-    ///
-    /// Edit: `{filePath, structuredPatch:[{oldStart, newStart, lines:[" ctx","-old","+new"]}], …}`.
-    /// Write: `{type:"create"|"update", filePath, content, structuredPatch}`. `originalFile` (the
-    /// whole file) is ignored on purpose; only the hunks are kept.
     public init?(claudeToolResult r: JSONValue) {
         guard let path = r["filePath"]?.string, let patch = r["structuredPatch"]?.array else { return nil }
         if r["type"]?.string == "create" {
@@ -125,12 +106,7 @@ extension FileChange {
     }
 }
 
-// MARK: - Codex
-
 extension FileChange {
-    /// From a Codex `fileChange` item's `changes`: `[{path, kind:{type, move_path}, diff}]`.
-    /// `diff` is unified hunks for `update`, the file's content for `add`, and (when present)
-    /// the old content for `delete`.
     public static func codex(_ changes: JSONValue?) -> [FileChange] {
         (changes?.array ?? []).compactMap { c in
             guard let path = c["path"]?.string else { return nil }
@@ -142,7 +118,6 @@ extension FileChange {
                 return FileChange(path: path, kind: .delete, hunks: wholeFile(diff, as: .remove))
             default:
                 let parsed = UnifiedDiff.hunks(diff)
-                // `move_path` is where the file goes; `path` is where it was.
                 if let to = c["kind"]?["move_path"]?.string, !to.isEmpty {
                     return FileChange(
                         path: to, kind: .move(from: path), hunks: parsed.hunks, added: parsed.added,
@@ -156,10 +131,7 @@ extension FileChange {
     }
 }
 
-// MARK: - Building hunks
-
 extension FileChange {
-    /// A whole file as one hunk of added (new file) or removed (deleted file) lines.
     static func wholeFile(_ content: String, as kind: Line.Kind) -> [Hunk] {
         var lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         if lines.last == "" { lines.removeLast() }
@@ -170,8 +142,6 @@ extension FileChange {
                      lines.map { prefix + $0 }, budget: &budget)]
     }
 
-    /// Numbers raw `" "` / `"-"` / `"+"` lines from their hunk's start lines. Spends `budget`;
-    /// lines past it are dropped.
     static func hunk(oldStart: Int, newStart: Int, _ raw: [String], budget: inout Int) -> Hunk {
         var old = oldStart, new = newStart
         var lines: [Line] = []
@@ -191,7 +161,7 @@ extension FileChange {
                 old += 1
                 new += 1
             default:
-                continue  // "\ No newline at end of file"
+                continue
             }
             budget -= 1
         }
@@ -199,11 +169,7 @@ extension FileChange {
     }
 }
 
-// MARK: - Unified diff text
-
-/// Reads unified diff text: bare hunks (Codex's per-file `diff`) or git's multi-file patches.
 public enum UnifiedDiff {
-    /// Bare hunks for one file: `@@ -1,3 +1,3 @@` headers followed by their lines.
     static func hunks(_ text: String) -> (hunks: [FileChange.Hunk], added: Int, removed: Int, truncated: Bool) {
         var budget = FileChange.lineLimit
         var hunks: [FileChange.Hunk] = []
@@ -229,8 +195,6 @@ public enum UnifiedDiff {
         return (hunks, added, removed, budget <= 0)
     }
 
-    /// A git patch (`git diff`, `git diff-tree -p`, Codex's `turn/diff/updated`) as one change
-    /// per file. Relative paths are resolved against `root`.
     public static func files(_ text: String, root: URL? = nil) -> [FileChange] {
         var result: [FileChange] = []
         var section: [Substring] = []
@@ -272,15 +236,12 @@ public enum UnifiedDiff {
             added: parsed.added, removed: parsed.removed, isBinary: binary, isTruncated: parsed.truncated)
     }
 
-    /// Binary and mode-only sections have no `---` / `+++` lines, so the path comes from
-    /// `diff --git a/<path> b/<path>`, whose halves are the same length when nothing was renamed.
     private static func headerPath(_ line: Substring) -> String? {
         let pair = line.dropFirst("diff --git ".count)
         guard pair.count >= 7 else { return nil }
         return path(pair.suffix(pair.count / 2), strip: "b/")
     }
 
-    /// `-1,3 +1,4` from `@@ -1,3 +1,4 @@ …`.
     static func hunkHeader(_ line: Substring) -> (Int, Int)? {
         let parts = line.split(separator: " ")
         guard parts.count >= 3, parts[1].hasPrefix("-"), parts[2].hasPrefix("+") else { return nil }
@@ -289,7 +250,6 @@ public enum UnifiedDiff {
         return (old, new)
     }
 
-    /// A path from a header line: unquoted, without git's `a/` / `b/`, `/dev/null` as nil.
     private static func path(_ raw: Substring, strip prefix: String? = nil) -> String? {
         var s = String(raw.split(separator: "\t").first ?? raw)
         if s.hasPrefix("\""), s.hasSuffix("\""), s.count >= 2 { s = String(s.dropFirst().dropLast()) }

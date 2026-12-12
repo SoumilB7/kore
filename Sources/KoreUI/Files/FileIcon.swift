@@ -1,14 +1,10 @@
 import SwiftUI
 
-/// What a file's icon shows (look §3): an SF Symbol where one fits the kind, else a two-letter
-/// monogram (TS, PY, GO). One colour, the row's: the git state's, else the text's or secondary.
-/// A name costs one or two dictionary lookups, no switch or path parsing per redraw.
 enum FileGlyph: Hashable, Sendable {
     case file, text, markdown, swift, json, html, xml, css, sql, shell, config, env, gitignore, lock
     case image, pdf, docker, make, archive, audio, video, table, notebook, font
     case typescript, javascript, python, go, rust, java, kotlin, c, cpp, header
 
-    /// The SF Symbol, or nil for a monogram.
     var symbol: String? {
         switch self {
         case .file: "doc"
@@ -38,7 +34,6 @@ enum FileGlyph: Hashable, Sendable {
         }
     }
 
-    /// The two letters drawn for a language with no symbol of its own.
     var monogram: String? {
         switch self {
         case .typescript: "TS"
@@ -64,7 +59,6 @@ enum FileGlyph: Hashable, Sendable {
         return byExt[String(lower[lower.index(after: dot)...])] ?? .file
     }
 
-    /// Whole names (lowercased) that say more than their extension.
     private static let byName: [String: FileGlyph] = [
         "dockerfile": .docker, "containerfile": .docker, ".dockerignore": .docker,
         "makefile": .make, "gnumakefile": .make, "justfile": .make,
@@ -94,7 +88,6 @@ enum FileGlyph: Hashable, Sendable {
     }()
 }
 
-/// A file's glyph in its 14 box. A folder takes the same box, so names line up beside it.
 struct FileIconView: View {
     let name: String
     var color: Color = Theme.secondary

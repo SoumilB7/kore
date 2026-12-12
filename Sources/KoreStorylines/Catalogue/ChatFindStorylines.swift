@@ -2,17 +2,10 @@ import AppKit
 import KoreUI
 import src
 
-/// ⌘F in a chat, as VS Code's find widget (the owner, 2026-12-04): the bar over the transcript's
-/// top right takes the keys; typing finds as it goes over the whole conversation ("1 of 6"),
-/// the folded turn's command output too; Enter and ⇧Enter go round the matches, each scrolled
-/// onto the screen (a box opened for the one in a folded command); ⌥⌘C and ⌥⌘R toggle Match Case
-/// and Regex; a bad expression says so; Escape gives the keys back to the composer; ⌘F again
-/// finds the bar as it was left.
 final class ChatFind: Storyline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
 
-    /// A tall answer, the match in its middle: far off screen from its end.
     static let tall = (1...60).map { i in
         i == 30 ? "Paragraph \(i): the needle is in the middle." : "Paragraph \(i) of a long answer, wrapping across the column, nothing to find."
     }.joined(separator: "\n\n")
@@ -32,13 +25,10 @@ final class ChatFind: Storyline {
             Key(.cmd("f")),
             Self.expect("the bar open, its field with the keys") { $0.findOpen && $0.findFieldFocused },
             TypeText("needle"),
-            // From the reader's place at the end, past the last match: round to the first, as VS
-            // Code goes from a cursor past the last.
             Self.expect("six matches (the message, the command, its output, the answers), the first on screen, the end no longer followed") {
                 !$0.findSearching && $0.findCount == "1 of 6" && $0.findCurrentShown && !$0.findFollowsEnd
             },
             Snapshot("chat-find"),
-            // Enter six times: round the six, each on screen, back where it began.
             Do("note where it starts") { story in ChatFindNote.start = try Self.transcript(story).findCount },
         ] + (1...6).flatMap { n -> [any Step] in
             [
@@ -48,7 +38,6 @@ final class ChatFind: Storyline {
                 },
             ]
         } + [
-            // ⇧Enter: back one.
             Key(KeyChord(.returnKey, .shift)),
             Self.expect("the one before, on screen") { $0.findCurrentShown && $0.findCount != ChatFindNote.start },
             Key(.cmdOption("c")),
@@ -84,16 +73,11 @@ final class ChatFind: Storyline {
     }
 }
 
-/// Where a storyline's round of the matches began.
 @MainActor enum ChatFindNote {
     static var start = ""
     static var before = ""
 }
 
-/// Typing in the bar over a long chat never waits for the search (nav P0): 1500 turns of
-/// twelve paragraphs (about 1.6 MB of text, most of it above the window and never built), "zebra"
-/// typed a key at a time with the frames recorded; each key's time, the frames, and how long the
-/// last search took to come back, in `ChatFindNav.nav.notes`.
 final class ChatFindNav: Storyline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.claude, .codex] }

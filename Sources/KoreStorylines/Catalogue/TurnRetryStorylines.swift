@@ -1,7 +1,6 @@
 import KoreUI
 import src
 
-/// A tool can be genuinely slow: however quiet, it shows no warning and nothing restarts it.
 final class QuietToolRetry: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript {
@@ -27,13 +26,11 @@ final class QuietToolRetry: ChatStoryline {
     }
 }
 
-/// Holds past the stall wait while the tool says nothing.
 private struct StayQuiet: Step {
     var label: String { "Stay quiet past the stall wait" }
     func run(_ story: StoryContext) async throws { try await Task.sleep(for: .seconds(4)) }
 }
 
-/// A stopped tool has no final answer, but its folded turn still exposes Retry.
 final class InterruptedToolRetry: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript {
@@ -68,8 +65,6 @@ private struct PressEndedTurnRetry: Step {
     }
 }
 
-/// A turn the model's safeguards refused: its notice offers an earlier model from the CLI's list
-/// and the message again with a line of context, not a plain Retry. Each does what it says.
 final class RefusedTurnChoices: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.claude] }
@@ -92,7 +87,6 @@ final class RefusedTurnChoices: ChatStoryline {
     override func steps() -> [any Step] {
         super.steps() + [
             Expect("Switch models when flagged starts on") { _ in RefusalFallback.saved },
-            // Its switch sits at the foot of a Claude chat's model picker.
             Press(.id(StoryID.Composer.model)), WaitForElement(.id(StoryID.Composer.models)),
             Press(.id(StoryID.Composer.refusalSwitch)),
             Expect("off from the model picker") { _ in !RefusalFallback.saved },

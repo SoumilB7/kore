@@ -4,9 +4,6 @@ import KoreCore
 import LinkProtocol
 import Testing
 
-/// One device, one row (I1) through the SSH → KoreNet move: the boxes the Devices popup lists,
-/// the box list following a rekey, the directory hearing a box's `net.node`, and a duplicate
-/// left on disk repaired at launch. Scratch defaults and folders, no link, no clock.
 @MainActor
 @Suite struct OneRowPerDeviceTests {
     let root: URL
@@ -35,8 +32,6 @@ import Testing
         DevicesPicture.boxKeys(listed: listed, entries: entries).map(\.key)
     }
 
-    // MARK: The boxes listed, by state
-
     @Test func sshOnlyIsItsAlias() {
         #expect(DevicesPicture.boxKeys(listed: ["mybox"], entries: []) == [.init("mybox", listed: "mybox")])
     }
@@ -46,8 +41,6 @@ import Testing
         #expect(Self.keys(["mybox"], [Self.entry(enrolled: true, nodeKey: nil)]) == ["mybox"])
     }
 
-    /// The live bug: the rekey moved the kept list to the id, the list in memory still says the
-    /// alias, and the entry is rekeyed.
     @Test func rekeyedWhileTheListSaysTheAliasIsTheIdOnce() {
         #expect(DevicesPicture.boxKeys(listed: ["mybox"], entries: [Self.entry(rekeyed: true)]) == [.init(Self.id, listed: "mybox")])
     }
@@ -61,10 +54,8 @@ import Testing
         #expect(Self.keys([Self.id], [Self.entry(rekeyed: true)]) == [Self.id])
     }
 
-    /// A crash mid-journal: the stores half moved, the entry not marked, the list on the alias.
     @Test func midRekeyIsTheAliasOnce() {
         #expect(Self.keys(["mybox"], [Self.entry(rekeyed: false)]) == ["mybox"])
-        // Its defaults moved before the mark: the id, still once.
         #expect(Self.keys([Self.id], [Self.entry(rekeyed: false)]) == [Self.id])
     }
 
@@ -72,11 +63,8 @@ import Testing
         let other = UUID()
         let keys = Self.keys(["mybox"], [Self.entry(rekeyed: true), Self.entry(device: other)])
         #expect(keys == [Self.id, other.uuidString.lowercased()])
-        // Not enrolled and not listed: not a row.
         #expect(Self.keys([], [Self.entry(enrolled: false)]).isEmpty)
     }
-
-    // MARK: One row, its route a property
 
     static func picture(_ box: BoxFacts, state: NetState = .installed) -> DevicesPicture {
         DevicesPicture.make(
@@ -104,14 +92,11 @@ import Testing
         #expect(picture.devices.count == 1 && picture.devices[0].route == .ssh && !picture.devices[0].canJoin)
     }
 
-    // MARK: Tailscale off on the box (G14), identity changed (G10)
-
     @Test func tailscaleOffOnTheBoxSaysSoAndOffersNoJoin() {
         var entry = Self.entry(rekeyed: true)
         entry.nodeKey = nil
         let row = Self.picture(Self.facts(entry, online: true, route: .ssh(alias: "mybox", grant: "laptop"))).devices[0]
         #expect(!row.canJoin && row.tailscaleOff)
-        // One line and one action, the same as a stopped upgrade's: Copy sudo line.
         #expect(DevicesWords.detail(row, now: DevicesPictureTests.now) == "Tailscale is off on mybox")
         #expect(row.upgradeFix == .copy(BoxNetJoin.sudoLine))
     }
@@ -127,8 +112,6 @@ import Testing
         let row = Self.picture(Self.facts(entry, online: true, route: .ssh(alias: "mybox", grant: "laptop"))).devices[0]
         #expect(DevicesWords.detail(row, now: DevicesPictureTests.now) == "may be an attack · its identity changed")
     }
-
-    // MARK: What a box's net.node changes
 
     static func node(device: UUID = device, key: Data = Data([1]), on: Bool = true, nodeKey: String? = "nodekey:box") -> NetNodeWire.Node {
         NetNodeWire.Node(device: device, identityKey: key, name: "mybox", on: on, nodeKey: nodeKey)
@@ -150,11 +133,9 @@ import Testing
     @Test func anotherIdentityKeyIsRefusedAndFlagged() {
         let heard = NodeDirectory.heard(Self.node(key: Data([9])), before: Self.entry(rekeyed: true), ssh: "mybox")
         #expect(heard.refused && heard.entry.identityChanged && heard.entry.identityKey == Data([1]))
-        // Never dialled on the tailnet as it was: SSH only, quietly; its last key kept.
         #expect(heard.entry.nodeKey == nil && heard.entry.lastNodeKey == "nodekey:box" && !heard.entry.listening)
     }
 
-    /// The tailnet peer coming online is the box, by its key now or the one it last listened on.
     @Test func aPeerIsTheBoxByItsLastKeyWhileTailscaleIsOff() {
         var entry = Self.entry(rekeyed: true)
         #expect(entry.isPeer("nodekey:box") && !entry.isPeer("nodekey:other"))
@@ -183,10 +164,6 @@ import Testing
         #expect(pauses.contains(other.uuidString.lowercased()))
     }
 
-    // MARK: The box list follows the rekey
-
-    /// A box of the list's own: an id is listed while Kore's directory knows it (`BoxAddress`),
-    /// so its entry is added there (another device and alias than any other test's), then goes.
     struct Listed {
         let alias = "row-" + UUID().uuidString.prefix(8).lowercased()
         let device = UUID()
@@ -209,7 +186,6 @@ import Testing
     @Test func aRekeyRenamesTheRowKeepingWhatsKnown() {
         let box = Listed()
         defer { box.done(); cleanUp() }
-        // What's known of it: its folders, from its copy under the alias.
         let cache = HostCache(alias: box.alias, root: root.appendingPathComponent("hosts"))
         var state = HostCache.State()
         state.folders = [BoxFolder(path: "/home/me/p")]
@@ -239,8 +215,6 @@ import Testing
         #expect(list([box.id, "other", box.id]).boxes.map(\.alias) == [box.id, "other"])
     }
 
-    // MARK: A duplicate already on disk, repaired at launch
-
     private var migration: NodeMigration { NodeMigration(root: root, defaults: defaults) }
 
     private func write(_ body: String, _ path: String) throws {
@@ -251,7 +225,6 @@ import Testing
 
     private func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path) }
 
-    /// The owner's Mac: rekeyed, then a copy still on the alias wrote the alias back.
     private func seedDuplicate() throws -> NodeDirectory {
         try write("{}", "hosts/mybox/state.json")
         defaults.set(["mybox"], forKey: "boxHosts")
@@ -261,7 +234,6 @@ import Testing
         try migration.rekey(from: "mybox", to: NodeID(Self.id))
         let directory = NodeDirectory(defaults: defaults)
         directory.upsert(Self.entry(rekeyed: true))
-        // Written back under the alias after the move.
         try write("log", "hosts/mybox/chats/late.log")
         defaults.set([Self.id, "mybox"], forKey: "boxHosts")
         defaults.set(["/home/me/c", "/home/me/a"], forKey: "boxRecents.mybox")
@@ -298,7 +270,6 @@ import Testing
         #expect(exists("hosts/mybox/chats/late.log"))
     }
 
-    /// A crash after the stores moved, before the entry was marked: marked at launch.
     @Test func aRekeyNotMarkedIsMarked() throws {
         defer { cleanUp() }
         try write("{}", "hosts/mybox/state.json")

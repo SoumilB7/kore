@@ -1,9 +1,6 @@
 import Foundation
 import KoreCore
 
-/// A recorded CLI session (phase 12's cassette format, `Tests/Fixtures/cassettes`): a header line,
-/// then one `{t, dir, p, line}` per raw line on the wire ("in" to the CLI, "out", "err"), and an
-/// "exit" line.
 struct Cassette {
     struct Line {
         let t: Double

@@ -3,8 +3,6 @@ import KoreCore
 import KoreUI
 import src
 
-/// A real PTY survives chat-tab changes and panel hiding, follows native sizing and ends when
-/// its window closes. The explorer stays outside the split, full height.
 final class WindowTerminal: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -39,7 +37,6 @@ final class WindowTerminal: ChatStoryline {
             Snapshot("terminal-explorer"),
             Do("Resize the window with the explorer docked") { $0.window?.setContentSize(CGSize(width: 760, height: 540)) },
             WaitIdle(),
-            // Begun narrow, the explorer was closed to reach the sash: shown again, now docked.
             ExplorerShown(),
             WaitIdle(),
             Expect("the terminal stays beside the explorer and inside the window") { story in
@@ -56,8 +53,6 @@ final class WindowTerminal: ChatStoryline {
     }
 }
 
-/// Rename the running shell through the header and themed menu without sending its name
-/// to the PTY, then cancel, reset and retain it through hiding and tab switches.
 final class RenameTerminal: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override func steps() -> [any Step] {
@@ -104,8 +99,6 @@ final class RenameTerminal: ChatStoryline {
     }
 }
 
-/// Opening an agent's command from Agents watches it without typing into the CLI; Stop goes
-/// through its owning chat. A finished command opens safely prepared in a fresh shell.
 final class AgentCommandTerminal: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents, .gate] }
     static let liveID = "terminal-live"
@@ -176,8 +169,6 @@ final class AgentCommandTerminal: ChatStoryline {
     }
 }
 
-/// An ended command opens as a shell shows one it ran: its line, the output Kore kept, its exit
-/// in a faint line, then a live prompt. Nothing runs again.
 final class EndedCommandHistory: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     static let id = "terminal-history"
@@ -221,8 +212,6 @@ final class EndedCommandHistory: ChatStoryline {
     }
 }
 
-/// A running command's row in the terminal list carries the pulsing dot the header shows for
-/// the selected one; it goes once the command ends.
 final class RunningTerminalCue: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     static let id = "terminal-cue"
@@ -278,11 +267,8 @@ private struct TerminalWindowCloses: Step {
 private struct TerminalResize: Step {
     var label: String { "Drag the terminal sash upward" }
     func run(_ story: StoryContext) async throws {
-        // Below 700pt the explorer floats over the window and a press outside it only closes it:
-        // closed first (its toggle), as a person reaching for the sash would.
         if story.app.workspace?.explorerOpen == true, story.app.workspace?.hasOverlay == true {
             try await Command(.toggleExplorer).run(story)
-            // Gone from the window, not only closed: it slides out over the sash's middle first.
             try await story.until("the floating explorer gone") {
                 story.app.workspace?.hasOverlay == false && StoryElement(StoryID.Explorer.newfile)?.frame == nil
             }

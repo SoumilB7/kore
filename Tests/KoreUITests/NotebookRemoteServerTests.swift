@@ -4,11 +4,6 @@ import Testing
 
 @testable import src
 
-/// "Select another kernel… → Existing Jupyter server" (design §3a): Kore uses a server it didn't
-/// start, by URL and token. On a fake server (a URLProtocol answering Jupyter's REST API): what
-/// Kore asks it, that it lists its specs and kernels, ends only kernels it started, never shuts
-/// the server down, and keeps the token in memory or a 0600 file. One live probe (gated) runs a
-/// real `jupyter server` the test starts itself.
 @Suite("Notebook remote server")
 @MainActor
 struct NotebookRemoteServerTests {
@@ -18,7 +13,6 @@ struct NotebookRemoteServerTests {
         return dir
     }
 
-    /// A JupyterEngine (Kore's own server never started) whose remotes talk to fake servers.
     func engine(_ dir: URL) -> JupyterEngine {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FakeJupyterProtocol.self]
@@ -76,14 +70,12 @@ struct NotebookRemoteServerTests {
         let before = try await remote.runningKernels()
         #expect(before.map(\.id) == ["owner-k"] && before[0].notebookPath == "/analysis.ipynb")
 
-        // A kernel Kore starts: its own session, a path no one else has; closing ends that session only.
         let mine = try await remote.open(notebook: URL(fileURLWithPath: "/Users/x/work/analysis.ipynb"), spec: "python3")
         let created = try #require(fake.sessionPaths.last)
         #expect(created.hasPrefix("kore-") && created.hasSuffix("/analysis.ipynb") && created != "analysis.ipynb")
         #expect(try await remote.runningKernels().count == 2)
         await remote.close(mine)
 
-        // The owner's running kernel, joined: closing only disconnects.
         let joined = try await remote.open(notebook: URL(fileURLWithPath: "/Users/x/work/b.ipynb"), running: "owner-k")
         #expect(joined.spec.displayName == "Python 3 (ipykernel)")
         await remote.close(joined)
@@ -97,7 +89,7 @@ struct NotebookRemoteServerTests {
         #expect(fake.log.allSatisfy { !$0.contains("shutdown") })
         await #expect(throws: NotebookEngineError.self) { try await remote.install() }
         #expect(await remote.otherKernels(near: nil, trusted: true).isEmpty)
-        #expect(!engine.isServerRunning)  // Kore's own server never started
+        #expect(!engine.isServerRunning)
     }
 
     @Test func aRememberedTokenIsKeptOnlyInA0600File() async throws {
@@ -109,12 +101,10 @@ struct NotebookRemoteServerTests {
         let url = try #require(try await first.connect(server: "http://\(fake.host):8888/?token=s3cret", token: nil, remember: false).server)
         #expect(first.knownServers() == [url])
         #expect(!FileManager.default.fileExists(atPath: file.path))
-        // In memory: the same launch reconnects without the token.
         _ = try await first.connect(server: "http://\(fake.host):8888", token: nil, remember: true)
         let mode = try #require(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int)
         #expect(mode == 0o600)
         #expect(try String(contentsOf: file, encoding: .utf8).contains("s3cret"))
-        // After a relaunch: offered again, and connects with the kept token.
         let second = engine(dir)
         #expect(second.knownServers() == [url])
         _ = try await second.connect(server: url.absoluteString, token: nil, remember: false)
@@ -156,9 +146,9 @@ struct NotebookRemoteServerTests {
         engine.terminate()
         let waited = Date().timeIntervalSince(start)
         #expect(waited < 1.5)
-        #expect(fake.sessionIDs == ["owner-s"])  // Kore's two ended; the owner's session and kernel stay
+        #expect(fake.sessionIDs == ["owner-s"])
         #expect(fake.log.filter { $0.hasPrefix("DELETE") }.sorted() == ["DELETE api/sessions/s1", "DELETE api/sessions/s2"])
-        #expect(slow.log.contains("DELETE api/sessions/s1"))  // asked; it answers after Kore is gone
+        #expect(slow.log.contains("DELETE api/sessions/s1"))
         #expect((fake.log + slow.log).allSatisfy { !$0.contains("shutdown") && !$0.contains("api/kernels/") })
     }
 
@@ -166,18 +156,16 @@ struct NotebookRemoteServerTests {
         let dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
         let fake = FakeJupyter(host: "left-\(UUID().uuidString.prefix(8)).test", token: "s3cret")
-        fake.add(session: "left", path: "kore-0a1b2c3d/old.ipynb", connections: 0)    // a Kore that quit
-        fake.add(session: "live", path: "kore-99aa88bb/new.ipynb", connections: 1)    // another Kore, still open
-        fake.add(session: "mine", path: "kore-notes/plan.ipynb", connections: 0)      // the owner's folder
-        fake.add(session: "idle", path: "work/kore-0a1b2c3d.ipynb", connections: 0)   // the owner's, idle
+        fake.add(session: "left", path: "kore-0a1b2c3d/old.ipynb", connections: 0)
+        fake.add(session: "live", path: "kore-99aa88bb/new.ipynb", connections: 1)
+        fake.add(session: "mine", path: "kore-notes/plan.ipynb", connections: 0)
+        fake.add(session: "idle", path: "work/kore-0a1b2c3d.ipynb", connections: 0)
         _ = try await engine(dir).connect(server: "http://\(fake.host):8888", token: "s3cret", remember: false)
         #expect(fake.log.filter { $0.hasPrefix("DELETE") } == ["DELETE api/sessions/left"])
         #expect(fake.sessionIDs == ["owner-s", "live", "mine", "idle"])
         #expect(RemoteJupyterEngine.isKoreSession("kore-\(NotebookCell.newID())/x.ipynb"))
         #expect(!RemoteJupyterEngine.isKoreSession("kore-0A1B2C3D/x.ipynb") && !RemoteJupyterEngine.isKoreSession("kore-0a1b2c3d"))
     }
-
-    // MARK: One live probe (KORE_LIVE_JUPYTER=1): a jupyter server this test starts, no model
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["KORE_LIVE_JUPYTER"] == "1"))
     func liveProbeAgainstAServerKoreDidntStart() async throws {
@@ -197,7 +185,7 @@ struct NotebookRemoteServerTests {
         var env = ProcessInfo.processInfo.environment
         env["JUPYTER_CONFIG_DIR"] = dir.appendingPathComponent("config").path
         env["JUPYTER_RUNTIME_DIR"] = dir.appendingPathComponent("runtime").path
-        env["JUPYTER_DATA_DIR"] = dir.appendingPathComponent("data").path  // nothing in ~/Library/Jupyter
+        env["JUPYTER_DATA_DIR"] = dir.appendingPathComponent("data").path
         env["JUPYTER_TOKEN"] = token
         p.environment = env
         let log = dir.appendingPathComponent("server.log")
@@ -209,7 +197,6 @@ struct NotebookRemoteServerTests {
             p.terminate()
             p.waitUntilExit()
         }
-        // The owner's side: their server, and a kernel they started.
         let theirs = JupyterAPI(base: URL(string: "http://127.0.0.1:\(port)/")!, token: token)
         var up = false
         for _ in 0..<300 where !up {
@@ -242,7 +229,6 @@ struct NotebookRemoteServerTests {
         #expect(b2.text("text/plain") == "6")
         await remote.close(joined)
 
-        // Their kernel and server are still there; Kore's kernel is gone; Kore started no server.
         var ids: [String] = []
         for _ in 0..<50 {
             ids = (try await theirs.call("GET", "api/kernels")?.array ?? []).compactMap { $0["id"]?.string }
@@ -254,7 +240,6 @@ struct NotebookRemoteServerTests {
         #expect(p.isRunning && status != nil)
         #expect(!engine.isServerRunning)
 
-        // Kore quits with a kernel open there: it ends within about a second; theirs stays.
         let open = try await remote.open(notebook: URL(fileURLWithPath: "/nowhere/left.ipynb"), spec: "python3")
         let quit = Date()
         engine.terminate()
@@ -276,8 +261,6 @@ struct NotebookRemoteServerTests {
     }
 }
 
-/// A Jupyter server's REST API, answered in process: a kernel and session of the owner's, kernel
-/// specs, sessions Kore makes. Each test uses its own host.
 final class FakeJupyter: @unchecked Sendable {
     let host: String
     let token: String
@@ -292,7 +275,6 @@ final class FakeJupyter: @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var servers: [String: FakeJupyter] = [:]
 
-    /// Seconds a DELETE takes to answer (a slow server at quit).
     let delay: Double
 
     init(host: String, token: String, basePath: String = "/", delay: Double = 0) {
@@ -303,8 +285,6 @@ final class FakeJupyter: @unchecked Sendable {
         Self.lock.withLock { Self.servers[host] = self }
     }
 
-    /// A session already on the server (a Kore that quit, another Kore, the owner's), with how
-    /// many clients its kernel has.
     func add(session id: String, path: String, connections: Int) {
         lock.withLock {
             kernels.append(("k-\(id)", "python3", connections))

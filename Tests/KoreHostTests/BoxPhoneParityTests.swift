@@ -12,12 +12,9 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// A phone on a box gets what a phone on a Mac gets: "/" commands while the chat's CLI sleeps,
-/// uploads, attachments, diffs and earlier history, Auto's cards, and the box's own words.
 @Suite("kore-host, a phone's parity with a Mac", .serialized)
 @MainActor
 struct BoxPhoneParityTests {
-    /// A box with one chat, each CLI start a new stand-in, and a grant at `control`.
     func rig(_ provider: String = "claude", control: GrantControl = .act) throws -> (HostRig, Grant, HostChat, () -> [StreamStandIn]) {
         let rig = try HostRig()
         rig.host.sessionEnv["HOME"] = rig.root.path
@@ -61,35 +58,26 @@ struct BoxPhoneParityTests {
         return found!
     }
 
-    // MARK: 1. "/" commands while the CLI sleeps
-
     @Test(arguments: ["claude", "codex"])
     func slashCommandsGoWhileTheCLISleeps(_ provider: String) async throws {
         let (rig, _, hc, made) = try rig(provider)
         defer { rig.finish() }
-        // Never started: the CLI's own built-ins.
         let builtin = provider == "claude" ? "security-review" : "goal"
         #expect(HostMeta.facts(hc).commands.contains(builtin))
         #expect(HostMeta.meta(hc).commands?.contains { $0.name == builtin } == true)
         #expect(LinkPolicy.check(.send(chatId: hc.id, text: "/nope", blobs: []), HostMeta.facts(hc)) == .deny(.command, "This chat doesn't offer /nope."))
-        // Started: the CLI's list ("review" from the stand-in), kept with the chat.
         #expect(rig.host.apply(.send(chatId: hc.id, text: "hi"), id: "1", control: .act) { _ in }?.ok == true)
         try await until { hc.record.commands?.map(\.name) == ["review"] && hc.idle }
         rig.host.sleep(hc)
         #expect(!hc.cliRunning)
-        // And Kore's /rename besides.
         #expect(HostMeta.facts(hc).commands == ["review", "rename"])
         #expect(HostMeta.meta(hc).commands?.map(\.name) == ["review", "rename"])
-        // Asleep, the command is taken, starts the CLI and reaches it.
         #expect(rig.host.apply(.send(chatId: hc.id, text: "/review now"), id: "2", control: .act) { _ in }?.ok == true)
         try await until { made().count == 2 && made()[1].calls.contains { $0.hasPrefix("send /review now") } }
-        // Kept across a restart.
         rig.restart()
         let back = try #require(rig.host.chat(hc.id))
         #expect(back.record.commands?.map(\.name) == ["review"] && HostMeta.facts(back).commands == ["review", "rename"])
     }
-
-    // MARK: 2. Uploads from a phone
 
     @Test func aPhoneThatActsUploadsAndSendsFiles() async throws {
         let (rig, grant, hc, made) = try rig()
@@ -106,11 +94,9 @@ struct BoxPhoneParityTests {
         #expect(try await result(client, "s1").ok)
         try await until { made().first?.files.isEmpty == false }
         #expect(try Data(contentsOf: try #require(made().first?.files.first?.url)) == data)
-        // Sent once: the same blob again, or one never uploaded, is refused in words.
         client.socket.send(.cmd(id: "s2", .send(chatId: hc.id, text: "again", blobs: [blob])))
         let again = try await result(client, "s2")
         #expect(again.code == .goneBlob && again.message == "A file wasn't uploaded, or expired. Attach it again.")
-        // A message carries ten files at most, as from a Mac.
         client.socket.send(.cmd(id: "s3", .send(chatId: hc.id, text: "x", blobs: (0..<11).map { "b\($0)" })))
         #expect(try await result(client, "s3").code == .goneBlob)
         #expect(LinkPolicy.check(.send(chatId: hc.id, text: "x", blobs: (0..<11).map { "b\($0)" }), HostMeta.facts(hc)) == .deny(.invalid, "Nothing to send, or too long."))
@@ -127,7 +113,6 @@ struct BoxPhoneParityTests {
     }
 
     @Test func uploadsKeepToTheHourAndToFilesWaiting() async throws {
-        // 256 MB an hour: 21 files of 12 MB fit, the 22nd waits for the hour to move on.
         var limits = HostLimits()
         let start = Date(timeIntervalSince1970: 1_000_000)
         for i in 0..<21 {
@@ -138,10 +123,8 @@ struct BoxPhoneParityTests {
         let over = limits.uploadFits(LinkUploads.maxSize, at: start.addingTimeInterval(60))
         let later = limits.uploadFits(LinkUploads.maxSize, at: start.addingTimeInterval(3600))
         #expect(!over && later)
-        // Twenty finished files waiting at most, as a Mac keeps a phone's.
         let (rig, grant, _, _) = try rig()
         defer { rig.finish() }
-        // A second between uploads: the message rate isn't what's tested here.
         var clock = Date()
         rig.host.now = { clock }
         let client = try await StreamClient(rig, grant: grant)
@@ -153,8 +136,6 @@ struct BoxPhoneParityTests {
         let full = try await upload(client, "over", name: "a.txt", mime: "text/plain", Data("b".utf8))
         #expect(full.code == .busy && full.message == "Too many files waiting to be sent.")
     }
-
-    // MARK: 3. A phone's reads: attachments, diffs, earlier history
 
     @Test func attachmentsDiffsAndEarlierHistoryLoadAsFromAMac() async throws {
         let (rig, grant, hc, made) = try rig()
@@ -178,7 +159,6 @@ struct BoxPhoneParityTests {
         }
         guard case .blobChunk(_, let mime, _, let total, let piece) = try await get("g1", ref, .full) else { Issue.record("no chunk"); return }
         #expect(mime == "text/plain" && total == data.count && Data(base64Encoded: piece) == data)
-        // A turn that changed a file: its diff, live and once the CLI has gone.
         let turn = "t-edit"
         let path = rig.folder.appendingPathComponent("a.swift").path
         let hunk = FileChange.Hunk(oldStart: 0, newStart: 1, lines: [.init(kind: .add, text: "let a = 1", old: nil, new: 1)])
@@ -204,12 +184,10 @@ struct BoxPhoneParityTests {
         #expect(!hc.cliRunning)
         guard case .diffHunks(_, _, let kept, _) = try await diff("d2") else { Issue.record("no diff once asleep"); return }
         #expect(kept == hunks)
-        // The attachment too, read from the log's paths; a ref the chat doesn't hold is refused.
         guard case .blobChunk(_, _, _, _, let again) = try await get("g2", ref, .full) else { Issue.record("no chunk once asleep"); return }
         #expect(Data(base64Encoded: again) == data)
         guard case .result(let refused) = try await get("g3", "nope/0", .full) else { Issue.record("no refusal"); return }
         #expect(refused.code == .deniedRef)
-        // Earlier history: read from the CLI (started for it) and put first, the window grown.
         client.socket.send(.txOpen(chatId: hc.id, last: 60))
         _ = try await message(client) { if case .txPage = $0 { true } else { false } }
         client.socket.send(.txEarlier(chatId: hc.id))
@@ -235,8 +213,6 @@ struct BoxPhoneParityTests {
         #expect(try await result(client, "g1").code == .deniedRef)
     }
 
-    // MARK: 4. Auto's cards
-
     @Test func boxCardsAnswerAutosAsksAsTheMacDoes() throws {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -254,18 +230,15 @@ struct BoxPhoneParityTests {
         var refused = asked
         refused.allowNote = "Auto refused this: it reads outside the folder."
         #expect(labels(refused) == ["OK"], "Auto refused: OK only")
-        // The same answers a Mac's card offers (`LinkSnapshot` reads the same table).
         for approval in [plain, asked, refused] { #expect(HostMeta.card(approval, in: chat).actions == LinkProjection.permissionActions(approval)) }
-        // A Mac's Allow on a refused one stays refused.
         var noted = plain
         noted.allowNote = "Not in this folder."
         #expect(LinkProjection.permissionActions(noted).first?.refused == true)
     }
 
-    // MARK: 6. The box's own words
-
     @Test func whatABoxDoesntDoIsSaidForPeople() {
-        #expect(LinkPolicy.checkBox(.groupSet, ControlArgs(), nil, control: .full) == .deny(.invalid, "A box doesn't do that."))
-        #expect(LinkPolicy.checkBox(.boardNew, ControlArgs(), nil, control: .full) == .deny(.invalid, LinkPolicy.notTaken))
+        #expect(LinkPolicy.checkBox(.macStayAwake, ControlArgs(), nil, control: .full) == .deny(.invalid, "A box doesn't do that."))
+        #expect(LinkPolicy.checkBox(.accountPrivacy, ControlArgs(), nil, control: .full) == .deny(.invalid, LinkPolicy.notTaken))
+        #expect(LinkPolicy.checkBox(.groupSet, ControlArgs(), nil, control: .full) == .deny(.invalid, "Name the tab."))
     }
 }

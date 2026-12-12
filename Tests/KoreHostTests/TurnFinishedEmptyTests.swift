@@ -4,8 +4,6 @@ import Testing
 @testable import KoreHost
 @testable import src
 
-/// A turn can end before the chat holds a single entry: a box chat's first message is still
-/// held (queued, not yet settled) when the CLI starts the turn and refuses it.
 @MainActor
 struct TurnFinishedEmptyTests {
     @Test(arguments: [TurnOutcome.completed, .interrupted, .failed("no"), .authFailed("Not logged in")])

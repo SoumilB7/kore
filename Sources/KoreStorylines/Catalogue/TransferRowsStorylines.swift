@@ -2,16 +2,10 @@ import AppKit
 import HostClient
 import KoreUI
 
-// The explorer's transfer rows (the owner, 2026-12-05: "Lost mybox·10% before it answered"): each
-// lays out cleanly in every state (going, waiting, paused, failed with Retry and ✕ or Cancel,
-// lost), none drawn over another, also as a row turns from one state to the next.
-
-/// The ids made here, ended as the storyline ends.
 private final class TransferIDs {
     var all: [String: UUID] = [:]
 }
 
-/// Six rows at once, shown (the bar under the pointer), none over another and each inside the bar.
 private struct RowsApart: Step {
     let count: Int
     var label: String { "\(count) rows, none over another" }
@@ -33,9 +27,6 @@ private struct RowsApart: Step {
     }
 }
 
-/// Two copies, then one done and the chat copy lost in the same fade: one row, its title, its
-/// reason and its actions apart. Then six in mixed states, shown: apart, and still apart as one
-/// fails.
 final class TransferRowsStack: FilesStoryline {
     override class var tags: Set<Tag> { [.files] }
     override class var files: [(path: String, text: String)] { [("notes.txt", "n\n")] }
@@ -102,16 +93,10 @@ final class TransferRowsStack: FilesStoryline {
     }
 }
 
-/// Six chats pasted to mybox at once, then the ChangeManagement folder copied there (2026-12-05:
-/// three of the six failed on the box's two-pipe cap, one was lost, and the folder sat on
-/// "waiting for mybox" with nothing moving). Through this Mac's pipe slots two go at a time; the
-/// rest say their turn ("Waiting · 2 copies ahead"), the folder what it waits on; each starts by
-/// itself as one ends, and all seven land, none failed.
 final class TransferRowsPasteSix: FilesStoryline {
     override class var tags: Set<Tag> { [.files] }
     override class var files: [(path: String, text: String)] { [("notes.txt", "n\n")] }
 
-    /// The copies, their rows and their turn, as the engines run them (`PipeSlots`).
     @MainActor final class Copies {
         let slots = PipeSlots(perBox: 2)
         var rows: [(title: String, id: UUID)] = []
@@ -139,7 +124,6 @@ final class TransferRowsPasteSix: FilesStoryline {
                     let id = workspace.storyTransfer(title, bytes: 0, total: 1000)
                     story.atFinish { [weak workspace] in workspace?.storyForgetTransfer(id) }
                     state.rows.append((title, id))
-                    // The folder counted first: its many files said until its turn and its bytes.
                     if title == Self.folder { workspace.storyTransferNote(id, "Reading 23,699 files…") }
                     state.tasks.append(Task { @MainActor [weak workspace] in
                         let got = await state.slots.take("mybox") { ahead in workspace?.storyTransferNote(id, PipeSlots.waitingLine(ahead)) }

@@ -2,9 +2,6 @@ import AppKit
 import HostClient
 import KoreUI
 
-/// The Welcome's Recent on this Mac and on a box: right-click a row, Remove from Recent (a Kore
-/// popup), and the row goes, nothing else; on a box, Recent is its folders, one row each, however
-/// many chats a folder has.
 final class WelcomeRecentRemove: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     static let box = "recent-box.invalid"
@@ -14,7 +11,6 @@ final class WelcomeRecentRemove: ChatStoryline {
         super.steps() + [
             WelcomeRecentBox(),
             ShowWelcome(),
-            // This Mac: the story's folder is Recent's first row.
             RemoveFromRecent(id: { AppModel.shared?.storyRecents.first.map { StoryID.Welcome.recent($0.path) } }),
             Expect("the folder off Recent, still on disk") { story in
                 AppModel.shared?.storyRecents.contains { $0.standardizedFileURL.path == story.folder.standardizedFileURL.path } == false
@@ -44,8 +40,6 @@ final class WelcomeRecentRemove: ChatStoryline {
     }
 }
 
-/// A box listed with two folders (from its cache, as after a run), several chats in one of them,
-/// and Recent kept the old way: places inside folders, a folder twice.
 private struct WelcomeRecentBox: Step {
     var label: String { "A box with two folders and old-style recents" }
 
@@ -63,7 +57,6 @@ private struct WelcomeRecentBox: Step {
     }
 }
 
-/// The Welcome back on This Mac (it keeps its place between shows), then the box gone.
 private final class WelcomeRecentReset: StoryFinishing {
     func finish() {
         if let welcome = DevicesFromWelcome.welcome { StoryRegistry.entry(StoryID.Boxes.place("mac").raw, in: welcome)?.press?() }
@@ -73,7 +66,6 @@ private final class WelcomeRecentReset: StoryFinishing {
     }
 }
 
-/// Right-clicks a Recent row and presses Remove from Recent in its Kore popup.
 private struct RemoveFromRecent: Step {
     let id: @MainActor () -> StoryID?
     var label: String { "Right-click a Recent row, Remove from Recent" }
@@ -82,7 +74,6 @@ private struct RemoveFromRecent: Step {
     func run(_ story: StoryContext) async throws {
         guard let row = id() else { throw StoryFailure.other("no Recent row") }
         try await WaitForElement(.id(row)).run(story)
-        // Past the This Mac ⇄ box cross-fade: the click lands on the row as it stays.
         try await story.idle()
         try await Task.sleep(for: .milliseconds(250))
         try await RightClick(.id(row)).run(story)

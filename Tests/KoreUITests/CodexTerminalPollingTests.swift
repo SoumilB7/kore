@@ -32,8 +32,6 @@ struct CodexTerminalPollingTests {
         ]
     }
 
-    /// Unchanged successful lists used to emit commandChanged every time, keeping the backend's
-    /// pending-event check true and restarting its 10/30/60/120-second backoff at 10 seconds.
     @Test func repeatedTerminalSnapshotsProduceNoPollingNews() {
         var commands = runningCommands()
         var events: [ChatEvent] = []

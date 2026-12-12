@@ -18,7 +18,6 @@ struct ModelCatalogTests {
         throttle.listed("one", at: start)
         let due2 = throttle.turnEnded("one", at: start.addingTimeInterval(599))
         #expect(!due2)
-        // Another CLI keeps its own clock.
         let due3 = throttle.turnEnded("two", at: start.addingTimeInterval(1))
         #expect(due3)
         let due4 = throttle.turnEnded("one", at: start.addingTimeInterval(600))
@@ -48,9 +47,7 @@ struct ModelCatalogTests {
     @Test func theMergeTakesTheNewListAndKeepsTheChatsModel() {
         let old = [model("a"), model("b"), model("a-long")]
         #expect(ModelCatalog.merged([model("a"), model("c")], into: old, current: "a").map(\.id) == ["a", "c"])
-        // The chat's model, gone from the list: kept, the chat stays on it.
         #expect(ModelCatalog.merged([model("a"), model("c")], into: old, current: "a-long").map(\.id) == ["a", "c", "a-long"])
-        // An empty answer changes nothing.
         #expect(ModelCatalog.merged([], into: old, current: "a").map(\.id) == ["a", "b", "a-long"])
         #expect(ModelCatalog.merged([model("c")], into: [], current: nil).map(\.id) == ["c"])
     }

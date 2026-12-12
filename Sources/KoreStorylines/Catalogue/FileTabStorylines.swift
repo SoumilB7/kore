@@ -1,10 +1,6 @@
 import AppKit
 import KoreUI
 
-/// A long HTML page, a long Markdown file and a long code file, each in a tab of its own and
-/// scrolled to its middle: going to the chat's tab and back finds each where it was left, the
-/// page with its script state too (its web view was kept, not loaded again). Changed on disk,
-/// the page loads again at the same place, as it does once more pages than are kept have shown.
 final class FileTabState: ChatStoryline {
     override class var tags: Set<Tag> { [.files] }
 
@@ -48,23 +44,17 @@ final class FileTabState: ChatStoryline {
             ]
             + Self.away(4, gone: Expect("the code out of the window") { _ in StoryElement(StoryID.Editor.text(Self.code))?.window == nil })
             + [EditorScrollKept.same]
-            // The page once more, after the other tabs: still the page it was.
             + [SelectTab(2), PageScroll.same]
-            // Changed on disk: loaded again, at the same place.
             + [WriteFiles([(Self.page, Self.files[0].text + "\n<!-- changed -->")]), PageScroll.reloaded]
-            // Past the pages kept alive: the one unseen longest is let go, and comes back loaded
-            // again at the same place.
             + [PageScroll.middle]
             + Self.others.flatMap { Self.open($0.path) + [Expect("its page in the window") { $0.app.workspace?.storyPageShown() == true }] }
             + [SelectTab(2), PageScroll.reloaded]
     }
 
-    /// More pages than are kept alive.
     static var others: [(path: String, text: String)] {
         (1...KeptPages.limit).map { ("site/other\($0).html", "<!doctype html><p>Another page, \($0).</p>") }
     }
 
-    /// Opens the file in a kept tab (Go to File), the active one.
     static func open(_ path: String) -> [any Step] {
         [
             Command(.goToFile),
@@ -76,11 +66,9 @@ final class FileTabState: ChatStoryline {
         ]
     }
 
-    /// To the chat's tab, once the file's view has gone, and back to the file's, the nth.
     static func away(_ n: Int, gone: Expect) -> [any Step] { [SelectTab(1), gone, SelectTab(n)] }
 }
 
-/// Shows the nth tab and waits for it (see `Workspace.storySelect`).
 private struct SelectTab: Step {
     let n: Int
     var label: String { "Show tab \(n)" }
@@ -94,7 +82,6 @@ private struct SelectTab: Step {
     }
 }
 
-/// What a tab's view showed when it was left, to find again.
 @MainActor
 private final class LeftPlaces {
     var pageY: Double?
@@ -102,8 +89,6 @@ private final class LeftPlaces {
     var editorY: CGFloat?
 }
 
-/// The HTML page scrolled to its middle and marked, found there again with its mark, or found
-/// there loaded again (its mark gone).
 private struct PageScroll: Step {
     enum Kind { case middle, same, reloaded }
     let kind: Kind
@@ -129,7 +114,6 @@ private struct PageScroll: Step {
             return
         }
         guard let y = left.pageY else { throw StoryFailure.other("the page was never scrolled") }
-        // -1: the mark is gone, the page was loaded again; -2: it's still there.
         let script = kind == .same ? "window.koreMark === 7 ? window.scrollY : -1" : "window.koreMark === 7 ? -2 : window.scrollY"
         let what = kind == .same ? "with its mark" : "loaded again"
         do {
@@ -141,7 +125,6 @@ private struct PageScroll: Step {
         }
     }
 
-    /// Waits for the page's answer to a script to pass `check`, asking again once each answer is in.
     @MainActor static func answer(_ story: StoryContext, _ label: String, _ script: String, _ check: @escaping (Double) -> Bool) async throws -> Double {
         let box = Answer()
         return try await story.wait(label) {
@@ -163,7 +146,6 @@ private struct PageScroll: Step {
     }
 }
 
-/// The Markdown column's place (its top row and how far down it), noted or found again.
 private struct RowPlaceKept: Step {
     let leave: Bool
     var label: String { leave ? "Note the Markdown's place" : "Find the Markdown where it was" }
@@ -174,8 +156,6 @@ private struct RowPlaceKept: Step {
     func run(_ story: StoryContext) async throws {
         let left = story.stash(LeftPlaces.self) { LeftPlaces() }
         if leave {
-            // A row is a segment of several sections; how many 2400 pt passes depends on the
-            // window's width (a narrow one wraps more), so only past the first one is asked.
             let place = try await story.wait("the Markdown scrolled past its top") { story.app.workspace?.storyRowPlace }
             guard place.row > 0 else { throw StoryFailure.expectation("the Markdown scrolled past its first row (row \(place.row))") }
             left.row = place
@@ -195,7 +175,6 @@ private struct RowPlaceKept: Step {
     }
 }
 
-/// The code editor's scroll, noted or found again.
 private struct EditorScrollKept: Step {
     let leave: Bool
     var label: String { leave ? "Note the editor's scroll" : "Find the editor where it was" }
@@ -220,7 +199,6 @@ private struct EditorScrollKept: Step {
         }
         guard let want = left.editorY else { throw StoryFailure.other("the editor's scroll was never noted") }
         do {
-            // Its scroll view goes with the tab: back in the window, and where it was.
             try await story.until("the editor at \(Int(want))") {
                 element.window != nil && offset().map { abs($0 - want) < 0.5 } ?? false
             }
@@ -230,9 +208,6 @@ private struct EditorScrollKept: Step {
     }
 }
 
-/// A Markdown file's preview selects as the transcript does: opened from Quick Open it has the
-/// keyboard, ⌘A takes the whole file and ⌘C copies it as its markdown; a double-click takes a
-/// word, Escape lets it go.
 final class MarkdownPreviewSelects: ChatStoryline {
     override class var tags: Set<Tag> { [.files, .gate] }
 
@@ -259,13 +234,11 @@ final class MarkdownPreviewSelects: ChatStoryline {
             Key(.escape),
             CopySelectionNothing(),
             ClickPreview(path: [1], offset: 10, count: 2),
-            // One word of one paragraph: its visible text, no Markdown.
             CopySelection("config"),
         ]
     }
 }
 
-/// Clicks at a glyph of the active Markdown preview's first run.
 private struct ClickPreview: Step {
     let path: [Int]
     let offset: Int
@@ -280,7 +253,6 @@ private struct ClickPreview: Step {
     }
 }
 
-/// ⌘C with nothing selected copies nothing.
 private struct CopySelectionNothing: Step {
     var label: String { "⌘C copies nothing" }
 
@@ -292,8 +264,6 @@ private struct CopySelectionNothing: Step {
     }
 }
 
-/// A code file magnified by a pinch and by ⌘+ / ⌘−, its tab left and shown again while the
-/// text size changes: the editor comes back in the window each time, at its own magnification.
 final class EditorZoomTabSwitch: ChatStoryline {
     override class var tags: Set<Tag> { [.files] }
 
@@ -306,8 +276,6 @@ final class EditorZoomTabSwitch: ChatStoryline {
     }
 }
 
-/// Pinches the editor, then goes to the chat's tab and back with the text size changed in
-/// between, and once on the editor's own tab.
 private struct ZoomedEditorSwitches: Step {
     var label: String { "Switch tabs with the editor zoomed" }
     var timeout: Duration? { .seconds(30) }
@@ -343,9 +311,6 @@ private struct ZoomedEditorSwitches: Step {
     }
 }
 
-/// An HTML preview zooms with ⌘= and ⌘0 as other previews do (its page magnified, not the app's
-/// text), and a page that names no charset is read as UTF-8: "›" shows as "›", not "â€º". A page
-/// that names one keeps it. Its script beside it runs once the owner runs the page's scripts.
 final class HTMLPreviewZoomCharset: FilesStoryline {
     override class var tags: Set<Tag> { [.files, .gate] }
     override class var files: [(path: String, text: String)] {
@@ -364,7 +329,6 @@ final class HTMLPreviewZoomCharset: FilesStoryline {
             Press(.treeRow("plain.html")),
             Expect("the page in the web renderer") { $0.app.workspace?.storyActiveRenderer == "html" },
             PageAnswer("“›” read as UTF-8", Self.arrow) { $0 == 1 },
-            // Its scripts are off until asked (the file audit's H1): then the one beside it runs.
             PageAnswer("its script beside it not run yet", "document.readyState == 'complete' ? (window.koreAsset === 1 ? 1 : 0) : -1") { $0 == 0 },
             Press(.id(StoryID.Editor.rendererNotice)),
             PageAnswer("its script beside it loaded", "window.koreAsset === 1 ? 1 : 0") { $0 == 1 },
@@ -388,7 +352,6 @@ final class HTMLPreviewZoomCharset: FilesStoryline {
     }
 }
 
-/// Waits for the active page's answer to a script to pass `check`.
 struct PageAnswer: Step {
     let what: String
     let script: String

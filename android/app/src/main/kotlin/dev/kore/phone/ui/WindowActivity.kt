@@ -8,24 +8,17 @@ import dev.kore.link.node.Control
 import dev.kore.phone.kore
 import kotlinx.serialization.json.JsonObject
 
-/**
- * One window: its tabs in order, runs of a tab group under the group's coloured header. Chats
- * open; boards list their sections' chats; files show but don't open. ＋ starts a chat or a
- * board; a long-press on a tab, a group header or a section header holds its menu; one History
- * row closes the list.
- */
 class WindowActivity : NodeActivity() {
     private val windowId by lazy { intent.getStringExtra("window") ?: "" }
     private var plus: android.view.View? = null
     private var snapshot: JsonObject? = null
-    /** Groups opened or folded on the phone only; the Mac's fold is where each starts. */
     private val unfolded = HashMap<String, Boolean>()
     private var newSheet: Sheet? = null
 
     private var more: android.view.View? = null
     private val isBox get() = link?.device?.value?.kind == dev.kore.link.trust.NodeKind.BOX
-    /** What the device says it does (groups and boards are a Mac's). */
     private fun caps(): Set<String> = kore.mesh.caps(link)
+    private fun laid(): Boolean = isBox && Offers.laid(caps(), snapshot)
 
     override fun body(): View {
         more = barButton(barTitle, "⋮", "More") { windowSheet() }.apply { visibility = View.GONE }
@@ -33,7 +26,6 @@ class WindowActivity : NodeActivity() {
         return super.body()
     }
 
-    /** ⋮ (spec §6): Show on the Mac (its active chat comes forward) and Close window. */
     private fun windowSheet() {
         val w = snapshot?.objs("windows")?.firstOrNull { it.str("id") == windowId } ?: return
         val shown = w.objs("tabs").firstOrNull { it.str("id") == w.str("activeTabId") }?.str("chatId")
@@ -41,7 +33,8 @@ class WindowActivity : NodeActivity() {
         lateinit var s: Sheet
         s = Sheet(this).show {
             title(w.str("name") ?: "Window", w.str("path"))
-            if (link?.device?.value?.kind != dev.kore.link.trust.NodeKind.BOX) item("Show on the Mac", glyph = "Show on the Mac", enabled = shown != null) { s.dismiss(); shown?.let { id -> act(Control.select(id)) { Quiet.say(this@WindowActivity, "Shown on $macName") } } }
+            val on = if (isBox) w.str("shownOn") else macName
+            if (on != null) item("Show on the Mac", glyph = "Show on the Mac", enabled = shown != null) { s.dismiss(); shown?.let { id -> act(Control.select(id)) { Quiet.say(this@WindowActivity, "Shown on $on") } } }
             item("Close window", glyph = "Close window", danger = true) {
                 s.dismiss()
                 act(Control.windowClose(windowId), forced = Control.windowClose(windowId, force = true), ask = "A chat in ${w.str("name") ?: "this window"} is working. Closing stops it.")
@@ -49,7 +42,6 @@ class WindowActivity : NodeActivity() {
         }
     }
 
-    /** What was last drawn: a change elsewhere on the device draws nothing here. */
     private var shown: Any? = null
 
     override fun render(snapshot: JsonObject?) {
@@ -74,7 +66,6 @@ class WindowActivity : NodeActivity() {
         plus?.visibility = if (control) View.VISIBLE else View.GONE
         more?.visibility = if (control) View.VISIBLE else View.GONE
         barTitle.text = w.str("name") ?: ""
-        // Its folder (spec §6): Mono 12, faint.
         content.addView(label(w.str("path") ?: "").apply {
             type(Type.Mono); textSize = 12f; setTextColor(Tone.faint)
             maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
@@ -83,7 +74,6 @@ class WindowActivity : NodeActivity() {
         if (w.objs("tabs").none { it.str("kind") == "chat" || it.str("kind") == "agent" || it.str("kind") == "board" }) {
             content.addView(emptyState(dev.kore.phone.R.drawable.i_chat, "No chats here yet", "A new chat opens as a tab in ${w.str("name") ?: "this window"} on $macName.",
                 if (control) "New chat" to { openNew() } else null))
-            // Its past chats stay a tap away with no tab open (one opens here).
             if (control) historyRow(w)
             return
         }
@@ -100,7 +90,6 @@ class WindowActivity : NodeActivity() {
                 labelled = false
             }
             is ControlModel.Segment.Tab -> {
-                // After a group, the loose tabs get their own small label, as on the Mac's strip.
                 if (grouped && !labelled) {
                     content.addView(sectionLabel("Tabs"))
                     labelled = true
@@ -108,19 +97,16 @@ class WindowActivity : NodeActivity() {
                 tab(w, seg.tab, chats, control)
             }
         }
-        // One grouped History row closes the list (spec §6).
         if (control) historyRow(w)
         newSheet?.takeIf { it.isShowing }?.refresh()
     }
 
-    /** The window's History: its closed chats, a tap opening one here. */
     private fun historyRow(w: JsonObject) {
         content.addView(grouped(listOf(groupRow(dev.kore.phone.R.drawable.i_archive, "History", "Closed chats in ${w.str("name") ?: "this window"}", chevron = true) {
             startActivity(Intent(this, HistoryActivity::class.java).putExtra("window", windowId))
         })), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
     }
 
-    /** The chats this window's tabs and boards show, in order. */
     private fun usedChats(w: JsonObject): List<String?> = w.objs("tabs").flatMap { tab ->
         if (tab.str("kind") == "board") tab.obj("board")?.objs("sections").orEmpty().flatMap { it.strs("chatIds") } else listOf(tab.str("chatId"))
     }
@@ -131,8 +117,9 @@ class WindowActivity : NodeActivity() {
                 if (control) row.setOnLongClickListener { tabMenu(it, w, tab, chats[tab.str("chatId")]); true }
             }
             "board" -> {
-                content.addView(sectionLabel(tab.str("title") ?: "Board"))
-                // Every chat on the board, in order: a chat opened from here swipes to its neighbours.
+                val title = sectionLabel(tab.str("title") ?: "Board")
+                if (control && Offers.boardItems(caps(), laid()).isNotEmpty()) title.setOnLongClickListener { boardMenu(it, tab); true }
+                content.addView(title)
                 val sections = tab.obj("board")?.objs("sections").orEmpty()
                 val order = sections.flatMap { it.strs("chatIds") }.toTypedArray()
                 for (section in sections) {
@@ -155,10 +142,8 @@ class WindowActivity : NodeActivity() {
         }
     }
 
-    /** A chat's row card (spec §5), the Device screen's own: lead, title and age, symbols and its state or last word. */
     private fun chatRow(chat: JsonObject?, fallback: String?, board: Array<String>? = null, control: Boolean = false): View? {
         if (chat == null) return null
-        // Pinned shows as the pin; the order stays the Mac's tabs'.
         val row = DeviceList.chatRow(chat, windowId, "", false, System.currentTimeMillis(), kore.seen, kore.pins.of(host))?.let { if (fallback != null && chat.str("title") == null) it.copy(title = fallback) else it } ?: return null
         val v = chatCard()
         bindChatCard(v, row) {
@@ -168,7 +153,6 @@ class WindowActivity : NodeActivity() {
         return v
     }
 
-    /** A tab group (spec §6): an 8 square in its colour, its name (Label), its count at the end, a chevron that turns when open. */
     private fun groupHeader(g: JsonObject, count: Int, open: Boolean): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -199,8 +183,6 @@ class WindowActivity : NodeActivity() {
         contentDescription = "Section $name"
     }
 
-    // Long-press menus (frame 4)
-
     private fun tabMenu(anchor: View, w: JsonObject, tab: JsonObject, chat: JsonObject?) {
         val chatId = chat?.str("id") ?: return
         val tabId = tab.str("id") ?: return
@@ -209,8 +191,12 @@ class WindowActivity : NodeActivity() {
         val boards = w.objs("tabs").filter { it.str("kind") == "board" }
         val items = ArrayList<PopMenu.Item>()
         items += PopMenu.Item("Rename…", enabled = can?.bool("rename") != false) { renameSheet(chat.str("title").orEmpty()) { act(Control.rename(chatId, it)) } }
-        if (!isBox) items += PopMenu.Item("Show on the Mac") { act(Control.select(chatId)) { Quiet.say(this, "Shown on the Mac") } }
-        val offered = Offers.tabItems(caps(), isBox, boards.isNotEmpty(), CloseHold.offered(chat, isBox))
+        if (!isBox || w.str("shownOn") != null) items += PopMenu.Item("Show on the Mac") { act(Control.select(chatId)) { Quiet.say(this, "Shown on ${w.str("shownOn") ?: "the Mac"}") } }
+        val tabs = w.objs("tabs")
+        val at = tabs.indexOfFirst { it.str("id") == tabId }
+        val offered = Offers.tabItems(caps(), isBox, boards.isNotEmpty(), CloseHold.offered(chat, isBox), laid(), up = at > 0, down = at in 0 until tabs.size - 1)
+        if ("Move up" in offered) items += PopMenu.Item("Move up") { act(Control.tabMove(windowId, tabId, at - 1)) }
+        if ("Move down" in offered) items += PopMenu.Item("Move down") { act(Control.tabMove(windowId, tabId, at + 1)) }
         if ("Group" in offered) items += PopMenu.Item("Group", sub = {
             groups.map { g ->
                 PopMenu.Item(g.str("name")?.ifBlank { null } ?: "Group", dot = groupColor(g.str("color")), checked = g.str("id") == tab.str("groupId")) {
@@ -231,6 +217,11 @@ class WindowActivity : NodeActivity() {
         })
         if ("Close tab" in offered) items += PopMenu.Item("Close tab", danger = true, rule = true) { closeChat(chat) }
         PopMenu(this).show(anchor, items)
+    }
+
+    private fun boardMenu(anchor: View, board: JsonObject) {
+        val bid = board.str("id") ?: return
+        PopMenu(this).show(anchor, listOf(PopMenu.Item("Close board", danger = true) { act(Control.boardClose(windowId, bid)) }))
     }
 
     private fun boardChatMenu(anchor: View, board: JsonObject, chat: JsonObject?) {
@@ -282,8 +273,6 @@ class WindowActivity : NodeActivity() {
         ))
     }
 
-    // ＋ (frame 4, middle): a new chat with its model, a board, where it goes, and Reopen closed tab.
-
     private val newModel = HashMap<String, String?>()
     private var place: Control.Place? = null
     private var choosingModel: String? = null
@@ -320,14 +309,13 @@ class WindowActivity : NodeActivity() {
                         ?: Quiet.say(this@WindowActivity, "Started on $macName")
                 }
             } as LinearLayout
-            // The model on the right is its own tap: it picks the model before the first send.
             if (models.isNotEmpty()) row.getChildAt(row.childCount - 1).apply {
                 setPadding(dp(16), dp(8), 0, dp(8))
                 contentDescription = "Model for ${p.str("name")}"
                 setOnClickListener { choosingModel = id; refresh() }
             }
         }
-        val more = Offers.newItems(caps(), w.bool("canReopenTab"))
+        val more = Offers.newItems(caps(), w.bool("canReopenTab"), laid())
         if ("Board" in more) item("Board", glyph = "▦") { dismiss(); act(Control.boardNew(windowId)) { Quiet.say(this@WindowActivity, "New board on $macName") } }
         val boards = w.objs("tabs").filter { it.str("kind") == "board" }
         val groups = w.objs("groups")
@@ -341,7 +329,6 @@ class WindowActivity : NodeActivity() {
                 val shown = sections.firstOrNull { it.str("id") == here?.sectionId } ?: sections.firstOrNull()
                 item(b.str("title") ?: "Board", detail = if (sections.size > 1) (shown?.str("name")?.ifBlank { null } ?: "Section") else null,
                     chevron = sections.size > 1 && here == null, checked = here != null) {
-                    // A board with sections: each tap moves on to its next section.
                     val i = sections.indexOfFirst { it.str("id") == here?.sectionId }
                     place = Control.Place.Board(bid, sections.getOrNull(if (here == null) maxOf(0, i) else (i + 1) % maxOf(1, sections.size))?.str("id"))
                     refresh()
@@ -358,7 +345,6 @@ class WindowActivity : NodeActivity() {
     }
 }
 
-/** A quiet outlined row (History, Open a folder): a list's last line. */
 fun android.app.Activity.quietRow(title: String, detail: String? = null, go: () -> Unit): View = LinearLayout(this).apply {
     orientation = LinearLayout.HORIZONTAL
     gravity = Gravity.CENTER_VERTICAL
@@ -372,7 +358,6 @@ fun android.app.Activity.quietRow(title: String, detail: String? = null, go: () 
     layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
 }
 
-/** One field and Rename: chats, groups, sections, history rows. */
 fun android.app.Activity.renameSheet(current: String, go: (String) -> Unit) {
     lateinit var s: Sheet
     s = Sheet(this).show {

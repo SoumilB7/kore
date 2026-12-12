@@ -3,8 +3,6 @@ import HostClient
 import KoreCore
 import Testing
 
-/// A box's stores rekeyed from its alias to its node id, in a scratch Kore folder and a scratch
-/// defaults suite: every store, twice, after a crash, with nothing there, and beside another box.
 @Suite struct NodeMigrationTests {
     let root: URL
     let suite: String
@@ -16,7 +14,6 @@ import Testing
     init() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("node-migration-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        // A path, not a name: the suite's plist lives in the scratch folder and goes with it.
         suite = root.appendingPathComponent("defaults.plist").path
         defaults = try #require(UserDefaults(suiteName: suite))
     }
@@ -27,8 +24,6 @@ import Testing
     }
 
     private var migration: NodeMigration { NodeMigration(root: root, defaults: defaults) }
-
-    // MARK: Seeding
 
     private func write(_ data: Data, _ path: String) throws {
         let url = root.appendingPathComponent(path)
@@ -45,7 +40,6 @@ import Testing
     private let carryID = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
     private let otherCarryID = UUID(uuidString: "66666666-2222-3333-4444-555555555555")!
 
-    /// Every store, for `alias`.
     private func seed(_ alias: String, carry: UUID) throws {
         for (file, body) in ["state.json": "{}", "outbox.json": "[]", "machine.json": "{}", "chats/c1.log": "log", "sync/p_1.tsv": "a", "moves/m1/x": "x"] {
             try write(Data(body.utf8), "hosts/\(alias)/\(file)")
@@ -55,7 +49,6 @@ import Testing
         defaults.set("/opt/\(alias)/kore-host", forKey: "boxKoreHost." + alias)
         defaults.set(["~/a", "~/b"], forKey: "boxRecents." + alias)
         SyncPairs.save(SyncPair(mac: "/Users/me/\(alias)", alias: alias, box: "/home/me/p"), defaults)
-        // What its chats leave here (T8).
         defaults.set(Data("r-\(alias)".utf8), forKey: "boxReminders." + alias)
         defaults.set(Data("o-\(alias)".utf8), forKey: "boxOpeners." + alias)
         defaults.set(["~/gone"], forKey: "boxRecentsForgotten." + alias)
@@ -83,7 +76,6 @@ import Testing
     private func moves() throws -> [MovedChat] { try JSONDecoder().decode([MovedChat].self, from: Data(contentsOf: root.appendingPathComponent("hosts/moves.json"))) }
     private func forwarded() throws -> [ForwardedRequest] { try JSONDecoder().decode([ForwardedRequest].self, from: Data(contentsOf: root.appendingPathComponent("usage/forwarded.json"))) }
 
-    /// Every store says `id` where `alias` was.
     private func expectRekeyed(_ alias: String, _ id: String, carry: UUID) throws {
         for file in ["state.json", "outbox.json", "machine.json", "chats/c1.log", "sync/p_1.tsv", "moves/m1/x"] {
             #expect(exists("nodes/\(id)/\(file)"), "\(file)")
@@ -97,7 +89,6 @@ import Testing
         for prefix in ["boxGrant.", "boxKoreHost.", "boxRecents."] { #expect(defaults.object(forKey: prefix + alias) == nil) }
         #expect(SyncPairs.all(defaults).contains { $0.alias == id && $0.mac == "/Users/me/\(alias)" })
         #expect(!SyncPairs.all(defaults).contains { $0.alias == alias })
-        // T8: what its chats left, under the id; nothing under the alias; the Mac's own entries kept.
         #expect(defaults.data(forKey: "boxReminders." + id) == Data("r-\(alias)".utf8))
         #expect(defaults.data(forKey: "boxOpeners." + id) == Data("o-\(alias)".utf8))
         #expect(defaults.stringArray(forKey: "boxRecentsForgotten." + id) == ["~/gone"])
@@ -118,8 +109,6 @@ import Testing
         #expect(try !forwarded().contains { $0.chat.hasPrefix(alias + "/") })
     }
 
-    // MARK: Node ids
-
     @Test func legacyIDs() throws {
         defer { cleanUp() }
         let id = NodeID(legacyAlias: "mybox")
@@ -131,8 +120,6 @@ import Testing
         #expect(try JSONDecoder().decode(Node.self, from: JSONEncoder().encode(node)) == node)
         #expect(node.abilities == [.read, .ask, .run])
     }
-
-    // MARK: Rekey
 
     @Test func everyStoreRekeyed() throws {
         defer { cleanUp() }

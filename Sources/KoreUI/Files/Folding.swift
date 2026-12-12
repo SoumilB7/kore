@@ -1,12 +1,6 @@
 import AppKit
 
-/// Code folding, as in VS Code: regions by indentation (`FoldRegions`), folded and unfolded from
-/// the gutter's chevrons, ⌥⌘[ / ⌥⌘] at the caret, or the " ⋯ " chip. A folded range keeps its
-/// text: its glyphs are null and its line breaks don't break lines, so the lines under the
-/// fold's first line take no room. Undo, copy, find and save see the whole text.
 extension CodeEditorController: @preconcurrency NSLayoutManagerDelegate {
-    // MARK: Layout
-
     func layoutManager(
         _ layoutManager: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
         properties: UnsafePointer<NSLayoutManager.GlyphProperty>, characterIndexes: UnsafePointer<Int>, font: NSFont,
@@ -16,7 +10,6 @@ extension CodeEditorController: @preconcurrency NSLayoutManagerDelegate {
         guard count > 0, !folds.isEmpty || masksSecrets else { return 0 }
         let span = NSRange(location: characterIndexes[0], length: characterIndexes[count - 1] - characterIndexes[0] + 1)
         let folded = folds.contains(where: { NSIntersectionRange($0, span).length > 0 })
-        // A `.env` file's values: bullets (`SecretMask`).
         let secrets = secretRanges(in: span)
         let bullet = secrets.isEmpty ? nil : Self.bullet(in: font)
         guard folded || bullet != nil else { return 0 }
@@ -44,9 +37,6 @@ extension CodeEditorController: @preconcurrency NSLayoutManagerDelegate {
         fold(containing: charIndex) != nil ? .zeroAdvancement : action
     }
 
-    // MARK: Looking up
-
-    /// The fold whose text holds the character at `index`.
     func fold(containing index: Int) -> NSRange? {
         var low = 0
         var high = folds.count - 1
@@ -58,21 +48,16 @@ extension CodeEditorController: @preconcurrency NSLayoutManagerDelegate {
         return nil
     }
 
-    /// The fold that hides `line` (a line under a fold's first one).
     func hiddenFold(line: Int) -> NSRange? {
         guard !folds.isEmpty, line > 0 else { return nil }
         let start = lines.start(of: line)
-        // The line starts just after a break inside the fold.
         return fold(containing: start - 1).flatMap { start <= NSMaxRange($0) ? $0 : nil }
     }
 
-    /// The fold that starts at the end of `line`.
     func fold(startingOn line: Int) -> NSRange? {
         let end = NSMaxRange(lines.range(of: line, in: document.storage.string as NSString))
         return fold(containing: end).flatMap { $0.location == end ? $0 : nil }
     }
-
-    // MARK: Folding
 
     func toggleFold(line: Int) {
         if let fold = fold(startingOn: line) { unfold(fold) } else { fold(line: line) }
@@ -85,11 +70,9 @@ extension CodeEditorController: @preconcurrency NSLayoutManagerDelegate {
         let to = NSMaxRange(lines.range(of: end, in: string))
         guard to > from else { return }
         let range = NSRange(location: from, length: to - from)
-        // Folds inside it go with it; VS Code keeps them, but they'd be hidden anyway.
         folds.removeAll { NSIntersectionRange($0, range) == $0 }
         folds.append(range)
         folds.sort { $0.location < $1.location }
-        // The caret can't stay out of sight: it goes to the fold's first line.
         let selection = textView.selectedRange()
         if fold(containing: selection.location) != nil || (selection.location == NSMaxRange(range) && selection.location > from) {
             textView.setSelectedRange(NSRange(location: from, length: 0))
@@ -102,7 +85,6 @@ extension CodeEditorController: @preconcurrency NSLayoutManagerDelegate {
         relayout(range)
     }
 
-    /// ⌥⌘[: the innermost unfolded region at the caret.
     func foldAtCaret() {
         let line = lines.line(at: textView.selectedRange().location)
         if let region = regions.containing(line).first(where: { fold(startingOn: $0.start) == nil }) {
@@ -110,18 +92,15 @@ extension CodeEditorController: @preconcurrency NSLayoutManagerDelegate {
         }
     }
 
-    /// ⌥⌘]: the fold on the caret's line.
     func unfoldAtCaret() {
         let caret = textView.selectedRange().location
         if let fold = fold(startingOn: lines.line(at: caret)) ?? fold(containing: caret) { unfold(fold) }
     }
 
-    /// A selection that lands inside a fold (find, go to line, a click on a chip) opens it.
     func revealSelection() {
         guard !folds.isEmpty else { return }
         let selection = textView.selectedRange()
         for index in [selection.location, NSMaxRange(selection)] {
-            // The first position, at the end of the fold's first line, is in sight.
             if let fold = fold(containing: index - 1), index > fold.location { unfold(fold) }
         }
     }
@@ -137,9 +116,6 @@ extension CodeEditorController: @preconcurrency NSLayoutManagerDelegate {
         gutterNeedsDisplay()
     }
 
-    // MARK: Edits
-
-    /// Folds before the edit move with it, folds it touches open, and the rest stay.
     func foldsEdited(_ edited: NSRange, delta: Int) {
         guard !folds.isEmpty else { return }
         let old = NSRange(location: edited.location, length: edited.length - delta)
@@ -151,11 +127,9 @@ extension CodeEditorController: @preconcurrency NSLayoutManagerDelegate {
             return nil
         }
         guard !opened.isEmpty else { return }
-        // Glyphs can't be redone while the storage is mid-edit.
         DispatchQueue.main.async { [weak self] in opened.forEach { self?.relayout($0) } }
     }
 
-    /// Regions follow the text at idle; one keystroke doesn't re-scan a long file.
     func scheduleRegions() {
         regionsPending?.cancel()
         let document = document

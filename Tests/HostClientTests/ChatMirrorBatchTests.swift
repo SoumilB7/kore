@@ -5,12 +5,9 @@ import LinkProtocol
 import Testing
 import src
 
-/// Sync level 2: a synced folder's box chats mirrored here in batches. A stand-in link counts the
-/// batches; the 2-minute wait is a clock the test turns by hand.
 @Suite("chat mirror batches")
 @MainActor
 struct ChatMirrorBatchTests {
-    /// A box with chats in one folder; each batch counted.
     @MainActor
     final class Link: MirrorLink {
         var metas: [ChatMeta] = []
@@ -26,7 +23,6 @@ struct ChatMirrorBatchTests {
         }
         func onChatMeta(_ key: String, _ action: (@MainActor ([String]) -> Void)?) { watcher = action }
 
-        /// The box says a chat changed.
         func set(_ id: String, running: Bool) {
             metas = metas.map { meta in
                 guard meta.id == id else { return meta }
@@ -38,7 +34,6 @@ struct ChatMirrorBatchTests {
         }
     }
 
-    /// The 2-minute wait, turned by the test.
     @MainActor
     final class Clock {
         private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -66,8 +61,6 @@ struct ChatMirrorBatchTests {
         return engine
     }
 
-    /// Starting, each synced chat that said something catches up once; a chat not synced, one
-    /// never used (following it would start its CLI) and one a Mac holds take none.
     @Test func startCatchesUpSyncedChatsOnce() async {
         let link = Link(), clock = Clock()
         link.metas = [Self.meta("Main-struc"), Self.meta("Slack"), Self.meta("fresh", said: false),
@@ -80,7 +73,6 @@ struct ChatMirrorBatchTests {
         mirrors.stop()
     }
 
-    /// Running: a batch every 2 minutes, one at the turn's end, then nothing while idle.
     @Test func runningChatBatchesEveryTwoMinutesAndAtTurnEnd() async {
         let link = Link(), clock = Clock()
         link.metas = [Self.meta("Main-struc", running: true)]
@@ -96,14 +88,12 @@ struct ChatMirrorBatchTests {
         link.set("Main-struc", running: false)
         #expect(await until { link.fetches["Main-struc"] == 3 })
         #expect(mirrors.looping.isEmpty)
-        // Idle: the loop is gone, its wait ended with it.
         clock.tick()
         #expect(link.fetches["Main-struc"] == 3)
         #expect(await until { mirrors.batches["Main-struc"] == 3 && mirrors.caughtUp["Main-struc"] != nil })
         mirrors.stop()
     }
 
-    /// A tab that follows the chat live keeps its copy whole: no batch goes.
     @Test func liveTabTakesNoBatch() async {
         let link = Link(), clock = Clock()
         link.metas = [Self.meta("Slack")]
@@ -115,7 +105,6 @@ struct ChatMirrorBatchTests {
         mirrors.stop()
     }
 
-    /// Continue here takes a last batch at once; turning a chat's sync off ends its loop.
     @Test func catchUpNowAndToggleOff() async {
         let link = Link(), clock = Clock()
         link.metas = [Self.meta("Main-struc", running: true)]
@@ -131,7 +120,6 @@ struct ChatMirrorBatchTests {
         mirrors.stop()
     }
 
-    /// A batch's frames go into this Mac's copy: a reset replaces it, the rest append once each.
     @Test func batchWritesTheCopy() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("kmb-\(UUID().uuidString.prefix(6))")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -150,8 +138,6 @@ struct ChatMirrorBatchTests {
         #expect(await !refused.settled(quiet: .milliseconds(100), patience: .seconds(2)))
     }
 
-    /// Level and toggles: the folder's level is the default; a chat's own toggle wins; changing
-    /// the level leaves the chats there now as they were.
     @Test func levelSetsTheDefaultForNewChatsOnly() throws {
         let suite = "kore-mirror-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -176,7 +162,6 @@ struct ChatMirrorBatchTests {
     }
 }
 
-/// The chats a test's mirror sees as synced, changed while it runs.
 private final class Synced: @unchecked Sendable {
     var names: Set<String>
     init(_ names: Set<String>) { self.names = names }

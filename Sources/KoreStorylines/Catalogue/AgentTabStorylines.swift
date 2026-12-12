@@ -2,9 +2,6 @@ import AppKit
 import KoreUI
 import src
 
-/// An agent with a long brief and many commands, opened in its own tab: the timeline takes the
-/// tab's whole height, the brief is its first row and scrolls away with the rest, and a long
-/// brief shows its first lines with "Show full prompt" under it, as a long message does.
 final class AgentTabLongPrompt: ChatStoryline {
     static let agent = "brief"
     static let prompt = (1...40).map { "Line \($0) of the brief: what to check, where to look and what to leave alone." }
@@ -38,7 +35,6 @@ final class AgentTabLongPrompt: ChatStoryline {
                 DevNavProbe.openAgent(Self.agent, of: try story.activeChat(), in: workspace)
             },
             ExpectElement(.id(StoryID.AgentTab.crumb), .visible),
-            // At the end, the brief has scrolled away with the rest: nothing holds the top.
             ExpectElement(.id(StoryID.AgentTab.end), .visible),
             ExpectElement(.id(StoryID.AgentTab.prompt), .absent),
             Scroll(.id(StoryID.AgentTab.end), to: .top),
@@ -46,12 +42,12 @@ final class AgentTabLongPrompt: ChatStoryline {
             ExpectElement(.id(StoryID.AgentTab.promptToggle), .visible),
             Expect("the brief folded to a few lines") { _ in
                 guard let frame = StoryElement(StoryID.AgentTab.prompt)?.frame else { return false }
-                return frame.height < 240  // eight lines, the toggle and the box's inset
+                return frame.height < 240
             },
             Press(.id(StoryID.AgentTab.promptToggle)),
             Expect("the whole brief shown") { _ in
                 guard let frame = StoryElement(StoryID.AgentTab.prompt)?.frame else { return false }
-                return frame.height > 480  // forty lines
+                return frame.height > 480
             },
         ]
     }

@@ -1,7 +1,5 @@
 import Foundation
 
-/// Link 1.8's terminal and git messages from a client, read by their type (`t`): each its own
-/// shape, so a key typed in a terminal crosses as one small frame and gets no answer.
 package enum BoxAsk: Sendable, Equatable {
     case ptyOpen(PtyOpen)
     case ptyAttach(PtyAttach)
@@ -14,13 +12,11 @@ package enum BoxAsk: Sendable, Equatable {
     case gitDiff(GitDiffAsk)
     case gitLineChanges(GitLineChangesAsk)
 
-    /// The types it reads.
     package static let types: Set<String> = [
         PtyOpen.type, PtyAttach.type, PtyInput.type, PtyResize.type, PtyClose.type, PtyList.type, GitStatusAsk.type, GitUnwatch.type, GitDiffAsk.type,
         GitLineChangesAsk.type,
     ]
 
-    /// nil for another type, or a message of this type it can't read.
     package static func decode(type: String, _ data: Data) -> BoxAsk? {
         let decoder = JSONDecoder()
         switch type {
@@ -38,7 +34,6 @@ package enum BoxAsk: Sendable, Equatable {
         }
     }
 
-    /// A terminal's (`pty.*`): a shell on the box.
     package var isPty: Bool {
         switch self {
         case .ptyOpen, .ptyAttach, .ptyInput, .ptyResize, .ptyClose, .ptyList: true
@@ -46,7 +41,6 @@ package enum BoxAsk: Sendable, Equatable {
         }
     }
 
-    /// The id its answer carries; nil for those that get none.
     package var id: String? {
         switch self {
         case .ptyOpen(let ask): ask.id
@@ -59,7 +53,7 @@ package enum BoxAsk: Sendable, Equatable {
         }
     }
 
-    package var isGit: Bool {
+    var isGit: Bool {
         switch self {
         case .gitStatus, .gitUnwatch, .gitDiff, .gitLineChanges: true
         default: false
@@ -68,8 +62,6 @@ package enum BoxAsk: Sendable, Equatable {
 }
 
 extension LinkPolicy {
-    /// 1.8's terminals and git: full grants only, and well-formed. Where a path leads (inside a
-    /// served folder, never through a link out of one) the box checks as it runs each.
     package static func checkBox(_ ask: BoxAsk, control: LinkControlLevel) -> Verdict {
         guard control == .full else {
             return .deny(.deniedControl, ask.isGit ? "Git needs a grant with full control." : "A terminal needs a grant with full control.")
@@ -110,7 +102,6 @@ extension LinkPolicy {
 }
 
 extension StreamWire {
-    /// The message's `id`, read without the rest.
     package static func id(_ data: Data) -> String? {
         struct Peek: Decodable { var id: String? }
         return (try? JSONDecoder().decode(Peek.self, from: data))?.id

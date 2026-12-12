@@ -4,8 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Drag-moves in the tree, on a temp folder. Only paths that leave nothing in the Trash are
-/// run: a replace that's undone, or whose move fails, brings its item back from it.
 @MainActor
 @Suite("Files: moves and undo", .serialized)
 final class FilesStoreMoveTests {
@@ -82,8 +80,6 @@ final class FilesStoreMoveTests {
         #expect(exists("readme.md"))
     }
 
-    /// Replace sends the old item to the Trash; undo moves the new one home and brings the old
-    /// one back.
     @Test func aReplaceUndone() async {
         let (done, failure) = await transfer(["notes.md"], into: "docs", collision: .replace)
         #expect(failure == nil)
@@ -94,7 +90,6 @@ final class FilesStoreMoveTests {
         #expect(read("docs/notes.md") == "old")
     }
 
-    /// A replace whose move fails (its source is gone) puts the original back.
     @Test func aFailedReplacePutsTheOriginalBack() async throws {
         try FileManager.default.removeItem(atPath: root + "/notes.md")
         let (done, failure) = await transfer(["notes.md"], into: "docs", collision: .replace)

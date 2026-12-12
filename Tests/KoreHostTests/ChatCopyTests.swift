@@ -7,10 +7,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// Link 1.11: a chat copied. The shared rewrite (the folder and the session id, nothing else), a
-/// cut's trash, and the box's side: `chat.copy` naming a chat's or a past session's files and
-/// putting a cut's source aside, `chat.adoptCopy` placing a copy under its new id. Scratch CLI
-/// folders only; the CLI probes at the end run only with `KORE_CLI_PROBES=1`.
 @Suite("kore-host, chat copies", .serialized)
 @MainActor
 struct ChatCopyTests {
@@ -32,13 +28,11 @@ struct ChatCopyTests {
 
     func read(_ url: URL) throws -> String { String(decoding: try Data(contentsOf: url), as: UTF8.self) }
 
-    /// Claude's rows, plus one whose text names the session's id (left as said).
     static func claude(_ folder: String, _ session: String, said: String = old) -> String {
         MoveTests.claudeRows(folder, session: session)
             + #"{"type":"user","message":{"role":"user","content":"resume \#(said) later"},"uuid":"u7","cwd":"\#(folder)","sessionId":"\#(session)"}"# + "\n"
     }
 
-    /// A rollout as codex writes it, its thread id the session's.
     static func codex(_ folder: String, _ session: String) -> String {
         MoveTests.codexRows(folder).replacingOccurrences(of: #""id":"019a""#, with: #""id":"\#(session)""#)
     }
@@ -58,18 +52,14 @@ struct ChatCopyTests {
         let to = SessionCopy.target(provider: "claude", folder: Self.b, env: env)
         #expect(placed.root.path == to.path)
         #expect(placed.files.sorted() == ["\(Self.new).jsonl", "\(Self.new)/subagents/agent-a16.jsonl", "\(Self.new)/subagents/agent-a16.meta.json", "\(Self.new)/tool-results/t1.txt"])
-        // Each row's `cwd` (subfolders too) and `sessionId` changed; a sibling folder, text, and the id in text didn't.
         let expected = Self.claude(Self.b, Self.new, said: Self.old)
             .replacingOccurrences(of: "\(Self.b)-other", with: "\(Self.a)-other").replacingOccurrences(of: "look in \(Self.b)/src", with: "look in \(Self.a)/src")
         #expect(try read(to.appendingPathComponent("\(Self.new).jsonl")) == expected)
         #expect(try read(to.appendingPathComponent("\(Self.new)/subagents/agent-a16.jsonl")) == MoveTests.subagentRows(Self.b, session: Self.new))
-        // Files that aren't rows go as they are.
         #expect(try read(to.appendingPathComponent("\(Self.new)/subagents/agent-a16.meta.json")) == #"{"agentType":"general-purpose","cwd":"\#(Self.a)"}"#)
         #expect(try read(to.appendingPathComponent("\(Self.new)/tool-results/t1.txt")) == "output under \(Self.a)\n")
-        // The source is untouched, and a second copy under the same id is refused.
         #expect(try read(from.appendingPathComponent("\(Self.old).jsonl")) == before)
         #expect(throws: SessionCopy.CopyError.self) { try SessionCopy.local(provider: "claude", session: Self.old, from: Self.a, to: Self.b, as: Self.new, env: env) }
-        // Same folder: a duplicate beside it.
         let twin = SessionCopy.newId()
         let dup = try SessionCopy.local(provider: "claude", session: Self.old, from: Self.a, to: Self.a, as: twin, env: env)
         #expect(dup.root.path == from.path && FileManager.default.fileExists(atPath: from.appendingPathComponent("\(twin).jsonl").path))
@@ -86,7 +76,6 @@ struct ChatCopyTests {
         let placed = try SessionCopy.local(provider: "codex", session: Self.old, from: Self.a, to: Self.b, as: Self.new, env: env)
         #expect(placed.files == ["2026/11/10/rollout-2026-11-10T06-29-00-\(Self.new).jsonl"])
         let copy = try read(sessions.appendingPathComponent(placed.files[0]))
-        // The thread id and each `cwd` changed; the folder in text didn't; no newline was added.
         #expect(copy == Self.codex(Self.b, Self.new).replacingOccurrences(of: "<cwd>\(Self.b)</cwd>", with: "<cwd>\(Self.a)</cwd>"))
         #expect(try read(sessions.appendingPathComponent(name)) == Self.codex(Self.a, Self.old))
         #expect(SessionFiles.codex(Self.new, env: env).files == placed.files)
@@ -103,12 +92,10 @@ struct ChatCopyTests {
         let copy = try SessionCopy.local(provider: "claude", session: Self.old, from: Self.a, to: Self.b, as: Self.new, env: env)
         #expect(try read(copy.root.appendingPathComponent("\(Self.new).jsonl")).hasSuffix(#""sessionId":"\#(Self.new)"}"# + "\n"))
         #expect(SessionCopy.rows(copy.root.appendingPathComponent("\(Self.new).jsonl")) == SessionCopy.rows(from.appendingPathComponent("\(Self.old).jsonl")) - 1)
-        // A cut checks every row came: the torn one makes it not whole, and nothing of it stays.
         let other = SessionCopy.newId()
         #expect(throws: SessionCopy.CopyError.self) { try SessionCopy.local(provider: "claude", session: Self.old, from: Self.a, to: Self.b, as: other, whole: true, env: env) }
         #expect(!FileManager.default.fileExists(atPath: copy.root.appendingPathComponent("\(other).jsonl").path))
 
-        // The cut's source, once its copy is verified: into the trash, paths kept, nothing deleted.
         let found = SessionCopy.files(provider: "claude", session: Self.old, folder: Self.a, env: env)
         let trash = root.appendingPathComponent("trash")
         let put = try SessionCopy.trash(found, session: Self.old, into: trash)
@@ -136,8 +123,6 @@ struct ChatCopyTests {
         #expect(LinkPolicy.checkBox(.chatAdoptCopy, bad, nil, control: full) != .allow)
     }
 
-    // MARK: The box's side
-
     func command(_ client: StreamClient, _ kind: ControlKind, _ args: ControlArgs) async throws -> MoveResult {
         let id = UUID().uuidString
         client.socket.send(.cmd(id: id, .control(kind, args)))
@@ -157,15 +142,12 @@ struct ChatCopyTests {
         try write(MoveTests.subagentRows(folder, session: rig.session), rig.projects.appendingPathComponent("\(rig.session)/subagents/agent-a1.jsonl"))
         let client = try await StreamClient(rig.host, grant: rig.grant)
 
-        // chat.copy prepare: the files as they are; the chat isn't frozen, nothing changes.
         let said = try await command(client, .chatCopy, ControlArgs(sourceId: rig.hc.id, phase: "prepare"))
         let info = try #require(said.move)
         #expect(info.files == ["\(rig.session).jsonl", "\(rig.session)/subagents/agent-a1.jsonl"] && info.root == rig.projects.path)
         #expect(info.sessionId == rig.session && info.title == "Repos" && info.folders.contains(folder) && rig.hc.ownedHere && !rig.hc.isFrozen)
-        // An unknown one is gone.
         #expect(try await command(client, .chatCopy, ControlArgs(sourceId: "nope", provider: "claude", folder: rig.host.folder.path, phase: "prepare")).code == .goneSession)
 
-        // chat.adoptCopy: staging, the Mac's rsync (here: a copy of the box's own files, in a Mac folder's words), commit.
         let mac = "/Users/dev/Code/Onfinance"
         let fresh = SessionCopy.newId()
         let moveId = UUID().uuidString.lowercased()
@@ -183,27 +165,22 @@ struct ChatCopyTests {
         #expect(try read(placed) == MoveTests.claudeRows(folder, session: fresh).replacingOccurrences(of: "\(folder)-other", with: "\(mac)-other").replacingOccurrences(of: "look in \(folder)", with: "look in \(mac)"))
         #expect(try read(rig.projects.appendingPathComponent("\(fresh)/subagents/agent-a1.jsonl")) == MoveTests.subagentRows(folder, session: fresh))
         #expect(made.record.transcript == placed.path && !FileManager.default.fileExists(atPath: staged.root))
-        // The source chat is as it was.
         #expect(try read(rig.projects.appendingPathComponent("\(rig.session).jsonl")) == MoveTests.claudeRows(folder, session: rig.session))
-        // The commit asked again (its answer lost with the link): the chat it made, made once.
         let before = rig.host.host.chats.count
         let replayed = try await command(client, .chatAdoptCopy, commit)
         #expect(replayed.ok && replayed.chatId == made.id && rig.host.host.chats.count == before)
-        // The same id again is refused: never another chat's history.
         let again = UUID().uuidString.lowercased()
         let second = try #require(try await command(client, .chatAdoptCopy, ControlArgs(provider: "claude", sessionId: fresh, phase: "prepare", moveId: again)).move)
         try write(MoveTests.claudeRows(mac, session: rig.session), URL(fileURLWithPath: second.root).appendingPathComponent("\(rig.session).jsonl"))
         var twice = commit
         twice.moveId = again
         #expect(try await command(client, .chatAdoptCopy, twice).code == .staleGen)
-        // A folder the box doesn't serve.
         var elsewhere = commit
         elsewhere.moveId = UUID().uuidString.lowercased()
         elsewhere.sessionId = SessionCopy.newId()
         elsewhere.folder = "/etc"
         #expect(try await command(client, .chatAdoptCopy, elsewhere).code == .goneFolder)
 
-        // A cut's source, once its copy is placed elsewhere: out of the box's chats, its files in kore-host's trash.
         let source = rig.hc.id
         #expect(try await command(client, .chatCopy, ControlArgs(sourceId: source, phase: "commit")).ok)
         #expect(rig.host.host.chat(source) == nil && rig.host.host.boxChat(source) == nil)
@@ -211,14 +188,9 @@ struct ChatCopyTests {
         let trashed = try FileManager.default.contentsOfDirectory(atPath: rig.host.host.chatTrash.path)
         #expect(trashed.count == 1 && trashed[0].hasSuffix(rig.session))
         #expect(FileManager.default.fileExists(atPath: rig.host.host.chatTrash.appendingPathComponent("\(trashed[0])/\(rig.session)/subagents/agent-a1.jsonl").path))
-        // The copy is untouched.
         #expect(FileManager.default.fileExists(atPath: placed.path) && rig.host.host.chat(made.id) != nil)
     }
 
-    /// The link a copy started on ends while its files cross on their own pipe (2026-12-05: the
-    /// link moved from SSH to KoreNet mid-copy, the box removed the staging, and rsync failed
-    /// "mkstemp … No such file or directory"): the staging is kept, and the commit on the next
-    /// link makes the chat. A repeat of that commit gets the same answer.
     @Test func aCopysStagingOutlivesItsLinkAndTheNextLinkCommitsIt() async throws {
         let rig = try MoveTests.Rig()
         defer { rig.host.finish() }
@@ -228,14 +200,10 @@ struct ChatCopyTests {
             title: "Repos", sourceId: rig.session, provider: "claude", sessionId: "9e0f1a2b-0000-4000-8000-00000000c0dd", folder: rig.host.folder.path,
             folders: ["/Users/dev/app"], phase: "prepare", moveId: moveId)
         let staged = try #require(try await command(first, .chatAdoptCopy, args).move)
-        // The link ends; the files are still arriving.
         first.socket.close()
         try await until { rig.host.host.moveClients[moveId] == nil }
-        // Still there for the files on their way (looked at before they're written: writing
-        // would make the folder again).
         #expect(FileManager.default.fileExists(atPath: staged.root))
         try write(MoveTests.claudeRows("/Users/dev/app", session: rig.session), URL(fileURLWithPath: staged.root).appendingPathComponent("\(rig.session).jsonl"))
-        // The next link commits it.
         let second = try await StreamClient(rig.host, grant: rig.grant)
         args.phase = "commit"
         let made = try await command(second, .chatAdoptCopy, args)
@@ -244,9 +212,6 @@ struct ChatCopyTests {
         #expect(again.ok && again.chatId == made.chatId)
     }
 
-    /// A copy a Mac makes for a phone: the box's own devices decide, at every step. Allowed goes
-    /// through; one it doesn't know, paused, only watching, or that isn't a phone is refused, and
-    /// nothing is named, staged or made.
     @Test func aPhonesCopyIsTakenOnlyForAPhoneTheBoxAllowsToAsk() async throws {
         let rig = try MoveTests.Rig()
         defer { rig.host.finish() }
@@ -282,24 +247,19 @@ struct ChatCopyTests {
             }
         }
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: rig.host.host.staging.path)) ?? []).isEmpty)
-        // Allowed: both ways.
         let phone = try device()
         #expect(try await copy(phone).move?.files == ["\(rig.session).jsonl"])
         let moveId = UUID().uuidString.lowercased()
         let staged = try #require(try await adopt(phone, "prepare", moveId).move)
         try write(MoveTests.claudeRows("/Users/dev/app", session: rig.session), URL(fileURLWithPath: staged.root).appendingPathComponent("\(rig.session).jsonl"))
-        // Removed on the box while the files crossed: the last step is refused, its staging gone.
         try rig.host.host.devices.book.update { $0.removeAll { $0.id == phone } }
         #expect(try await adopt(phone, "commit", moveId).message == line)
         #expect(rig.host.host.chats.count == before && !FileManager.default.fileExists(atPath: staged.root))
-        // Allowed all through: it's made.
         let again = try device(), second = UUID().uuidString.lowercased()
         let stage = try #require(try await adopt(again, "prepare", second).move)
         try write(MoveTests.claudeRows("/Users/dev/app", session: rig.session), URL(fileURLWithPath: stage.root).appendingPathComponent("\(rig.session).jsonl"))
         #expect(try await adopt(again, "commit", second).chatId != nil && rig.host.host.chats.count == before + 1)
     }
-
-    // MARK: The CLIs resume a copy (KORE_CLI_PROBES=1: no account, scratch homes)
 
     nonisolated static let probes = ProcessInfo.processInfo.environment["KORE_CLI_PROBES"] == "1"
 
@@ -318,7 +278,6 @@ struct ChatCopyTests {
         if input.isEmpty { try? inp.fileHandleForWriting.close() }
         DispatchQueue.global().asyncAfter(deadline: .now() + wait) { if process.isRunning { process.terminate() } }
         if !input.isEmpty {
-            // The app-server answers, then its stdin closes.
             Thread.sleep(forTimeInterval: min(8, wait))
             try? inp.fileHandleForWriting.close()
         }
@@ -330,7 +289,6 @@ struct ChatCopyTests {
         var env = ["HOME": root.appendingPathComponent("home").path, "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"]
         env["CLAUDE_CONFIG_DIR"] = root.appendingPathComponent("home/.claude").path
         env["CODEX_HOME"] = root.appendingPathComponent("home/.codex").path
-        // No account: a key that's refused, so nothing is spent.
         env["ANTHROPIC_API_KEY"] = "sk-ant-kore-probe-invalid"
         return env
     }
@@ -349,8 +307,6 @@ struct ChatCopyTests {
         ].joined(separator: "\n") + "\n"
         try write(rows, SessionCopy.target(provider: "claude", folder: a.path, env: env).appendingPathComponent("\(Self.old).jsonl"))
         _ = try SessionCopy.local(provider: "claude", session: Self.old, from: a.path, to: b.path, as: Self.new, env: env)
-        // Cut: the original goes to the trash (claude finds a session in any folder's key, so only
-        // its absence shows the copy is found where it was placed).
         let original = SessionCopy.files(provider: "claude", session: Self.old, folder: a.path, env: env)
         try SessionCopy.trash(original, session: Self.old, into: root.appendingPathComponent("trash"))
         let found = try run("claude", ["--resume", Self.new, "-p", "hi", "--model", "haiku"], in: b, env: env)

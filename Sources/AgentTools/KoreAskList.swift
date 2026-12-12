@@ -1,18 +1,6 @@
 import Foundation
 
-/// Kore's reading of a shell line (which commands a line runs, what a removal reaches) and its
-/// PreToolUse hook (`kore hook pretool`, `kore-host hook pretool`). Since 0.3.7 Kore keeps no
-/// list of its own (the owner via Kore-main, 2026-11-22; z-docs/design/cli-wiring.md, "Auto
-/// stops"): Claude's own Auto check is the only judge, and the hook answers "ask" only for a
-/// one-time pass the person gave (`Pass`, Run once on a "Claude stopped" card), so the CLI asks in
-/// place and Kore answers allow. The reading serves `KoreAlwaysRule` (a rule's kind, the critical
-/// floor). Text only: no network, no model, fast.
 package enum KoreAskList {
-    /// Why a Bash command is risky to Kore's reading (the kind `KoreAlwaysRule` keeps comes from
-    /// its first risky part); nil when nothing is.
-    /// `environment`: the variables a removal's path may name besides the ones the line sets
-    /// itself (only `HOME` and `TMPDIR` are taken from it). `cwd`: the folder it runs in, for
-    /// relative paths; nil leaves them as written.
     package static func reason(
         for command: String, environment: [String: String] = ProcessInfo.processInfo.environment, cwd: String? = nil
     ) -> String? {
@@ -24,13 +12,9 @@ package enum KoreAskList {
     package static let criticalReason = "a forced removal of the working folder, a folder above it, a home folder or a system path"
     static let unseenReason = "a removal of paths Kore can't see"
 
-    /// A one-time pass (Run once): exactly this command, in this chat, once, until then (`cwd`:
-    /// where it was refused, for the record). It rides the
-    /// hook's command line (`--once <base64 JSON>`), so the hook needs no file and no state.
     package struct Pass: Codable, Equatable, Sendable {
         package let command: String
         package let cwd: String
-        /// Seconds since 1970.
         package let until: Double
 
         package init(command: String, cwd: String, until: Date) {
@@ -39,9 +23,7 @@ package enum KoreAskList {
             self.until = until.timeIntervalSince1970
         }
 
-        /// The hook's argument for it.
         package var argument: String {
-            // Sorted keys: the same pass always says the same argument.
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
             return ((try? encoder.encode(self)) ?? Data()).base64EncodedString()
@@ -52,8 +34,6 @@ package enum KoreAskList {
             self = pass
         }
 
-        /// The call is this pass's command, before it expires: in any folder of the chat, so a `cd`
-        /// between the refusal and the retry doesn't stop it (the pass rides only that chat's CLI).
         package func covers(_ command: String, at now: Date) -> Bool {
             now.timeIntervalSince1970 < until && command == self.command
         }
@@ -61,17 +41,17 @@ package enum KoreAskList {
 
     package static let passReason = "Run once: you allowed this command once."
 
-    /// The hook's answer for one call (the PreToolUse input): "ask" for a pass's command, so the
-    /// CLI asks in place and Kore answers allow; nil (no decision, Claude's own check decides)
-    /// for anything else. Only in Auto. `guardFiles` (a chat an Arsenal chat opened,
-    /// `HelperFileGuard`): a command that deletes or replaces files asks too, in any mode, saying what.
     package static func answer(
-        _ input: [String: Any], passes: [Pass], guardFiles: Bool = false, now: Date = Date(),
+        _ input: [String: Any], passes: [Pass], guardFiles: Bool = false, agentRules: String? = nil, now: Date = Date(),
+        environment: [String: String] = ProcessInfo.processInfo.environment,
         exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> [String: Any]? {
         guard input["tool_name"] as? String == "Bash", let command = (input["tool_input"] as? [String: Any])?["command"] as? String else { return nil }
         if input["permission_mode"] as? String == "auto", passes.contains(where: { $0.covers(command, at: now) }) { return ask(passReason) }
         if guardFiles, let reason = HelperFileGuard.hookReason(input, exists: exists) { return ask(reason) }
+        if let folder = agentRules, let reason = AgentRules.hookReason(command, folder: folder, cwd: input["cwd"] as? String, environment: environment) {
+            return ask(reason)
+        }
         return nil
     }
 
@@ -79,22 +59,24 @@ package enum KoreAskList {
         ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": reason]]
     }
 
-    /// `kore hook pretool [--guard-files] [--once <pass>]…`: the hook's whole run. The call on
-    /// stdin, the answer (or nothing) on stdout; anything it can't read gets no decision, so the
-    /// CLI goes on as without it.
     package static func runHook(_ arguments: [String] = []) -> Int32 {
         let (passes, guardFiles) = hookArguments(arguments)
-        // Read whole even without a pass: the CLI writes the call either way.
+        let agentRules = agentRulesArgument(arguments)
+        // Always drain stdin: the CLI writes the hook input whether or not the hook needs it.
         let data = FileHandle.standardInput.readDataToEndOfFile()
-        guard !passes.isEmpty || guardFiles, let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-            let answer = answer(input, passes: passes, guardFiles: guardFiles),
+        guard !passes.isEmpty || guardFiles || agentRules != nil, let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+            let answer = answer(input, passes: passes, guardFiles: guardFiles, agentRules: agentRules),
             let out = try? JSONSerialization.data(withJSONObject: answer)
         else { return 0 }
         FileHandle.standardOutput.write(out)
         return 0
     }
 
-    /// The hook line's passes, and whether the helper file guard is on (its flag, or the old one).
+    static func agentRulesArgument(_ arguments: [String]) -> String? {
+        guard let at = arguments.firstIndex(of: AgentRules.flag), at + 1 < arguments.count else { return nil }
+        return AgentRules.folder(argument: arguments[at + 1])
+    }
+
     package static func hookArguments(_ arguments: [String]) -> (passes: [Pass], guardFiles: Bool) {
         var passes: [Pass] = []
         var guardFiles = false
@@ -106,22 +88,14 @@ package enum KoreAskList {
         return (passes, guardFiles)
     }
 
-    // MARK: Judging a line
-
-    /// One simple command of a line, as the list judges it: why it asks (nil: it doesn't), and
-    /// whether it is a critical removal (`KoreAlwaysRule.critical`).
     struct Judged {
         let segment: String
         let why: String?
         let critical: Bool
-        /// A removal whose targets Kore can't tell (`unseen`): a command's output, backticks, a
-        /// variable it can't read, a glob outside the working folder or a temp folder, or what
-        /// `xargs` feeds it. Kore can't say it isn't critical.
         var unseen = false
+        var harms = false
     }
 
-    /// Each simple command of `command` judged in order, with the variables and `cd`s before it.
-    /// `cwd`: the working folder (critical: it and the folders above it).
     static func judged(_ command: String, cwd: String?, environment: [String: String]) -> [Judged] {
         var known = Dictionary(uniqueKeysWithValues: ["HOME", "TMPDIR"].compactMap { name in
             environment[name].flatMap { $0.isEmpty ? nil : (name, $0) }
@@ -141,13 +115,12 @@ package enum KoreAskList {
                 here = target == "-" ? nil : resolve(target, known: known, here: here).flatMap { $0.hasPrefix("/") ? $0 : nil }
             }
             let (why, critical, unseen) = judge(simple, known: known, here: here, cwd: cwd, depth: depth)
-            out.append(Judged(segment: part.text, why: why, critical: critical, unseen: unseen))
+            let harm = harm(simple, text: part.text, known: known, here: here, cwd: cwd, depth: depth)
+            out.append(Judged(segment: part.text, why: why, critical: critical, unseen: unseen || harm.unseen, harms: harm.harms))
         }
         return out
     }
 
-    /// Why one simple command asks, whether it is critical, and whether it removes what Kore can't
-    /// tell (`Judged.unseen`).
     static func judge(_ c: Simple?, known: [String: String], here: String?, cwd: String?, depth: Int) -> (String?, Bool, Bool) {
         guard let c else { return (nil, false, false) }
         var why: String? = c.sudo ? "sudo" : nil
@@ -166,7 +139,6 @@ package enum KoreAskList {
             if found.removes {
                 why = why ?? removal(found.paths, forced: true, known: known, here: here)
                 unseen = c.fed || self.unseen(found.paths, known: known, here: here)
-                // What a test picks inside the folder goes, not the folder.
                 if !found.filtered { critical = found.paths.contains { criticalTarget($0, known: known, here: here, cwd: cwd) } }
             }
         case "security":
@@ -174,7 +146,6 @@ package enum KoreAskList {
             while let flag = rest.first, flag.hasPrefix("-") { rest = rest.dropFirst(flag == "-p" ? 2 : 1) }
             if let verb = rest.first, keychainReads.contains(verb) { why = why ?? "a Keychain read" }
         default:
-            // A script a shell, `eval` or `su -c` runs is judged as the line it is.
             guard depth < 4, let script = script(of: c) else { break }
             var inner = known
             let found = judged(script, cwd: cwd, here: here, known: &inner, depth: depth + 1)
@@ -185,7 +156,6 @@ package enum KoreAskList {
         return (why, critical, unseen)
     }
 
-    /// The script `sh -c '…'`, `su -c '…'` or `eval …` runs.
     static func script(of c: Simple) -> String? {
         if c.program == "eval" { return c.arguments.isEmpty ? nil : c.arguments.joined(separator: " ") }
         if c.program == "su", let index = c.arguments.firstIndex(where: { $0 == "-c" || $0 == "--command" }), index + 1 < c.arguments.count {
@@ -204,25 +174,16 @@ package enum KoreAskList {
         return nil
     }
 
-    // MARK: Simple commands
-
-    /// A simple command with what only wraps it taken off: leading `VAR=value`s, shell keywords
-    /// (`then`, `do`, `{`), `env`, `nice`, `timeout`, `nohup`, `time`, `command`, `exec`,
-    /// `xargs`, and `sudo`/`doas` with their options (`sudo` says they were there).
     struct Simple {
-        /// The program as written (`/bin/rm`), quotes and backslashes off.
         let path: String
-        /// Its basename: `rm`.
         let program: String
         let arguments: [String]
         let sudo: Bool
-        /// Run by `xargs`: arguments it reads too, which the line doesn't show.
         var fed = false
     }
 
     static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "mksh", "ash"]
     static let keywords: Set<String> = ["if", "then", "do", "else", "elif", "while", "until", "!", "{", "}", "time", "builtin"]
-    /// sudo's options that take an argument (`-u root`).
     static let sudoOptionsWithArgument: Set<String> = [
         "-u", "-g", "-h", "-p", "-C", "-D", "-U", "-r", "-t", "-T", "-R", "--user", "--group", "--host", "--prompt", "--close-from",
         "--chdir", "--other-user", "--role", "--type", "--command-timeout", "--chroot",
@@ -269,7 +230,7 @@ package enum KoreAskList {
                     w = w.dropFirst()
                     if ["-s", "-k", "--signal", "--kill-after"].contains(flag) { w = w.dropFirst() }
                 }
-                w = w.dropFirst()  // the duration
+                w = w.dropFirst()
             case "nohup", "exec", "command":
                 if base == "command", w.dropFirst().first.map({ $0 == "-v" || $0 == "-V" }) == true { return nil }
                 w = w.dropFirst()
@@ -292,7 +253,6 @@ package enum KoreAskList {
         return nil
     }
 
-    /// Words without their redirections: `> /dev/null`, `2>&1`, `<<EOF`.
     static func withoutRedirects(_ words: [String]) -> [String] {
         var out: [String] = []
         var skip = false
@@ -316,7 +276,6 @@ package enum KoreAskList {
         word.range(of: "^[A-Za-z_][A-Za-z0-9_]*=", options: .regularExpression) != nil
     }
 
-    /// A simple command's words, quotes and backslashes taken off (`r\m` is `rm`).
     static func words(_ segment: String) -> [String] {
         var words: [String] = []
         var current = ""
@@ -349,14 +308,8 @@ package enum KoreAskList {
         return words
     }
 
-    // MARK: Splitting a line
-
-    /// A line's simple commands, split at `&&`, `||`, `;`, `|`, `&`, newlines, `(` and `)`
-    /// outside quotes. The text of a `$(…)`, `` `…` `` or `<(…)` stays in its command and is
-    /// also a command of its own; a heredoc's data is left out (`documents`).
     package static func segments(_ command: String) -> [String] { parts(command).map(\.text) }
 
-    /// One simple command and the pipeline it is in: the commands `|` joins share one.
     struct Part {
         let text: String
         let pipeline: Int
@@ -369,7 +322,6 @@ package enum KoreAskList {
         return out
     }
 
-    /// The parts of text with no heredoc in it.
     static func scanned(_ text: String, into out: inout [Part], counter: inout Int) {
         var index = 0
         scan(Array(text), &index, closer: nil, out: &out, counter: &counter)
@@ -499,12 +451,6 @@ package enum KoreAskList {
         flush()
     }
 
-    // MARK: Heredocs
-
-    /// The line in the pieces that run, in order, without the text of its heredocs:
-    /// `cat > run.sh <<'EOF' … EOF` writes words, it doesn't run them. A heredoc a shell (or ssh)
-    /// reads is kept as a piece of its own, as is one written to a script the line then runs; one
-    /// whose end Kore can't find keeps everything after it.
     static func documents(_ command: String) -> [String] {
         guard command.contains("<<") else { return [command] }
         let lines = command.components(separatedBy: "\n")
@@ -530,7 +476,6 @@ package enum KoreAskList {
                 cursor += 1
                 bodies.append(body.joined(separator: "\n"))
             }
-            // No end found: the lines after go on as commands.
             guard closed else { continue }
             if runsHeredoc(line) || runsLater(writtenBy: line, later: lines[cursor...].joined(separator: "\n")) {
                 documents.append(main.joined(separator: "\n"))
@@ -548,10 +493,8 @@ package enum KoreAskList {
         return text.trimmingCharacters(in: .whitespaces) == end.word
     }
 
-    /// Programs that run a heredoc fed to them.
     static let heredocRunners: Set<String> = shells.union(["ssh", "eval", "source", ".", "sudo", "doas", "su"])
 
-    /// Anything on the line runs what it reads: `bash <<EOF`, `cat <<EOF | sh`, `xargs -0 sh`.
     static func runsHeredoc(_ line: String) -> Bool {
         var out: [Part] = []
         var counter = 0
@@ -559,8 +502,6 @@ package enum KoreAskList {
         return out.contains { simple($0.text).map { heredocRunners.contains($0.program) } ?? false }
     }
 
-    /// The line writes its heredoc to a file (`cat > f <<EOF`, `tee f <<EOF`) that `later` runs:
-    /// `bash f`, `sh /tmp/f`, `./f`, `source f`.
     static func runsLater(writtenBy line: String, later: String) -> Bool {
         let w = words(line)
         var targets: [String] = []
@@ -583,8 +524,6 @@ package enum KoreAskList {
         }
     }
 
-    /// The end words of the heredocs a line opens (`<<EOF`, `<<-'END'`, `<< "X"`), in order;
-    /// `<<<` (a here-string) opens none, nor `<<` in quotes or arithmetic (`$((1<<4))`).
     package static func heredocs(in line: String) -> [(word: String, tabs: Bool)] {
         var found: [(String, Bool)] = []
         let c = Array(line)
@@ -648,15 +587,7 @@ package enum KoreAskList {
         return found
     }
 
-    // MARK: Variables
-
-    /// The variables a simple command sets for what follows: `T=/tmp/x`, `export OUT="$TMPDIR/o"`,
-    /// `tmp=$(mktemp -d)` (a temp path). A value Kore can't read for sure (another command
-    /// substitution, an unknown variable, a stray quote) forgets the name, so a path that uses
-    /// it still asks.
     static func assign(_ segment: String, into known: inout [String: String]) {
-        // Split at blanks outside quotes and substitutions, quotes kept: `G="$HOME/App Support/x"`
-        // and `T=$(mktemp -d)` are one token each.
         var tokens: [String] = []
         var current = ""
         var quote: Character?
@@ -713,8 +644,6 @@ package enum KoreAskList {
         }
     }
 
-    /// The path `$(mktemp …)` (or `` `mktemp …` ``) makes, when it is in a temp folder: TMPDIR,
-    /// /tmp, or a template under them. Nil for any other value.
     static func temporary(_ raw: String, _ known: [String: String]) -> String? {
         var value = raw
         if value.hasPrefix("\""), value.hasSuffix("\""), value.count > 1 { value = String(value.dropFirst().dropLast()) }
@@ -741,7 +670,7 @@ package enum KoreAskList {
             } else if argument.hasPrefix("--tmpdir=") {
                 folder = String(argument.dropFirst("--tmpdir=".count))
             } else if argument == "-t" {
-                // A prefix (macOS) or a name (GNU): either way in the temp folder.
+                // mktemp -t takes a prefix on macOS but a template name on GNU; both land in the temp folder.
                 if let name = rest.first, !name.hasPrefix("-") {
                     template = basename(name)
                     rest = rest.dropFirst()
@@ -759,8 +688,6 @@ package enum KoreAskList {
         return temps.contains { made.hasPrefix($0 + "/") } ? made : nil
     }
 
-    /// `text` with its `$NAME`, `${NAME}` and `${NAME:-word}` filled in from `known`; nil when any
-    /// part can't be (an unknown name, `$1`, `$(…)`, a backtick).
     static func expand(_ text: String, _ known: [String: String]) -> String? {
         if text.contains("`") { return nil }
         var out = ""
@@ -794,9 +721,6 @@ package enum KoreAskList {
         return out + rest
     }
 
-    // MARK: Removals
-
-    /// The Keychain's command-line tool (a word Kore matches, never runs).
     static let keychainTool = "security"
     static let keychainReads: Set<String> = ["find-generic-password", "find-internet-password", "dump-keychain", "export", "find-certificate"]
 
@@ -805,7 +729,6 @@ package enum KoreAskList {
         "/home", "/root", "/boot", "/lib", "/lib64", "/srv", "/mnt", "/media", "/sys", "/proc", "/dev", "/run",
     ]
 
-    /// rm's flags and targets (everything after `--` a target).
     static func removalArguments(_ arguments: [String]) -> (flags: [String], targets: [String]) {
         var flags: [String] = []
         var targets: [String] = []
@@ -822,7 +745,6 @@ package enum KoreAskList {
         return (flags, targets)
     }
 
-    /// -r, -R or -f, or a GNU long option for them (`--recursive`, `--rec`, `--force`, `--forc`).
     static func forced(_ flags: [String]) -> Bool {
         flags.contains { flag in
             if flag.hasPrefix("--") {
@@ -833,8 +755,6 @@ package enum KoreAskList {
         }
     }
 
-    /// `find`'s starting paths; whether it removes what it finds (`-delete`, `-exec rm`); whether
-    /// a test picks what goes (`-name x`), so the folder itself stays; whether it runs sudo.
     static func findRemoval(_ arguments: [String]) -> (paths: [String], removes: Bool, filtered: Bool, sudo: Bool) {
         var rest = arguments[...]
         while let option = rest.first, ["-H", "-L", "-P", "-E", "-X", "-d", "-s", "-x"].contains(option) { rest = rest.dropFirst() }
@@ -862,9 +782,6 @@ package enum KoreAskList {
         return (paths.isEmpty ? ["."] : paths, removes, filtered, sudo)
     }
 
-    /// Why removing these targets is on the list. Forced (-r, -f): a home or system path, or a
-    /// path held in a variable Kore can't read. Any removal: paths Kore can't see (a command's
-    /// output, an unknown variable, a glob outside the working folder or a temp folder).
     static func removal(_ targets: [String], forced: Bool, known: [String: String], here: String?) -> String? {
         for written in targets {
             guard let path = resolve(written, known: known, here: here) else {
@@ -876,8 +793,6 @@ package enum KoreAskList {
         return nil
     }
 
-    /// Removal targets Kore can't tell: one it can't resolve (a command's output, backticks, a
-    /// variable it can't read), or a glob outside the working folder or a temp folder.
     static func unseen(_ targets: [String], known: [String: String], here: String?) -> Bool {
         targets.contains { written in
             guard let path = resolve(written, known: known, here: here) else { return true }
@@ -887,15 +802,12 @@ package enum KoreAskList {
 
     static func isGlob(_ path: String) -> Bool { path.contains { "*?[".contains($0) } }
 
-    /// A path within the working folder (a relative one without `..`), or a temp folder.
     static func insideHereOrTemp(_ path: String, here: String?, known: [String: String]) -> Bool {
         if !path.hasPrefix("/") && !path.hasPrefix("~") { return !path.split(separator: "/").contains("..") }
         let folders = [here, known["TMPDIR"].map(normalized), "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"].compactMap { $0 }
         return folders.contains { $0 != "/" && path.hasPrefix($0 + "/") }
     }
 
-    /// A forced removal's target that no rule ever covers: the working folder or one above it,
-    /// everything in it, a home folder or a system path.
     static func criticalTarget(_ written: String, known: [String: String], here: String?, cwd: String?) -> Bool {
         guard !written.isEmpty else { return false }
         if ["~", "~/", "~/*"].contains(written) || written.allSatisfy({ $0 == "." || $0 == "/" || $0 == "*" }) { return true }
@@ -908,9 +820,6 @@ package enum KoreAskList {
         return judged == "/" || cwd == judged || cwd.hasPrefix(judged + "/")
     }
 
-    /// The path a target names: variables filled in, `~` and `~user` as homes, relative to `here`,
-    /// `.` and `..` taken out. Nil when a variable can't be read. Without `here`, a relative path
-    /// stays as written.
     static func resolve(_ written: String, known: [String: String], here: String?) -> String? {
         var path = written
         if path.contains("$") || path.contains("`") {
@@ -938,8 +847,6 @@ package enum KoreAskList {
         return normalized(path)
     }
 
-    /// An absolute path with `.`, `..` and repeated slashes taken out (text only, no links); a
-    /// relative one as it is.
     static func normalized(_ path: String) -> String {
         guard path.hasPrefix("/") else { return path }
         var parts: [Substring] = []
@@ -955,8 +862,6 @@ package enum KoreAskList {
         return slash == path.startIndex ? "/" : String(path[..<slash])
     }
 
-    /// Why a forced removal of this path is on the list: a home folder or a folder at its top,
-    /// or a system path. A glob at the end (`dir/*`) empties its folder: judged as that folder.
     static func pathReason(_ written: String, home: String?) -> String? {
         var path = written.count > 1 && written.hasSuffix("/") ? String(written.dropLast()) : written
         if isGlob(basename(path)) { path = parent(path) }
@@ -977,10 +882,6 @@ package enum KoreAskList {
         return nil
     }
 
-    // MARK: Downloads
-
-    /// curl or wget whose output goes into a shell: `curl … | sh`, `curl … | tee f | sh`,
-    /// `bash <(curl …)`, `source <(curl …)`, `sh -c "$(curl …)"`, `eval "$(curl …)"`.
     static func pipesDownloadToShell(_ command: String) -> Bool {
         let downloads: Set<String> = ["curl", "wget"]
         let all = parts(command)

@@ -3,13 +3,6 @@ import Foundation
 import KoreUI
 import LinkProtocol
 
-// A chat copied from its tab and pasted in any window, as History's Copy and Paste do (owner,
-// 0.3.10: "right-click tabs to copy a chat and paste it somewhere else … in an open window with
-// any chat open"): Copy Chat and Cut Chat on a tab, Paste Chat on a tab and the strip, landing
-// right after the right-clicked tab (past its group), and ⌘V where no text field has the keys.
-// In the composer, ⌘V stays the text's. Copies go to the run's own folders.
-
-/// The other window a storyline pastes into.
 @MainActor
 final class PasteWindows {
     weak var other: Workspace?
@@ -32,14 +25,11 @@ enum TabPaste {
         return workspace
     }
 
-    /// The tab of the chat with session `id`.
     @MainActor static func tab(_ story: StoryContext, session id: String) throws -> ChatTab {
         guard let tab = try workspace(story).tabs.first(where: { $0.chat?.sessionId == id }) else { throw StoryFailure.modelMissing("the chat \(id)'s tab") }
         return tab
     }
 
-    /// Copies read and write in the run's folders; nothing held yet. A Codex chat's rollout
-    /// starts with its session line, as Codex writes one (the copy names its new session there).
     static func scratch(_ session: String, provider: String?) -> Do {
         Do("Copies read and write in the run's own folders") { story in
             ChatPasteStory.reset()
@@ -52,7 +42,6 @@ enum TabPaste {
         }
     }
 
-    /// The app's own engine again, and the other window closed (its question with it).
     static func reset() -> Do {
         Do("The app's own copy engine again, the other window closed") { story in
             ChatPasteStory.reset()
@@ -60,7 +49,6 @@ enum TabPaste {
         }
     }
 
-    /// Notes the source: its tab, its chat, the window's tab count.
     static func note(_ session: String) -> Do {
         Do("Note the chat's tab") { story in
             let tab = try tab(story, session: session)
@@ -71,8 +59,6 @@ enum TabPaste {
         }
     }
 
-    /// The pasted chat's transcript on disk: the source's rows, under its own session (the
-    /// scripted CLIs play history from memory, so its tab shows none).
     static func copied(_ session: String, into workspace: @escaping @MainActor @Sendable (StoryContext) throws -> Workspace) -> Expect {
         Expect("its transcript has the source's rows, under its own session", found: { story in
             (try? text(story, workspace)).map { String($0.prefix(300)) } ?? "no file"
@@ -88,7 +74,6 @@ enum TabPaste {
         return nil
     }
 
-    /// The source as it was: its tab, its chat object, its session.
     static func sourceKept(_ session: String) -> Expect {
         Expect("the chat's own tab as it was") { story in
             let windows = windows(story)
@@ -98,7 +83,6 @@ enum TabPaste {
     }
 }
 
-/// A right-click on a tab found when the step runs.
 struct RightClickTab: Step {
     let what: String
     let tab: @MainActor (StoryContext) throws -> ChatTab
@@ -114,14 +98,12 @@ struct RightClickTab: Step {
     }
 }
 
-/// Another folder's window on this Mac, as File ▸ Open opens one.
 struct OpenOtherWindow: Step {
     var label: String { "Open another folder's window" }
     var timeout: Duration? { .seconds(15) }
 
     func run(_ story: StoryContext) async throws {
         guard let model = AppModel.shared else { throw StoryFailure.other("the app model isn't up") }
-        // Its own folder each run: a window another run left open is never this one.
         let folder = story.outputs.appendingPathComponent("paste-here-\(story.name)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         model.openFolder(folder)
@@ -135,7 +117,6 @@ struct OpenOtherWindow: Step {
     }
 }
 
-/// A picture of a window that isn't the storyline's own.
 struct SnapshotOf: Step {
     let name: String
     let window: @MainActor (StoryContext) throws -> NSWindow?
@@ -151,10 +132,6 @@ struct SnapshotOf: Step {
     }
 }
 
-/// Copy Chat on the chat's tab; Paste Chat on another window's tab puts it there, a new tab in
-/// front under its own session, the chat's own tab untouched. Back in its window, ⌘V with the
-/// transcript in front pastes it again beside its tab ("(copy)", the same folder). In the
-/// composer, ⌘V is the text's even with the chat copied last.
 final class TabChatCopyPaste: OpenEndStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -186,7 +163,6 @@ final class TabChatCopyPaste: OpenEndStoryline {
             TabPaste.sourceKept(session),
             Expect("the window it came from has its tabs still") { story in try TabPaste.workspace(story).tabs.count == TabPaste.windows(story).tabs },
             SnapshotOf("tab-paste-other-window") { story in try other(story).window },
-            // ⌘V where no text field has the keys: the transcript in front.
             Do("The chat's window in front, its tab selected") { story in
                 let workspace = try TabPaste.workspace(story)
                 workspace.window?.makeKeyAndOrderFront(nil)
@@ -212,7 +188,6 @@ final class TabChatCopyPaste: OpenEndStoryline {
             TabPaste.copied(session, into: { story in try TabPaste.workspace(story) }),
             TabPaste.sourceKept(session),
             WaitIdle(), Snapshot("tab-paste-key"),
-            // In the composer, ⌘V is the text's: words copied there, then the chat copied after.
             Do("The chat's tab in front") { story in
                 let workspace = try TabPaste.workspace(story)
                 let tab = try source(story)
@@ -242,7 +217,6 @@ final class TabChatCopyPaste: OpenEndStoryline {
     }
 }
 
-/// A chat pasted on the middle tab of a group lands right after the group, which stays whole.
 final class TabChatPasteAfterGroup: OpenEndStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -280,9 +254,6 @@ final class TabChatPasteAfterGroup: OpenEndStoryline {
     }
 }
 
-/// Pasted in a box's window, on its group's middle tab: the paste takes History's own way there,
-/// and says so on that window's bar when it can't reach the box by SSH. When the box takes the
-/// copy in, its tab lands right after the group, in front.
 final class TabChatPasteInBoxWindow: OpenEndStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -333,8 +304,6 @@ final class TabChatPasteInBoxWindow: OpenEndStoryline {
     }
 }
 
-/// A working chat copied from its tab is copied as History copies one: at once, no question. Cut
-/// while it works, its paste asks first (“Stop and move”), as History's does.
 final class TabChatPasteWorking: OpenEndStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -384,7 +353,6 @@ final class TabChatPasteWorking: OpenEndStoryline {
             TabPaste.sourceKept(session),
             Do("The other window in front") { story in try other(story).window?.makeKeyAndOrderFront(nil) },
             WaitIdle(),
-            // Its fade.
             Rest(milliseconds: 400),
             SnapshotOf("tab-paste-working-ask") { story in try other(story).window },
             Do("The command ends") { story in ScriptedWorld.shared.backend(session: session)?.release() },

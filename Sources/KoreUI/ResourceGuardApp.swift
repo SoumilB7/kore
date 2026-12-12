@@ -3,22 +3,10 @@ import KoreCore
 import Observation
 import src
 
-/// Kore's resource guard in the app (scratch/resource-guard/PROPOSAL.md, `GuardEngine`): when a
-/// chat's or a Kore terminal's work is about to take the Mac down, Kore ends that work, stops the
-/// chat's turn with ⚠ on its tab, and says why in one line; the model hears it with the next
-/// message. Docker's containers are named, never stopped. Nothing outside what Kore started is
-/// touched.
-///
-/// Cost: with no chat at work and memory fine, nothing runs: the kernel's memory-pressure event
-/// and the chats' own observation arm it. Armed, one tick every 2 s reads a few sysctls and one
-/// statfs; the process table is read only while memory is short.
 @MainActor
 package final class ResourceGuardApp {
-    /// The running app's; nil in tests and anything else that never started it.
     package private(set) static var current: ResourceGuardApp?
 
-    /// Report-only (a dev switch, `KORE_GUARD_REPORT=1` or the `ResourceGuardReportOnly` default):
-    /// what it would do is logged with its margins; nothing is ended or shown.
     package let reportOnly: Bool
     package private(set) var engine: GuardEngine
     private let system: any GuardSystem
@@ -29,8 +17,7 @@ package final class ResourceGuardApp {
     private var loop: Task<Void, Never>?
     private let origin = ContinuousClock.now
     private var tracking = 0
-    /// What the last tick decided (storylines and tests).
-    package private(set) var lastActions: [GuardAction] = []
+    private(set) var lastActions: [GuardAction] = []
 
     private struct WeakChat { weak var chat: Chat? }
     private struct WeakTerminal { weak var terminal: TerminalShell? }
@@ -46,9 +33,7 @@ package final class ResourceGuardApp {
         engine = GuardEngine(GuardThresholds(ram: ram))
     }
 
-    /// Made once as the app starts.
     static func start() {
-        // A storyline host runs made-up CLIs: its storylines bring their own guard (`use`).
         guard current == nil, !StoryHost.installed else { return }
         let app = ResourceGuardApp()
         current = app
@@ -57,7 +42,6 @@ package final class ResourceGuardApp {
         UILog.event("guard-start", ["ram": GuardLines.gb(app.engine.thresholds.ram), "report": app.reportOnly ? "yes" : nil])
     }
 
-    /// A storyline's or test's guard in place of the app's.
     package static func use(_ app: ResourceGuardApp?) {
         current?.loop?.cancel()
         current = app
@@ -75,8 +59,6 @@ package final class ResourceGuardApp {
         terminals[terminal.id.uuidString] = WeakTerminal(terminal: terminal)
     }
 
-    // MARK: Arming
-
     private func watchPressure() {
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
         source.setEventHandler { [weak self, weak source] in
@@ -90,7 +72,6 @@ package final class ResourceGuardApp {
         pressure = source
     }
 
-    /// Chats at work (a turn, agents, commands): reads them again whenever one changes.
     private func track() {
         tracking &+= 1
         let generation = tracking
@@ -121,13 +102,22 @@ package final class ResourceGuardApp {
         }
     }
 
-    /// One tick; false once disarmed (memory fine, nothing at work, and nothing pressured).
     @discardableResult
     func step() async -> Bool {
         let at = (ContinuousClock.now - origin).seconds
         let system = system
-        let (reading, processes) = await Task.detached(priority: .utility) { (system.reading(at: at), system.processes()) }.value
-        decide(reading, processes: processes)
+        let known = knownOwners()
+        let before = engine
+        let (reading, processes, actions, after) = await Task.detached(priority: .utility) {
+            var engine = before
+            let reading = system.reading(at: at)
+            let processes = system.processes()
+            let actions = Self.tick(&engine, reading, processes: processes, known: known, system: system)
+            return (reading, processes, actions, engine)
+        }.value
+        engine = after
+        lastActions = actions
+        for action in actions { perform(action, table: processes) }
         if !armed && !reading.pressured {
             engine.disarm()
             return false
@@ -135,16 +125,19 @@ package final class ResourceGuardApp {
         return true
     }
 
-    /// The engine's decisions for one reading, and doing them (tests call it with made-up readings).
     @discardableResult
     package func decide(_ reading: GuardReading, processes: [GuardProcess]?) -> [GuardAction] {
-        let known = knownOwners()
-        let roots = GuardRoots.shared.identities(processes ?? []).filter { known.contains($0.value) }
-        let system = system
-        let actions = engine.tick(reading, processes: processes, roots: roots, kore: getpid()) { system.link($0) }
+        let actions = Self.tick(&engine, reading, processes: processes, known: knownOwners(), system: system)
         lastActions = actions
         for action in actions { perform(action, table: processes ?? []) }
         return actions
+    }
+
+    nonisolated private static func tick(
+        _ engine: inout GuardEngine, _ reading: GuardReading, processes: [GuardProcess]?, known: Set<GuardOwner>, system: any GuardSystem
+    ) -> [GuardAction] {
+        let roots = GuardRoots.shared.identities(processes ?? []).filter { known.contains($0.value) }
+        return engine.tick(reading, processes: processes, roots: roots, kore: getpid()) { system.link($0) }
     }
 
     private func knownOwners() -> Set<GuardOwner> {
@@ -153,8 +146,6 @@ package final class ResourceGuardApp {
         return out
     }
 
-    // MARK: Doing it
-
     private func perform(_ action: GuardAction, table: [GuardProcess]) {
         switch action {
         case .stop(let unit, let margins):
@@ -162,7 +153,6 @@ package final class ResourceGuardApp {
             let line = GuardLines.stopped(command, unit: unit, margins: margins)
             UILog.event(reportOnly ? "guard-would-stop" : "guard-stop", fields(unit, margins, command))
             guard !reportOnly else { return }
-            // The unit, and anything under its top (a launchd job's process is in the unit only).
             var targets = unit.isRoot ? [unit.top] : GuardDarwin.subtree(unit.top, in: table)
             if !unit.isRoot { for m in unit.members where !targets.contains(m) { targets.append(m) } }
             let system = system
@@ -204,7 +194,6 @@ package final class ResourceGuardApp {
 
     private func chat(_ id: String) -> Chat? { Self.chats.lazy.compactMap(\.chat).first { $0.id.uuidString == id } }
 
-    /// Chats with a docker command under their CLI now: where the Docker line goes.
     private func chatsRunningDocker(_ table: [GuardProcess]) -> [String] {
         let roots = GuardRoots.shared.identities(table)
         let byPID = Dictionary(table.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
@@ -220,7 +209,6 @@ package final class ResourceGuardApp {
         return Array(out)
     }
 
-    /// The container using the most memory, from `docker stats` (5 s at most).
     private static func dockerTop() async -> (name: String, memory: String)? {
         await Task.detached(priority: .utility) { () -> (name: String, memory: String)? in
             let p = Process()

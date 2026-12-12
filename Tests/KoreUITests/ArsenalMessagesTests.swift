@@ -5,10 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Arsenal's messages and reports (arsenal-messages.html, the owner 2026-12-02): another chat's
-/// message keeps its text for the CLI with its sender beside it; reports wait in the parent's
-/// record and reach its agent with a tool's result, or one wake when it's idle; Kore's own record
-/// keeps senders and chips across a relaunch, a compaction, a fork and a rollback.
 @MainActor
 @Suite("Arsenal messages and reports", .serialized)
 struct ArsenalMessagesTests {
@@ -53,7 +49,6 @@ struct ArsenalMessagesTests {
         func close() async { sink.finish() }
     }
 
-    /// A records folder of the test's own, and a clock that runs only when told.
     @MainActor final class Rig {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("kam-\(UUID().uuidString.prefix(8))")
         var due: [@MainActor () -> Void] = []
@@ -62,7 +57,6 @@ struct ArsenalMessagesTests {
             ArsenalRecords.root.value = root
             Chat.arsenalSchedule = { [unowned self] _, work in due.append(work) }
         }
-        /// Runs what the clock has due (a wake's window passed).
         func tick() {
             let work = due
             due = []
@@ -78,11 +72,11 @@ struct ArsenalMessagesTests {
 
     func provider(_ cli: String) throws -> ProviderDescriptor { try #require(Registry.provider(cli)) }
 
-    /// A chat on `backend`, started, its session known.
     func chat(_ cli: String, _ backend: Backend, resume: String? = nil) async throws -> Chat {
         StorylineSeams.backend = { _, _ in backend }
         let summary = resume.map { SessionSummary(id: $0, agent: cli == "codex" ? .codex : .claude, title: "Past", updated: .now) }
         let chat = Chat(provider: try provider(cli), folder: Self.folder, resume: summary)
+        chat.takesReports = nil
         await chat.start()
         await settle()
         return chat
@@ -101,8 +95,6 @@ struct ArsenalMessagesTests {
         MessageSender(kind: .report, key: name.lowercased(), name: name, short: "ebf51ea0", outcome: outcome, last: last)
     }
 
-    // MARK: Words
-
     @Test(arguments: [
         ("From Kore-main: Restore now.", "Restore now."),
         ("from kore-main:  Restore now.", "Restore now."),
@@ -114,7 +106,6 @@ struct ArsenalMessagesTests {
     ])
     func aSendersLeadIsLeftOutOfTheBox(text: String, shown: String) {
         #expect(MessageSender.shownText(text, sender: Self.lead) == shown)
-        // The owner's own message, and Kore's, keep every word.
         #expect(MessageSender.shownText(text, sender: nil) == text)
     }
 
@@ -127,7 +118,6 @@ struct ArsenalMessagesTests {
         #expect(MessageSender.report(in: line)?.outcome == outcome)
     }
 
-    /// The chip keeps the whole line (its hover shows it); the CLI reads it cut to 80.
     @Test func aLastLineIsOneTrimmedLineTheCLIReadsCutToEighty() throws {
         #expect(MessageSender.lastLine(of: "First.\n\n  Timers are back on mybox.  \n\n") == "Timers are back on mybox.")
         let long = try #require(MessageSender.lastLine(of: String(repeating: "a", count: 200)))
@@ -140,7 +130,6 @@ struct ArsenalMessagesTests {
         #expect(MessageSender.cut("Allow git push\nto origin?") == "Allow git push to origin?")
     }
 
-    /// A card's title, a CLI's exit, or nothing: what the report's last line is.
     @Test(arguments: clis)
     func aReportsLastLineForACardAnEndAndNothing(cli: String) async throws {
         let rig = Rig()
@@ -165,19 +154,14 @@ struct ArsenalMessagesTests {
         #expect(KoreReportWords.isKore(text) && !KoreReportWords.isKore("From Kore: hello") && !KoreReportWords.isKore("Timers are back"))
     }
 
-    /// A sender on another device shows it: the Mac's chat seen from a box chat, a box's from the
-    /// Mac or from another box; one on the same device is plain.
     @Test func aSenderElsewhereIsSeenWithItsDevice() {
         let mac = MessageSender(kind: .chat, key: "k", name: "Kore-main", short: "10ea5a9b")
         let box = MessageSender(kind: .report, key: "d", name: "Deploy", short: "c4f04bcf", outcome: .endedTurn, device: "mybox")
         #expect(mac.place(seenFrom: nil) == .same && mac.place(seenFrom: "mybox") == .mac)
         #expect(box.place(seenFrom: "mybox") == .same && box.place(seenFrom: nil) == .box("mybox") && box.place(seenFrom: "other") == .box("mybox"))
-        // Kept with the record and carried on the wire.
         let back = try? JSONDecoder().decode(MessageSender.self, from: JSONEncoder().encode(box))
         #expect(back?.device == "mybox")
     }
-
-    // MARK: The record
 
     @Test func theRecordRoundTripsPrivateAndBounded() throws {
         let rig = Rig()
@@ -204,35 +188,26 @@ struct ArsenalMessagesTests {
         let now = Date()
         record.add(MessageSender(kind: .chat, key: "a", name: "A", short: "a", at: now.addingTimeInterval(-60)), id: "k1", text: "go")
         record.add(MessageSender(kind: .chat, key: "b", name: "B", short: "b", at: now.addingTimeInterval(-30)), id: "k2", text: "go")
-        // Two the same: the earliest first, then the other; none left, none.
         #expect(record.bind(id: "c1", text: "go", at: now).sender?.name == "A")
         #expect(record.bind(id: "c2", text: "go", at: now).sender?.name == "B")
         #expect(record.bind(id: "c3", text: "go", at: now).sender == nil)
         #expect(record.sender(for: "c1")?.name == "A" && record.sender(for: "c2")?.name == "B")
-        // Outside the window: no tag.
         var old = ArsenalRecord()
         old.add(MessageSender(kind: .chat, key: "a", name: "A", short: "a", at: now.addingTimeInterval(-ArsenalRecord.textWindow - 5)), id: "k", text: "go")
         #expect(old.bind(id: "c", text: "go", at: now).sender == nil)
         #expect(old.bind(id: "c", text: "other", at: nil).sender == nil)
     }
 
-    /// Live, a message comes back under a box's own id: bound by its text, once. One already shown
-    /// under its own id never takes the owner's same words typed after it.
     @Test func liveTextBindsOnlyAMessageNotYetShown() {
-        // Sent now: `Self.lead` is as old as the run's first read of it (a Mac asleep mid-run
-        // puts that past `textWindow`).
         var lead = Self.lead
         lead.at = Date()
         var record = ArsenalRecord()
         record.add(lead, id: "kore-1", text: "restore mybox")
-        // A box's chat: its id for it isn't Kore's.
         #expect(record.bind(id: "box-1", text: "restore mybox", at: Date()).sender == lead)
         #expect(record.bind(id: "box-2", text: "restore mybox", at: Date()).sender == nil)
-        // A chat here: shown under Kore's id, then the owner types the same.
         record.add(Self.lead, id: "kore-2", text: "check it")
         #expect(record.bind(id: "kore-2", text: "check it", at: Date()).sender == Self.lead)
         #expect(record.bind(id: "owner-1", text: "check it", at: Date()).sender == nil)
-        // Read back later under the CLI's own id, it still binds.
         #expect(record.bind(id: "cli-2", text: "check it", at: nil).sender == Self.lead)
     }
 
@@ -247,7 +222,6 @@ struct ArsenalMessagesTests {
         #expect(mapped.sender(for: "new-1") == Self.lead && mapped.sender(for: "new-2")?.chips.first?.name == "Chats" && mapped.sender(for: "new-3") == Self.lead)
         #expect(mapped.sender(for: "own") == nil && mapped.sender(for: "old-1") == nil)
         #expect(mapped.chips.map(\.anchor) == ["new-2"] && mapped.pending.isEmpty)
-        // A copy only to the first message: what has no place left out.
         #expect(record.remapped(onto: [("c-1", "first")]).messages.count == 1)
     }
 
@@ -264,8 +238,6 @@ struct ArsenalMessagesTests {
         var pruned = record
         pruned.prune(keeping: ["turn-2", "turn-9"])
         #expect(pruned.messages.map(\.ids) == [["k2", "turn-2"]] && pruned.chips.count == 1 && pruned.chips[0].report.name == "Codex")
-        // Only the history's last pages read in (a compaction's, a long chat's): what's before
-        // the oldest message they hold stays; what's after it and missing goes.
         var tail = record
         tail.prune(tail: ["turn-2"])
         #expect(tail.messages.count == 2 && tail.chips.count == 2)
@@ -273,10 +245,6 @@ struct ArsenalMessagesTests {
         #expect(tail.messages.map(\.ids) == [["k1"]] && tail.chips.map(\.report.name) == ["Codex"])
     }
 
-    // MARK: A message from another chat
-
-    /// Its text goes to the CLI and stays the entry's whole; only the box leaves the lead out;
-    /// no notice row says who sent it.
     @Test(arguments: clis)
     func anothersMessageKeepsItsTextWithItsSender(cli: String) async throws {
         let rig = Rig()
@@ -290,14 +258,10 @@ struct ArsenalMessagesTests {
         #expect(entry.text == text && entry.sender == Self.lead && entry.sentBy == .chat)
         #expect(MessageSender.shownText(entry.text, sender: entry.sender) == "Restore now: put mybox's timers back.")
         #expect(!b.transcriptView.entries.contains { $0.kind == .notice && $0.text.hasPrefix("Arsenal · sent by") })
-        // Without a sender (a box chat to one on the same box): its notice row, as before.
         _ = b.arsenalSend("again", from: "“Box lead” · 12345678")
         #expect(b.transcriptView.entries.contains { $0.kind == .notice && $0.text == "Arsenal · sent by “Box lead” · 12345678" })
     }
 
-    /// A relaunch reads the chat's history again under its CLI's ids: Claude keeps Kore's, a
-    /// Codex turn's first message reads back as the turn's id; a message taken into a running
-    /// turn reads back under one Kore never saw, and is found by its text.
     @Test(arguments: clis)
     func theSenderBindsToTheCLIsIdAfterAReload(cli: String) async throws {
         let rig = Rig()
@@ -312,7 +276,6 @@ struct ArsenalMessagesTests {
         live.sink.yield(.turnStarted("turn-1", origin: .user, at: .now))
         live.sink.yield(.turnFinished("turn-1", .completed, duration: nil))
         #expect(await until { b.arsenalRecord.sender(for: "turn-1") != nil })
-        // Sent while a turn ran.
         live.sink.yield(.turnStarted("turn-2", origin: .user, at: .now))
         #expect(await until { b.status.isRunning })
         _ = b.arsenalSend("and test it", from: "x", sender: Self.lead)
@@ -334,8 +297,6 @@ struct ArsenalMessagesTests {
         #expect(reopened.arsenalRecord.sender(for: "cli-own-id") == Self.lead)
     }
 
-    /// A compaction: Claude's history before it in an earlier page, or a new session after it:
-    /// the messages on both sides keep their senders.
     @Test(arguments: clis)
     func sendersHoldAcrossACompaction(cli: String) async throws {
         let rig = Rig()
@@ -351,18 +312,12 @@ struct ArsenalMessagesTests {
         let chat = try await chat(cli, backend, resume: "s1")
         #expect(await until { chat.transcriptView.entries.contains { $0.kind == .user } })
         #expect(chat.transcriptView.entries.first { $0.kind == .user }?.sentBy == .kore)
-        // The page before it, read in later.
         chat.transcriptView.prepend([.userMessage(text: "old ask", attachments: [], id: "before")], more: false)
         #expect(chat.transcriptView.entries.first { $0.kind == .user }?.sender == Self.lead)
-        // Under the new session too.
         #expect(await until { ArsenalRecords.read("s2")?.sender(for: "before") == Self.lead })
         #expect(ArsenalRecords.read("s2")?.sender(for: "after")?.chips.count == 1)
     }
 
-    // MARK: Reports
-
-    /// While the chat works a report waits: no message. A tool's result takes it, once: a chip
-    /// in its transcript from then on, kept with its place.
     @Test(arguments: clis)
     func aBusyChatsReportWaitsForItsNextToolResult(cli: String) async throws {
         let rig = Rig()
@@ -384,7 +339,6 @@ struct ArsenalMessagesTests {
         let chips = a.transcriptView.entries.filter(\.isReportRow)
         #expect(chips.count == 1 && chips[0].kind == .notice && chips[0].sender?.outcome == .endedTurn)
         #expect(ArsenalRecords.read("a-\(cli)")?.chips.map(\.report.name) == ["Chats"])
-        // Its turn ends with nothing waiting: no wake.
         backend.sink.yield(.turnFinished("t1", .completed, duration: nil))
         await settle()
         rig.tick()
@@ -392,7 +346,6 @@ struct ArsenalMessagesTests {
         #expect(backend.sent == ["work on it"])
     }
 
-    /// Idle: reports that come together share one wake; Kore's message shows only as chips.
     @Test(arguments: clis)
     func anIdleChatIsWokenOnceForSeveral(cli: String) async throws {
         let rig = Rig()
@@ -410,7 +363,6 @@ struct ArsenalMessagesTests {
         #expect(a.status.title(fallback: "New chat") == "New chat", "a wake never titles the chat")
     }
 
-    /// Busy when it came, idle after with it still waiting: one wake then.
     @Test(arguments: clis)
     func aBusyChatIsWokenOnceItsTurnEnds(cli: String) async throws {
         let rig = Rig()
@@ -434,7 +386,6 @@ struct ArsenalMessagesTests {
         #expect(backend.sent.count == 2)
     }
 
-    /// A report after a "restart": new chats, the same records; it reaches the chat it was for.
     @Test(arguments: clis)
     func aReportAfterARestartReachesItsSender(cli: String) async throws {
         let rig = Rig()
@@ -463,10 +414,7 @@ struct ArsenalMessagesTests {
         #expect(ArsenalRecords.read("b-\(cli)")?.reportTo == nil)
     }
 
-    /// After a restart, its record still names the last sender; a new message comes from it.
-    /// A resumed Claude first answers a prompt of its own (its scan of tasks the last process
-    /// left: a turn with nothing in it) before it takes the message: no report until the
-    /// message's own turn ends, then one, with its last line.
+    // A resumed claude first answers a prompt of its own (scan of leftover tasks) before the queued message.
     @Test(arguments: clis)
     func aRestoredSenderHearsNothingUntilTheNewMessagesTurnEnds(cli: String) async throws {
         let rig = Rig()
@@ -482,19 +430,16 @@ struct ArsenalMessagesTests {
         var heard: [MessageSender] = []
         Chat.arsenalChat = { $0 == lead.arsenalSenderKey ? lead : nil }
         Chat.arsenalReportSend = { _, _, report in heard.append(report) }
-        // The restored sender, before any message: a turn with nothing in it says nothing.
         backend.sink.yield(.turnStarted("scan-0", origin: .agentFinished, at: .now))
         backend.sink.yield(.turnFinished("scan-0", .completed, duration: nil))
         await settle()
         #expect(heard.isEmpty)
         _ = b.arsenalSend("From Kore-main: item C", from: "x", sender: Self.lead, reportTo: lead.id)
-        // The turn Kore opened on the send ends first, answering the CLI's own prompt.
         backend.sink.yield(.turnStarted("t1", origin: .user, at: .now))
         backend.sink.yield(.turnFinished("t1", .completed, duration: nil))
         await settle()
         #expect(heard.isEmpty, "\(heard.map(\.outcome))")
         #expect(b.arsenalReportTo == lead.id)
-        // Then the message's own turn.
         backend.sink.yield(.turnStarted("t2", origin: .cli, at: .now))
         backend.sink.yield(.text("a2", .answer, "Working on C.\nC is done."))
         backend.sink.yield(.turnFinished("t2", .completed, duration: nil))
@@ -502,11 +447,6 @@ struct ArsenalMessagesTests {
         #expect(heard.first?.outcome == .endedTurn && heard.first?.last == "C is done.")
     }
 
-    // MARK: Who sent it, as the transcript's features ask
-
-    /// Kore's messages and rows are in none of rail, ↑ recall, the pinned header, rollback,
-    /// title or search; another chat's is a turn in the rail but not the owner's for recall or
-    /// the header.
     @Test func reportsAndOrchestratorsMessagesAreLeftOutWhereTheyArentTheOwners() throws {
         let store = TranscriptStore()
         let wakeText = MessageSender.wakeText([Self.report("Chats")])
@@ -525,32 +465,23 @@ struct ArsenalMessagesTests {
         store.drawNow()
         let users = store.entries.filter { $0.kind == .user }
         #expect(users.map(\.sentBy) == [.owner, .chat, .kore])
-        // Rail: the owner's and the orchestrator's turns.
         #expect(store.messageCount == 2)
-        // ↑ recall: the owner's only.
         #expect(store.sentMessages == ["mine"])
-        // Pinned header: the owner's only.
         #expect(users.map(\.isOwners) == [true, false, false])
-        // Rollback and fork: never to Kore's.
         let actions = store.sections.flatMap(\.items).compactMap { item -> (UUID, TranscriptStore.MessageActions)? in
             if case .message(let e, _, _) = item.row, let a = item.actions { (e.id, a) } else { nil }
         }
         #expect(actions.first { $0.0 == users[2].id } == nil)
         #expect(actions.first { $0.0 == users[1].id }?.1.canRollBack == true)
-        // The wake starts no section (no new header): its whispers sit in the turn above, under
-        // the orchestrator's message; the orchestrator's does start one.
         #expect(!store.sections.contains { $0.header?.id == users[2].id })
         #expect(store.sections.contains { $0.header?.id == users[1].id })
         let above = try #require(store.sections.last { $0.header?.id == users[1].id })
         #expect(above.items.contains { if case .entry(let e) = $0.row { e.id == users[2].id } else { false } })
-        // Search: not in Kore's words.
         #expect(store.message(saying: "Timers are back") == nil)
         #expect(store.message(saying: "restore it") == users[1].id)
-        // Title: never Kore's words.
         let status = ChatStatus(resume: nil)
         status.apply(.userMessage(text: wakeText, attachments: [], id: "w"))
         #expect(status.firstPrompt == nil)
-        // The delivered chip: a row of Kore's on the timeline, its sender's glyph for a dot, never a message.
         #expect(store.entries.last?.isReportRow == true && TranscriptStore.dot(.entry(store.entries.last!)) == .sender(""))
         #expect(store.entries.last.flatMap { TimelineRow.whisper(.entry($0)) }?.name == "Design")
     }
@@ -567,5 +498,67 @@ struct ArsenalMessagesTests {
         let wake = try #require(a.transcriptView.entries.first { $0.sentBy == .kore })
         a.rollBack(wake)
         #expect(a.transcriptView.entries.contains { $0.id == wake.id })
+    }
+
+    @Test(arguments: clis)
+    func aReportWaitsWhileItsArsenalIsOffThenGoes(cli: String) async throws {
+        let rig = Rig()
+        defer { rig.finish() }
+        let backend = Backend(session: "a-\(cli)")
+        let a = try await chat(cli, backend)
+        backend.sink.yield(.sessionIdentified("a-\(cli)"))
+        await settle()
+        a.takesReports = { [weak a] in a?.arsenal != nil }
+        a.arsenalQueueReport(Self.report("Chats"))
+        rig.tick()
+        await settle()
+        #expect(a.arsenalReportsHeld && backend.sent.isEmpty && a.pendingReports.count == 1)
+        #expect(ArsenalRecords.read("a-\(cli)")?.pending.map(\.name) == ["Chats"])
+        a.arsenal = .drive
+        #expect(await until { !rig.due.isEmpty })
+        rig.tick()
+        #expect(await until { backend.sent.count == 1 })
+        #expect(!a.arsenalReportsHeld && a.pendingReports.isEmpty && backend.sent.first?.contains("Chats") == true)
+    }
+
+    @Test(arguments: clis)
+    func aClosedSendersReportWaitsForItToOpenADayAtMost(cli: String) async throws {
+        let rig = Rig()
+        defer { rig.finish() }
+        let first = Backend(session: "b-\(cli)")
+        let b = try await chat(cli, first)
+        first.sink.yield(.sessionIdentified("b-\(cli)"))
+        await settle()
+        _ = b.arsenalSend("build it", from: "x", sender: Self.lead, reportTo: UUID())
+        let (send, find, hold) = (Chat.arsenalReportSend, Chat.arsenalChat, Chat.arsenalReportHold)
+        defer { (Chat.arsenalReportSend, Chat.arsenalChat, Chat.arsenalReportHold) = (send, find, hold) }
+        Chat.arsenalChat = { _ in nil }
+        Chat.arsenalReportSend = { _, from, report in
+            if let key = from.arsenalReportKey { Chat.arsenalReportHold?(key, report) }
+        }
+        var held: [(String, MessageSender)] = []
+        Chat.arsenalReportHold = { key, report in held.append((key, report)) }
+        first.sink.yield(.turnStarted("t1", origin: .user, at: .now))
+        first.sink.yield(.text("a1", .answer, "Built."))
+        first.sink.yield(.turnFinished("t1", .completed, duration: nil))
+        #expect(await until { held.count == 1 })
+        #expect(held.first?.0 == "lead-session" && held.first?.1.outcome == .endedTurn)
+
+        Chat.arsenalHoldReport(Self.report("Chats"), recordKey: "lead-\(cli)")
+        let backend = Backend(session: "lead-\(cli)", onStart: [.replayed([])])
+        let lead = try await chat(cli, backend, resume: "lead-\(cli)")
+        #expect(lead.pendingReports.count == 1)
+        rig.tick()
+        #expect(await until { backend.sent.count == 1 })
+        #expect(lead.pendingReports.isEmpty)
+
+        var stale = Self.report("Design")
+        stale.at = Date().addingTimeInterval(-Chat.arsenalReportKeep - 60)
+        Chat.arsenalHoldReport(stale, recordKey: "late-\(cli)")
+        let late = Backend(session: "late-\(cli)", onStart: [.replayed([])])
+        let opened = try await chat(cli, late, resume: "late-\(cli)")
+        rig.tick()
+        await settle()
+        #expect(late.sent.isEmpty && opened.pendingReports.isEmpty && !opened.arsenalReportsHeld)
     }
 }

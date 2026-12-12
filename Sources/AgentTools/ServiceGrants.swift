@@ -7,34 +7,16 @@ import Glibc
 import Musl
 #endif
 
-/// A service: a program that isn't a chat (a watcher, a cron job, a script) and may send
-/// messages into chats with a pass of its own, no chat in the middle (the owner, 2026-12-05: "add
-/// services which can use that command anywhere"). The same on a Mac (`kore`, through Kore.app's
-/// agent socket) and on a box (`kore-host`, through its `agent.sock`):
-/// - `allow <name> --service [--to <chat id>] [--from <program>]` asks the owner: an Allow card on
-///   the Mac (or the phone), and only that makes one or gives it a new pass (2026-12-06);
-/// - `revoke <name>` ends it, there, at once; `grants` lists them;
-/// - the program sends with `send --as <name> <chat id> "message"`.
-/// Its pass is a 0600 file on the machine it was made for, read only there: no link, no KoreNet.
-/// The file also holds the owner device's signature over what was allowed (`ServiceApproval`):
-/// a file without a good one is ignored. It sends, opening a closed chat first, and nothing else.
 package struct ServiceGrant: Codable, Sendable, Equatable {
     package var v = 2
     package var name: String
-    /// The pass. Only its hash is signed.
     package var secret: String
-    /// The one chat it may send to, resolved when it was allowed (a box chat's id, a Mac chat's CLI
-    /// session id), matched exactly; nil: any chat.
     package var to: String?
-    /// That chat's title then, for lists and the card.
     package var toTitle: String?
-    /// The program it sends from (`ServiceCaller`): a full path, or on Linux a systemd unit.
     package var from: String?
-    /// The device it works on.
     package var machine: String
     package var passHash: String
     package var created: Int
-    /// The owner device that allowed it, and its signature (DER, base64).
     package var by: String
     package var signature: String
 
@@ -46,43 +28,36 @@ package struct ServiceGrant: Codable, Sendable, Equatable {
         (self.machine, self.passHash, self.created, self.by, self.signature) = (machine, passHash, created, by, signature)
     }
 
-    /// A chat known by `ids` (its id, its CLI session's) is one this grant may send to: exactly.
     package func reaches(_ ids: [String?]) -> Bool {
         guard let to = to?.lowercased() else { return true }
         return ids.contains { $0?.lowercased() == to }
     }
 
-    /// Where it sends, for a list: "any chat", or the chat's title and id.
     package var toLine: String {
         guard let to else { return "any chat" }
         return toTitle.map { "\u{201C}\($0)\u{201D} (\(ShortID.of(to)))" } ?? "chat \(ShortID.of(to))"
     }
 
-    /// Letters, digits and `._-`, up to 64, not starting with a dot: a name that is a file name.
     package static func validName(_ name: String) -> Bool {
         (1...64).contains(name.count) && !name.hasPrefix(".")
             && name.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
     }
 
-    /// A chat's id as `--to` takes it: 8 to 36 of its hex digits and dashes, never a title.
     package static func validTo(_ ref: String) -> Bool {
         (8...36).contains(ref.count) && ref.unicodeScalars.allSatisfy { CharacterSet(charactersIn: "0123456789abcdefABCDEF-").contains($0) }
     }
 
-    /// `--from`: a program's full path, or a systemd unit's name (`slack-watch.service`).
     package static func validFrom(_ from: String) -> Bool {
         guard (2...1024).contains(from.utf8.count), !from.contains("\n"), !from.contains("\0") else { return false }
         if from.hasPrefix("/") { return !from.hasSuffix("/") }
         return isUnit(from)
     }
 
-    /// A systemd unit's name: `<name>.service` or `<name>.scope`.
-    package static func isUnit(_ from: String) -> Bool {
+    static func isUnit(_ from: String) -> Bool {
         (from.hasSuffix(".service") || from.hasSuffix(".scope")) && from.count <= 256
             && from.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || ":_.@-\\".unicodeScalars.contains($0)) }
     }
 
-    /// Compared in constant time.
     package static func same(_ a: String, _ b: String) -> Bool {
         let (x, y) = (Array(a.utf8), Array(b.utf8))
         guard x.count == y.count, !x.isEmpty else { return false }
@@ -90,8 +65,6 @@ package struct ServiceGrant: Codable, Sendable, Equatable {
     }
 }
 
-/// What `allow <name> --service` asks for: its machine resolves `to` to one chat and shows the
-/// owner the card.
 package struct ServiceRequest: Codable, Sendable, Equatable {
     package var name: String
     package var to: String?
@@ -102,8 +75,7 @@ package struct ServiceRequest: Codable, Sendable, Equatable {
     }
 }
 
-/// The services of one machine: a folder (0700) of one file each (0600), read again on every
-/// send, so a `revoke` takes effect at the next one.
+// Re-read grants on every send, never cache: a revoke must take effect at the next send.
 package struct ServiceGrantStore: Sendable {
     package let folder: URL
 
@@ -116,8 +88,6 @@ package struct ServiceGrantStore: Sendable {
         return try? JSONDecoder().decode(ServiceGrant.self, from: data)
     }
 
-    /// The grant a send proved with `secret`, as its file says now: nil once it's revoked or made
-    /// again (a new secret).
     package func current(_ name: String, secret: String) -> ServiceGrant? {
         guard let now = load(name), ServiceGrant.same(now.secret, secret) else { return nil }
         return now
@@ -125,17 +95,13 @@ package struct ServiceGrantStore: Sendable {
 
     package func all() -> [ServiceGrant] { names().compactMap(load) }
 
-    /// The names of every file in the folder, read or not (a list shows those it ignores).
     package func names() -> [String] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return names.filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }.map { String($0.dropLast(5)) }.sorted()
     }
 
-    /// How many there are.
     package var count: Int { names().count }
 
-    /// Kept, replacing one of the same name: only once its approval is in. The pass it replaces
-    /// is revoked for good (`revoked`).
     package func save(_ grant: ServiceGrant) throws {
         guard ServiceGrant.validName(grant.name) else { throw ServiceGrantError.badName }
         if let old = load(grant.name), old.passHash != grant.passHash { try tombstone(old) }
@@ -144,8 +110,6 @@ package struct ServiceGrantStore: Sendable {
         try store(encoder.encode(grant), to: file(grant.name))
     }
 
-    /// Whether there was one. Its pass is revoked for good first (`revoked`): a copy of the file
-    /// put back sends nothing.
     @discardableResult
     package func revoke(_ name: String) -> Bool {
         guard ServiceGrant.validName(name) else { return false }
@@ -153,34 +117,27 @@ package struct ServiceGrantStore: Sendable {
         return (try? FileManager.default.removeItem(at: file(name))) != nil
     }
 
-    /// The passes revoked or replaced here, by their hash (`.revoked`, 0600): checked at every
-    /// send. The newest `revokedMost` are kept.
     package func revoked() -> Set<String> {
         guard let data = try? Data(contentsOf: revokedFile), let hashes = try? JSONDecoder().decode([String].self, from: data) else { return [] }
         return Set(hashes)
     }
 
-    package static let revokedMost = 1024
+    static let revokedMost = 1024
     private var revokedFile: URL { folder.appendingPathComponent(".revoked") }
     private var floorsFile: URL { folder.appendingPathComponent(".floors") }
 
-    /// Whether `grant` was revoked or replaced here: its pass in `.revoked`, or made (`created`,
-    /// signed) before the newest pass of its name that was (`.floors`, one time a name, outliving
-    /// `revokedMost`), so a file put back from an old backup sends nothing either.
     package func isRevoked(_ grant: ServiceGrant) -> Bool {
         if revoked().contains(grant.passHash) { return true }
         guard let floor = floors()[grant.name] else { return false }
         return grant.created < floor
     }
 
-    /// Per name, when its newest revoked or replaced pass was made (Unix seconds).
-    package func floors() -> [String: Int] {
+    func floors() -> [String: Int] {
         guard let data = try? Data(contentsOf: floorsFile) else { return [:] }
         return (try? JSONDecoder().decode([String: Int].self, from: data)) ?? [:]
     }
 
-    /// The most names `.floors` keeps (the newest); far beyond `ServiceLimits.most` services.
-    package static let floorsMost = 4096
+    static let floorsMost = 4096
 
     private func tombstone(_ grant: ServiceGrant) throws {
         let hash = grant.passHash
@@ -202,13 +159,12 @@ package struct ServiceGrantStore: Sendable {
         try store(encoder.encode(floors), to: floorsFile)
     }
 
-    /// 32 random bytes as hex.
     package static func secret() -> String {
         var random = SystemRandomNumberGenerator()
         return (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &random)) }.joined()
     }
 
-    /// Written whole, 0600 from its first byte, in a 0700 folder; then renamed into place.
+    // Create the file 0600 from its first byte and rename into place, so a pass is never readable by others.
     private func store(_ data: Data, to url: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         chmod(folder.path, 0o700)
@@ -226,7 +182,6 @@ package struct ServiceGrantStore: Sendable {
 }
 
 package enum ServiceGrantError: Error, CustomStringConvertible {
-    /// A refusal in words, with the exit code it ends with.
     package struct Said: Error, Equatable, Sendable {
         package let message: String
         package let code: Int32
@@ -245,10 +200,7 @@ package enum ServiceGrantError: Error, CustomStringConvertible {
     }
 }
 
-/// `allow <name> --service [--to <chat id>] [--from <program>]`, `revoke <name>` and `grants` for
-/// services, in the same words on a Mac (`kore`) and a box (`kore-host`).
 package enum ServiceCommands {
-    /// What a service's `send --as` runs as, after the command's name (`kore`, `kore-host kore`).
     package static func usage(_ tool: String) -> String {
         """
         \(tool) allow <name> --service [--to <chat id>] [--from <program>]
@@ -258,10 +210,8 @@ package enum ServiceCommands {
         """
     }
 
-    /// Run inside a chat (its shell or its agent): a service is the owner's to make.
     package static let inChatLine = "A service is yours to make: run this in your own terminal, not in a chat."
 
-    /// `allow`'s words: the request, or why they don't make one.
     package static func request(_ arguments: [String]) -> Result<ServiceRequest, ServiceGrantError.Said> {
         let rest = arguments.filter { $0 != "--service" }
         var to: String?
@@ -285,9 +235,6 @@ package enum ServiceCommands {
         return .success(ServiceRequest(name: name, to: to?.lowercased(), from: from))
     }
 
-    /// `allow <name> --service …`: `ask` takes the request to the machine, which shows the owner
-    /// the card and keeps the pass once allowed; its answer, or why not. `sendWith` is the line a
-    /// program sends with.
     package static func allow(_ arguments: [String], inChat: Bool, sendWith: String, ask: (ServiceRequest) -> Result<String, ServiceGrantError.Said>) -> Int32 {
         guard !inChat else { return Reads.fail(inChatLine, code: 2) }
         let request: ServiceRequest
@@ -306,7 +253,6 @@ package enum ServiceCommands {
         }
     }
 
-    /// `revoke <name>`: a service's; `other` revokes any other grant of that name (a box's link grants).
     package static func revoke(_ name: String, _ store: ServiceGrantStore, inChat: Bool, other: (String) -> Bool = { _ in false }) -> Int32 {
         guard !inChat else { return Reads.fail(inChatLine, code: 2) }
         guard store.revoke(name) || other(name) else { return Reads.fail("no grant named \(name)", code: 1) }
@@ -314,9 +260,6 @@ package enum ServiceCommands {
         return 0
     }
 
-    /// `grants`: one line a service, after any others the machine prints. `approved`: the owner
-    /// device that allowed it, nil when its approval doesn't check (the file is ignored); not
-    /// given, nothing is said of it.
     package static func lines(_ store: ServiceGrantStore, approved: ((ServiceGrant) -> String?)? = nil) -> [String] {
         store.names().map { name in
             guard let grant = store.load(name) else { return "\(name)\tservice\tignored: not a pass Kore made" }

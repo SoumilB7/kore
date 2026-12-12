@@ -31,7 +31,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The session's bytes over real streams (in-memory pipes, real threads): handshake, a message each way, bye. */
 class NetConnectionTest {
     private val bind = Fixtures.json("bind.json")
     private val tn = bind.o("tailnet")
@@ -42,7 +41,6 @@ class NetConnectionTest {
     private val mac = Device(serverId, "MacBook", NodeKind.MAC, serverKey.publicKey, listOf(tn.s("nodeKeyS")), "mac.ts.net.")
 
     private class Pipe : ByteConn {
-        /** Flushed on every write: a piped reader otherwise wakes only on its 1 s poll. */
         val toClient = object : PipedOutputStream() {
             override fun write(b: ByteArray) { super.write(b); flush() }
         }
@@ -55,7 +53,6 @@ class NetConnectionTest {
 
     private fun frame(m: NetControl) = NetFrame(NetFrame.Queue.INTERACTIVE, false, 0, m.encoded()).encoded()
 
-    /** A server that checks the hello's proof and welcomes it (or says [bye]), then echoes link messages. */
     private fun server(pipe: Pipe, bye: String? = null) = thread(isDaemon = true) {
         val d = NetFrameDecoder(preAuth = false)
         pipe.toClient.write(frame(NetControl.Challenge("tailnet", serverId, hex(bind.s("nonceS")))))
@@ -98,18 +95,15 @@ class NetConnectionTest {
         assertEquals("{\"t\":\"welcome\"}", withTimeout(5_000) { link.incoming.receive() }.decodeToString())
         assertTrue(link.send("{\"t\":\"presence\",\"onScreen\":true}".toByteArray()))
         assertEquals("{\"t\":\"presence\",\"onScreen\":true}", withTimeout(5_000) { link.incoming.receive() }.decodeToString())
-        // A probe: KoreNet's ping, answered on stream 0 by the server's pong.
         withTimeout(5_000) { link.ping()!!.await() }
         link.close("quit")
         assertEquals("quit", withTimeout(5_000) { link.ended.await() })
         scope.cancel()
     }
 
-    /** The dialer gave up mid-handshake (Join screen gone, the card still up on the Mac): the socket closes. */
     @Test fun aCancelledHandshakeClosesTheSocket() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val pipe = Pipe()
-        // Challenges, then holds the hello, as a Mac whose owner hasn't answered the card.
         pipe.toClient.write(frame(NetControl.Challenge("tailnet", serverId, hex(bind.s("nonceS")))))
         val hello = kotlinx.coroutines.CompletableDeferred<Unit>()
         thread(isDaemon = true) { pipe.fromClient.read(ByteArray(1)); hello.complete(Unit) }

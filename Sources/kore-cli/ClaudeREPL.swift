@@ -63,7 +63,7 @@ func runClaude(_ options: ClaudeSession.Options, debug: Bool) async {
                 out("\n\(dim)claude exited (\(status))\(reset)\n")
                 exit(status)
             default:
-                break  // subagent (parentToolUseId != nil) traffic
+                break
             }
         }
     }

@@ -3,11 +3,6 @@ import Foundation
 import KoreUI
 import src
 
-/// Always allow keeps the kind (the owner via Kore-main, 2026-11-20 and 11-22): on a "Claude
-/// stopped: it needs `sudo apt install cowsay`" card, Always allow's tooltip shows the kind it
-/// keeps (`Bash(sudo apt install *)`), and pressing it asks the idle chat to go on. The card is the
-/// one `ClaudeAutoStops` makes at a turn's end; the rule in the project's local settings, the
-/// pass and a later `sudo apt install x` running are `AutoStopTests`' (a scripted Claude).
 final class AutoAlwaysKind: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.claude] }

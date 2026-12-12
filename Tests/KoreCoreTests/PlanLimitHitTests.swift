@@ -3,12 +3,9 @@ import Testing
 
 @testable import KoreCore
 
-/// A turn that failed on the plan's limit, read from each CLI's failure, and the plan read again
-/// at the reset.
 @Suite("Plan limit hit")
 struct PlanLimitHitTests {
     static let kolkata = TimeZone(identifier: "Asia/Kolkata")!
-    /// 2026-10-24 10:00 in Kolkata.
     static let now = local(10, 24, 10)
 
     static func local(_ month: Int, _ day: Int, _ hour: Int, _ minute: Int = 0, year: Int = 2026) -> Date {
@@ -17,12 +14,9 @@ struct PlanLimitHitTests {
         return calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
     }
 
-    // MARK: Claude
-
     @Test func claudesSessionLimitResetsAtTheNamedHour() {
         let hit = PlanLimitHit.claude("You've hit your session limit · resets 3pm (Asia/Kolkata)", rejected: nil, now: Self.now)
         #expect(hit == PlanLimitHit(resetsAt: Self.local(10, 24, 15)))
-        // Past already today: tomorrow's.
         let early = PlanLimitHit.claude("5-hour limit reached ∙ resets 9:30am", rejected: nil, now: Self.now, timeZone: Self.kolkata)
         #expect(early == PlanLimitHit(resetsAt: Self.local(10, 25, 9, 30)))
     }
@@ -53,11 +47,8 @@ struct PlanLimitHitTests {
         #expect(PlanLimitHit.claude("API Error: Connection error.", rejected: nil, now: Self.now) == nil)
         #expect(PlanLimitHit.claude("API Error: 429 rate limited, retrying", rejected: nil, now: Self.now) == nil)
         #expect(PlanLimitHit.claude(nil, rejected: Self.now, now: Self.now) == nil)
-        // A limit with no time said is still a limit.
         #expect(PlanLimitHit.claude("You've hit your limit", rejected: nil, now: Self.now) == PlanLimitHit(resetsAt: nil))
     }
-
-    // MARK: Codex
 
     @Test func codexsErrorCarriesItsReset() {
         let fields: JSONValue = ["message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded", "resets_at": 1_793_100_000]
@@ -84,12 +75,9 @@ struct PlanLimitHitTests {
         #expect(PlanLimitHit.codex(nil) == nil)
     }
 
-    // MARK: At the reset
-
     @Test func thePlanIsClearOnceNoLimitIsSpent() {
         let clear = PlanLimits(bars: [PlanLimit(title: "Session (5hr)", used: 4, resetsAt: Self.now.addingTimeInterval(3600))])
         #expect(clear.blocked(now: Self.now) == .clear)
-        // A spent limit whose reset has passed is free again.
         let passed = PlanLimits(bars: [PlanLimit(title: "Session (5hr)", used: 100, resetsAt: Self.now.addingTimeInterval(-5))])
         #expect(passed.blocked(now: Self.now) == .clear)
     }

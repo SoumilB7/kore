@@ -1,23 +1,13 @@
 import Foundation
 import KoreTrust
 
-/// A device's view of the owner's tailnet (phase 18 §1): installed Tailscale through its LocalAPI
-/// (`TailnetLocal`) or Kore's own `kore-tailnet` sidecar (`TailnetSidecar`). Calls block briefly
-/// (a local socket round trip); call them off the main actor. Nothing here polls.
 package protocol Tailnet: Sendable {
     func status() throws -> TailnetStatus
-    /// Who is behind a tailnet address (`ip` or `ip:port`).
     func whois(_ address: String) throws -> TailnetWhoIs
-    /// The IPN bus: held only while the stream is iterated, closed when it ends or is dropped.
     func events() -> AsyncStream<TailnetEvent>
-    /// Sockets on this node's tailnet addresses and `port`, never a wildcard.
     func listen(port: UInt16) throws -> [TailnetListenSocket]
-    /// A connected stream socket to a tailnet peer.
     func dial(_ address: String, port: UInt16) throws -> Int32
-    /// Tailnet Lock as this node sees it; nil where it can't be read (Kore's own tailnet).
     func lockStatus() throws -> TailnetLock?
-    /// Signs a node Tailnet Lock keeps out (`tailscale lock sign`): only when this node holds a
-    /// trusted lock key.
     func lockSign(_ nodeKey: String) throws
 }
 
@@ -26,17 +16,13 @@ extension Tailnet {
     package func lockSign(_ nodeKey: String) throws { throw TailnetError.http(404) }
 }
 
-/// Tailnet Lock (`/localapi/v0/tka/status`): on or off, this node's lock key and the trusted
-/// ones, and the peers kept out for want of a signature.
 package struct TailnetLock: Decodable, Sendable, Equatable {
     package var enabled: Bool
-    /// This node's own lock key (`tlpub:…`).
     package var publicKey: String
     package var trustedKeys: [String]
     package var filtered: [Filtered]
 
     package struct Filtered: Decodable, Sendable, Equatable {
-        /// Its tailnet name (`kore-pixel-9.tail1234.ts.net.`).
         package var name: String
         package var nodeKey: String
 
@@ -70,13 +56,10 @@ package struct TailnetLock: Decodable, Sendable, Equatable {
         filtered = try c.decodeIfPresent([Filtered].self, forKey: .filtered) ?? []
     }
 
-    /// This node holds one of the trusted keys: it may sign.
     package var canSign: Bool { enabled && !publicKey.isEmpty && trustedKeys.contains(publicKey) }
 }
 
 package enum TailnetError: Error, Equatable, CustomStringConvertible {
-    /// No LocalAPI this process can use: Tailscale absent, the App Store build, or a token this
-    /// user can't read.
     case unavailable(LocalAPIEndpoint.Missing)
     case unauthorized
     case http(Int)
@@ -85,10 +68,8 @@ package enum TailnetError: Error, Equatable, CustomStringConvertible {
     case sidecar(String)
     case notRunning(BackendState)
 
-    /// kore-tailnet's own words when the state key doesn't open the saved state (`errWrongKey`).
     package static let wrongStateKey = "the state key doesn't open the saved state"
 
-    /// The state on disk was sealed under another key.
     package var wrongKey: Bool { if case .sidecar(let why) = self { why == Self.wrongStateKey } else { false } }
 
     package var description: String {
@@ -114,7 +95,6 @@ package enum BackendState: String, Sendable, Equatable {
     case running = "Running"
     case unknown = "Unknown"
 
-    /// The IPN bus's `State` number (`ipn.State`).
     package init(bus: Int) {
         self = switch bus {
         case 0: .noState
@@ -135,25 +115,19 @@ extension BackendState: Decodable {
     }
 }
 
-/// `/localapi/v0/status`, only the fields KoreNet reads.
 package struct TailnetStatus: Decodable, Sendable, Equatable {
     package var backendState: BackendState
     package var selfNode: SelfNode?
     package var peers: [Peer]
-    /// The sign-in page while NeedsLogin, for the UI to open; never logged.
     package var authURL: String?
 
     package struct SelfNode: Decodable, Sendable, Equatable {
         package var publicKey: String
         package var tailscaleIPs: [String]
         package var userID: Int64?
-        /// A tagged node's tags (its `UserID` is then Tailscale's stand-in, never a person).
         package var tags: [String]?
-        /// Its MagicDNS name, with Tailscale's trailing dot (empty when it has none).
         package var dnsName: String
-        /// Its name on the tailnet ("macbook"), for the Devices popup.
         package var hostName: String?
-        /// When its node key expires; nil when it never does.
         package var keyExpiry: Date?
 
         enum CodingKeys: String, CodingKey {
@@ -169,7 +143,6 @@ package struct TailnetStatus: Decodable, Sendable, Equatable {
             self.dnsName = dnsName
         }
 
-        /// Signed out, Self has no addresses yet (`null`).
         package init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             publicKey = try c.decode(String.self, forKey: .publicKey)
@@ -181,7 +154,6 @@ package struct TailnetStatus: Decodable, Sendable, Equatable {
             keyExpiry = TailnetTime.date(try c.decodeIfPresent(String.self, forKey: .keyExpiry))
         }
 
-        /// The person this node belongs to; nil for a tagged node.
         package var owner: Int64? { (tags ?? []).isEmpty ? userID : nil }
     }
 
@@ -191,19 +163,12 @@ package struct TailnetStatus: Decodable, Sendable, Equatable {
         package var online: Bool
         package var userID: Int64?
         package var tags: [String]
-        /// Its name on the tailnet ("box-1").
         package var hostName: String
-        /// Its OS as Tailscale says it ("linux", "macOS", "android").
         package var os: String
-        /// Traffic to it goes through a relay (DERP): a relay region and no direct address.
         package var relayed: Bool
-        /// When its node key expires; nil when it never does.
         package var keyExpiry: Date?
-        /// When it was last online, while it's offline.
         package var lastSeen: Date?
-        /// Shared in from another tailnet.
         package var shared: Bool
-        /// Its node id: how the bus's patches name it (an Online flip carries no key).
         package var nodeID: Int64?
 
         enum CodingKeys: String, CodingKey {
@@ -231,20 +196,12 @@ package struct TailnetStatus: Decodable, Sendable, Equatable {
         }
     }
 
-    /// Tailscale's health warnings for this node.
     package var health: [String] = []
-    /// The tailnet's users this node knows, by id: their login names.
     package var logins: [Int64: String] = [:]
 
-    /// The person this node is signed in as ("you@example.com"); nil for a tagged node or before
-    /// a sign-in.
     package var login: String? { selfNode?.owner.flatMap { logins[$0] } }
-    /// Running as someone, with no sign-in asked: a node started from its cached state says
-    /// Running before its control server answers, with no login yet, and still Running when that
-    /// server hands it a sign-in page instead (its key ran out there).
     package var signedIn: Bool { backendState == .running && !(login ?? "").isEmpty && authURL == nil }
 
-    /// This node waits for a Tailnet Lock signature (its health says it's locked out).
     package var lockedOut: Bool { health.contains { $0.localizedCaseInsensitiveContains("locked out") } }
 
     enum CodingKeys: String, CodingKey {
@@ -277,7 +234,6 @@ package struct TailnetStatus: Decodable, Sendable, Equatable {
     }
 }
 
-/// Tailscale's times (Go's RFC 3339, fractions or not); its zero time ("0001-…") is none.
 package enum TailnetTime {
     package static func date(_ text: String?) -> Date? {
         guard let text, !text.isEmpty, !text.hasPrefix("0001-") else { return nil }
@@ -286,23 +242,19 @@ package enum TailnetTime {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let date = fractional.date(from: text) { return date }
-        // Nanoseconds: more digits than the formatter reads.
         guard let dot = text.firstIndex(of: "."), let end = text[dot...].firstIndex(where: { !$0.isNumber && $0 != "." }) else { return nil }
         let trimmed = String(text[..<dot]) + String(text[dot...].prefix(4)) + String(text[end...])
         return fractional.date(from: trimmed)
     }
 }
 
-/// `/localapi/v0/whois`, only the fields KoreNet reads.
 package struct TailnetWhoIs: Decodable, Sendable, Equatable {
     package var node: Node
     package var user: UserProfile
-    /// The peer's app capabilities: each key's grants as raw JSON.
     package var capMap: [String: [JSONValue]]
 
     package struct Node: Decodable, Sendable, Equatable {
         package var key: String
-        /// The FQDN, with Tailscale's trailing dot.
         package var name: String
         package var tags: [String]
 
@@ -333,48 +285,32 @@ package struct TailnetWhoIs: Decodable, Sendable, Equatable {
         capMap = raw.mapValues { if case .array(let list) = $0 { list } else { [] } }
     }
 
-    /// A tagged node's user is Tailscale's "tagged-devices" stand-in, never a person.
+    // A tagged node's UserID is Tailscale's "tagged-devices" stand-in, never a person.
     package var userId: Int64? { node.tags.isEmpty ? user.id : nil }
 }
 
 package enum TailnetEvent: Equatable, Sendable {
     case state(BackendState)
     case status(TailnetStatus)
-    /// A peer came online or went (`PeerChanges`); removed from the tailnet (`PeersRemoved`,
-    /// deleted in the admin console): no key, offline.
     case peer(nodeID: Int64, key: String?, online: Bool?)
     case error(String)
-    /// A sign-in finished (`LoginFinished`): a node that never left Running (its key ran out at
-    /// its control server, then signed in again) says nothing else, so its status is read again.
     case loginFinished
-    /// A peer added or its whole node sent again (`PeersChanged`), or this node's own changed
-    /// (`SelfChange`): the bus carries no status with them, so the status is read again. After a
-    /// restart the netmap's peers come this way, just after Running (0.3.10b L4: a read at Running
-    /// had no box, and nothing said it came).
     case peersChanged
 }
 
 extension TailnetEvent {
-    /// After a finished sign-in (`loginFinished`), how long apart its status is read again until it
-    /// says who signed in: the login comes with the node's next netmap, which no bus message the
-    /// watch mask carries announces (a node that never left Running has no state change).
     package static let signInRereads: [Duration] = [
         .milliseconds(250), .milliseconds(250), .milliseconds(500), .milliseconds(500), .seconds(1), .seconds(2), .seconds(4), .seconds(8),
     ]
 }
 
 extension TailnetStatus {
-    /// After a finished sign-in (`loginFinished`): the sign-in is done once it says who (Starting
-    /// while its first netmap comes, or Running), or runs with no page asked (its login comes only
-    /// with its next netmap).
     package var loggedIn: Bool {
         guard authURL == nil else { return false }
         return backendState == .running || (backendState == .starting && !(login ?? "").isEmpty)
     }
 }
 
-/// A listening end: a TCP socket to `accept` (installed Tailscale), or the sidecar's Unix socket
-/// on which each accepted connection arrives as a descriptor.
 package enum TailnetListenSocket: Equatable, Sendable {
     case tcp(Int32)
     case handoff(Int32)
@@ -386,20 +322,14 @@ package enum TailnetListenSocket: Equatable, Sendable {
     }
 }
 
-/// One IPN bus message, the parts read: `Engine` messages (every 2 s on a Mac) give nothing.
 struct BusNotify: Decodable {
     var state: Int?
     var initialStatus: TailnetStatus?
-    /// `PeerChangedPatch`: narrow per-peer patches (Online among them), the peer-patches bit's.
     var peerChanges: [PeerChange]?
-    /// `PeersRemoved`: nodes gone from the tailnet (deleted in the admin console), by node id.
     var peersRemoved: [Int64]?
     var errMessage: String?
-    /// The interactive sign-in page is ready (`BrowseToURL`): never kept here, only its news.
     var browseToURL: String?
-    /// `LoginFinished`: present (an empty object) once a sign-in succeeded.
     var loginFinished: JSONValue?
-    /// `PeersChanged` (peers added or sent whole) and `SelfChange`: only that they came is read.
     var peersChanged: [JSONValue]?
     var selfChange: JSONValue?
 
@@ -416,12 +346,8 @@ struct BusNotify: Decodable {
             selfChange = "SelfChange"
     }
 
-    /// The bus's watch mask: initial state + initial status + peer patches, never engine updates
-    /// or the netmap (spike 0h).
     static let mask = 49154
 
-    /// Whether a bus line names a field read here: the `Engine` lines Tailscale sends every 2 s
-    /// regardless of the mask are skipped without decoding.
     static func mayCarry(_ line: [UInt8]) -> Bool {
         keys.contains { key in line.withUnsafeBufferPointer { contains($0, key) } }
     }
@@ -449,8 +375,6 @@ struct BusNotify: Decodable {
     var events: [TailnetEvent] {
         var out: [TailnetEvent] = []
         if let state { out.append(.state(BackendState(bus: state))) }
-        // The sign-in page came: the node waits for its login (the page itself comes with the
-        // next status read, never through here or a log).
         if state == nil, let browseToURL, !browseToURL.isEmpty { out.append(.state(.needsLogin)) }
         if let initialStatus { out.append(.status(initialStatus)) }
         for change in peerChanges ?? [] { out.append(.peer(nodeID: change.nodeID, key: change.key, online: change.online)) }
@@ -462,8 +386,6 @@ struct BusNotify: Decodable {
     }
 }
 
-/// A status as text (a log line, an error, a test's message) never carries the sign-in page:
-/// whoever holds that link can add a machine to the owner's tailnet.
 extension TailnetStatus: CustomStringConvertible, CustomDebugStringConvertible {
     package var description: String {
         let me = selfNode.map { " self=\($0.publicKey) \($0.tailscaleIPs.joined(separator: ","))" } ?? ""

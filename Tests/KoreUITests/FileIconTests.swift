@@ -3,7 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// File icons by name (look §3): whole names first, then the extension.
 @Suite("Files: icons by type")
 struct FileIconTests {
     @Test func namesMapToTheirGlyph() {
@@ -33,7 +32,6 @@ struct FileIconTests {
             #expect(glyph.monogram == letters)
             #expect(glyph.symbol == nil)
         }
-        // Each glyph draws one or the other.
         #expect(FileGlyph.swift.monogram == nil && FileGlyph.swift.symbol == "swift")
     }
 
@@ -44,14 +42,10 @@ struct FileIconTests {
     @Test func tenThousandLookupsStayWithinBudget() {
         let names = ["foo.test.tsx", ".env.local", "yarn.lock", "Dockerfile", "README.md", "main.go", "notes", "a.swift"]
         var hits = 0
-        // The work itself, as this thread's CPU time: a busy Mac (a gate's parallel run) stretches
-        // the clock, not this.
         let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         for i in 0..<10_000 where FileGlyph.of(names[i % names.count]) != .file { hits += 1 }
         let took = Duration.nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start))
         #expect(hits == 8750)
-        // A row's icon is a lookup: 10k measured 3.6–5 ms of CPU alone, 4.5–8 under a gate's load
-        // (debug build). A lookup that went linear over the names would be many times that.
         #expect(took < .milliseconds(25), "\(took)")
     }
 }

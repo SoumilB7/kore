@@ -8,9 +8,6 @@ import Darwin
 import Glibc
 #endif
 
-/// The real `kore-tailnet` (path in `KORE_TAILNET_BIN`, built by scripts/build-tailnet.sh) over
-/// its real socket, signed out: it never logs in, and nothing beyond tsnet's own startup touches
-/// the network. Skipped when the variable isn't set.
 @Suite("kore-tailnet binary", .enabled(if: SidecarRun.binary != nil), .serialized)
 struct SidecarBinaryTests {
     @Test func signedOutStatusThenStopThenSealedState() throws {
@@ -22,7 +19,6 @@ struct SidecarBinaryTests {
         defer { Sockets.closeFD(owner) }
         #expect(throws: TailnetError.sidecar("started already")) { try car.start(key: key) }
 
-        // The sign-in URL comes once tsnet has reached the control server.
         var status = try car.status()
         let deadline = Date().addingTimeInterval(30)
         while status.authURL == nil, Date() < deadline {
@@ -37,7 +33,6 @@ struct SidecarBinaryTests {
         #expect(run.exitCode() == 0)
         #expect(!FileManager.default.fileExists(atPath: run.socket))
         #expect(run.stderr().isEmpty)
-        // State only sealed; the URL in no file.
         let files = FileManager.default.enumerator(atPath: run.state)?.compactMap { $0 as? String } ?? []
         #expect(files.contains("state.sealed"))
         #expect(!files.contains("tailscaled.state"))
@@ -47,7 +42,6 @@ struct SidecarBinaryTests {
             #expect(data.range(of: Data("privkey:".utf8)) == nil, "plain key in \(name)")
         }
 
-        // Another key doesn't open it; the right one does, and closing the owner ends it.
         let wrong = try SidecarRun(folder: run.folder)
         #expect(throws: TailnetError.sidecar("the state key doesn't open the saved state")) {
             try TailnetSidecar(path: wrong.socket).start(key: Data(repeating: 7, count: 32))
@@ -68,7 +62,6 @@ struct SidecarBinaryTests {
     }
 }
 
-/// One `kore-tailnet` process in a scratch folder, past its `ready` line.
 final class SidecarRun: Sendable {
     static let binary = ProcessInfo.processInfo.environment["KORE_TAILNET_BIN"]
 
@@ -80,7 +73,6 @@ final class SidecarRun: Sendable {
     private let exited = DispatchSemaphore(value: 0)
 
     init(folder: URL? = nil, uid: uid_t? = nil) throws {
-        // Short: a socket path has to fit sun_path.
         self.folder = folder ?? URL(fileURLWithPath: "/tmp/kt-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: self.folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         socket = self.folder.appendingPathComponent("s").path

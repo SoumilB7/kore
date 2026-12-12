@@ -5,51 +5,35 @@ import KoreUI
 import LinkProtocol
 import src
 
-/// One connection of an allowed companion (`LinkRun`): from a ring's reply until the client goes.
-/// It holds the socket, the one client, and the title row's mark while connected; what the client
-/// is sent comes from the shared `LinkFeed`, which serves phones over KoreNet too. Nothing of it
-/// exists between connections, and ending it removes all of it (`z-docs/link-protocol.md`).
 @MainActor
 package final class LinkHost {
-    /// The link awake now; nil while asleep.
     package private(set) static var current: LinkHost?
 
-    /// How long a ring's socket waits for its client before it's removed.
-    package static var connectWithin: TimeInterval = 30
-    /// How long a new connection has to prove itself.
+    static var connectWithin: TimeInterval = 30
     static let helloWithin: TimeInterval = 10
 
     package let run: LinkRun
     package var name: String { run.name }
     package let socketPath: String
-    /// This connection's own secret: a new one for every ring.
     package let secret: Data
     private let queue = DispatchQueue(label: "dev.kore.link")
-    /// Where the client's batches are diffed and encoded, off the main actor.
     private let sinkQueue = DispatchQueue(label: "dev.kore.link.sink")
     private let listener: LinkListener
     private var mark: LinkMark { run.mark }
     private let feed: LinkFeed
 
-    /// The client on the socket, proven or not yet.
     private var session: Session?
-    /// How long each tick took (the last 2000), for the navigation budget.
     package var tickTimes: [Duration] { feed.tickTimes }
 
-    /// One connection's state.
     private final class Session {
         let connection: LinkConnection
         let nonce = LinkProof.random(32)
-        /// Once proven: what it follows and how its messages are handled.
         var peer: LinkPeer?
         var proven: Bool { peer != nil }
 
         init(connection: LinkConnection) { self.connection = connection }
     }
 
-    // MARK: Waking and ending
-
-    /// Wakes a connection for the allowed `run`: a socket, in its own directory, with a new secret.
     package static func wake(run: LinkRun, directory: URL = defaultDirectory) throws -> LinkHost {
         if let current { current.end(.disconnected) }
         let host = try LinkHost(run: run, directory: directory)
@@ -57,7 +41,6 @@ package final class LinkHost {
         return host
     }
 
-    /// Allows `name` for this run and wakes its first connection (tests and storylines).
     package static func wake(
         name: String, requirement: SecRequirement, directory: URL = defaultDirectory, fullControl: Bool = false
     ) throws -> LinkHost {
@@ -67,14 +50,12 @@ package final class LinkHost {
             run: LinkRun.allow(name: name, requirement: requirement, key: (text as String?) ?? "", fullControl: fullControl), directory: directory)
     }
 
-    /// `~/Library/Application Support/Kore/link` (`KoreFolders`).
     package static var defaultDirectory: URL { KoreFolders.support.appendingPathComponent("link", isDirectory: true) }
 
     private init(run: LinkRun, directory: URL, feed: LinkFeed = .shared) throws {
         self.run = run
         self.feed = feed
         secret = Data(base64Encoded: LinkProof.random(32)) ?? Data()
-        // A socket an earlier run left behind is removed here.
         if let stale = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
             for file in stale where file.hasSuffix(".sock") { unlink(directory.appendingPathComponent(file).path) }
         }
@@ -83,7 +64,6 @@ package final class LinkHost {
         listener = try LinkListener(path: socketPath, queue: queue)
         let pinned = PinnedRequirement(run.requirement)
         listener.start { [weak self] fd in
-            // On the link's queue: who it is is checked before anything is read.
             guard LinkIdentity.peerPasses(fd, pinned.value) else {
                 Darwin.close(fd)
                 return
@@ -91,7 +71,6 @@ package final class LinkHost {
             LinkHost.onMain { self?.accepted(fd) }
         }
         UILog.event("link-woken", [:])
-        // The socket lives only while a client is on its way: one that never comes leaves nothing.
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.connectWithin) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, LinkHost.current === self, !self.linked, self.session == nil else { return }
@@ -100,14 +79,11 @@ package final class LinkHost {
         }
     }
 
-    /// Ends this connection: `bye` to a client still there, the socket removed, every hook let
-    /// go. The companion stays allowed for the run (`LinkRun.revoke` ends that).
     package func end(_ reason: LinkMessage.ByeReason) {
         guard LinkHost.current === self else { return }
         LinkHost.current = nil
         if let session {
             if let peer = session.peer { feed.detach(peer.client) }
-            // After what the sink still has queued for it.
             let connection = session.connection
             let bye = try? LinkMessage.bye(reason).encoded()
             sinkQueue.async { connection.finish(after: bye) }
@@ -121,16 +97,12 @@ package final class LinkHost {
         UILog.event("link-ended", ["reason": reason.rawValue])
     }
 
-    /// Runs `work` on the main thread, in order.
     nonisolated static func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
         DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
     }
 
-    // MARK: Connections
-
     private func accepted(_ fd: Int32) {
         guard LinkHost.current === self, session == nil else {
-            // One client at a time.
             Darwin.close(fd)
             return
         }
@@ -151,7 +123,6 @@ package final class LinkHost {
         }
     }
 
-    /// The client went away: this connection ends. The companion reconnects by ringing again.
     private func dropped(oversize: Bool) {
         guard LinkHost.current === self, let session else { return }
         self.session = nil
@@ -161,8 +132,6 @@ package final class LinkHost {
         end(.disconnected)
     }
 
-    /// A connection that didn't prove itself: `bye`, then closed. Before any client was linked,
-    /// the link stays open for the right one.
     private func refuse(_ reason: LinkMessage.ByeReason) {
         guard let session else { return }
         self.session = nil
@@ -170,8 +139,6 @@ package final class LinkHost {
         UILog.event("link-refused", ["reason": reason.rawValue])
     }
 
-    /// Before the hello: straight to the socket. After it, through the sink, in order with the
-    /// feed's batches.
     private func send(_ message: LinkMessage) {
         guard let session else { return }
         if let peer = session.peer { return peer.send(message) }
@@ -190,7 +157,6 @@ package final class LinkHost {
                 continue
             }
             if case .bye = message {
-                // The client is going; it may ring again this run.
                 return end(.quit)
             }
             peer.received(message)
@@ -221,7 +187,6 @@ package final class LinkHost {
                     proto: LinkProto.version, epoch: LinkRun.epoch, host: .init(name: Host.current().localizedName ?? "Mac", koreVersion: Self.version),
                     providers: LinkSnapshot.providers(), policy: .init(sendMaxLevel: LinkPolicy.sendMaxLevel, control: run.control),
                     caps: ["tx", "attn", "blob", "commands", "control"])))
-        // The snapshot, then what needs the user now (turn ends from before it connected aren't news).
         feed.attach(feedClient)
         feed.tick()
         send(feed.attentionState(after: nil))
@@ -229,7 +194,6 @@ package final class LinkHost {
 
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 
-    /// An action as the mark lists it: what it did, and in which chat. Never what was said.
     static func describe(_ command: LinkCommand, chat: Chat?) -> String {
         let what: String =
             switch command {
@@ -280,9 +244,11 @@ package final class LinkHost {
         case .groupClose: "Closed a tab group"
         case .boardNew: "Made a board"
         case .boardAttach, .boardDetach, .boardSection: "Changed a board"
+        case .boardClose: "Closed a board"
         case .windowOpen: "Opened a folder"
         case .windowReopen: "Reopened a window"
         case .windowClose: "Closed a window"
+        case .windowShown: "Showed a tab"
         case .historyOpen: "Opened a past chat"
         case .historyRename: "Renamed a past chat"
         case .historyArchive: "Archived a past chat"
@@ -298,7 +264,8 @@ package final class LinkHost {
         case .chatSetArsenal: "Changed Arsenal"
         case .chatSetPlanAllow: "Changed Allow commands in Plan"
         case .arsenalStopAll: "Stopped agent control"
-        case .foldersList, .folderAdd, .folderTrust, .authGh, .syncWatch, .syncUnwatch, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount, .fsCancel,
+        case .arsenalSwitch: "Turned Arsenal on"
+        case .foldersList, .folderAdd, .folderTrust, .authGh, .syncWatch, .syncUnwatch, .syncTree, .layoutImport, .layoutRollback, .chatReminder, .attnAck, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount, .fsCancel,
             .chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork:
             "Acted"
         case .accountImport, .accountExport: "Moved a login"
@@ -308,18 +275,12 @@ package final class LinkHost {
         }
     }
 
-    // MARK: For tests and storylines
-
-    /// A client is linked and proven.
     package var linked: Bool { session?.proven == true }
-    /// The companion's feed client (tests).
     var feedClient: LinkFeed.Client? { session?.peer?.client }
-    /// The user chose one of the companion's commands in "/": told to the client, no reply.
     func command(_ id: String) {
         guard linked else { return }
         UILog.event("link-command", [:])
         send(.command(id: id))
     }
-    /// The mark's recent lines.
     package var recent: [String] { mark.recent }
 }

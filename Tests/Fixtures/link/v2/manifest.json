@@ -2,12 +2,15 @@
   "capDomain": "github.com/SoumilB7/kore/cap/device",
   "files": {
     "bind": "bind.json",
+    "boxName": "box-named.json",
+    "boxTrust": "box-trust.json",
     "control": "control.json",
     "devices": "devices.json",
     "frames": "frames.json",
     "raise": "raise.json",
     "rekey": "rekey.json",
-    "service": "service.json"
+    "service": "service.json",
+    "zip": "zip.json"
   },
   "port": 47470,
   "proto": {

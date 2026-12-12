@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// An exception out of a Swift job leaves the runtime naming a task with no job on the stack
-/// (`KoreApplication`); everywhere else a task's job is right there, or there's no task.
 @Suite("Kore's NSApp")
 struct KoreApplicationTests {
     @Test func noTaskOrATaskWhoseJobRunsIsLeftAlone() async {

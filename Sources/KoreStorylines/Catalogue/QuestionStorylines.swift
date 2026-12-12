@@ -2,10 +2,6 @@ import AppKit
 import KoreUI
 import src
 
-// The question card (question-card.html, B "Steps"): one question at a time under tabs from the
-// CLI's headers, Submit an outline until every question is answered, and the keys while it has them.
-
-/// A question card's turn: the questions, then "Got it." once they're answered.
 @MainActor private func questionScript(_ questions: [Approval.Question]) -> CLIScript {
     let approval = Approval(id: "q1", title: "", detail: nil, body: nil, canAlwaysAllow: false, questions: questions)
     return CLIScript(turns: [[.startTurn, .approval(approval, allow: Beat.answer("Got it."), deny: []), .finishTurn(.completed)]])
@@ -18,9 +14,6 @@ import src
 private let card = StoryID.Approval.card("q1")
 private func tab(_ index: Int) -> StoryID { StoryID.Approval.tab("q1", index) }
 
-/// Three questions, the last without a header: a tab each, ticked once answered; the card keeps
-/// its height from tab to tab; an answered question's button is Next, on to the one unanswered;
-/// Submit is an outline until the last answer, and the answers go back as they always have.
 final class QuestionCardSteps: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .approvals] }
     static let layout = "How should the settings page be organised?"
@@ -48,7 +41,6 @@ final class QuestionCardSteps: ChatStoryline {
         ])
     }
 
-    /// Where Submit sits: it moves only if the card changes height.
     private var submitAt: CGRect?
     @MainActor private static func submitFrame() -> CGRect? { StoryElement(card.part(.submit))?.frame }
 
@@ -111,10 +103,6 @@ final class QuestionCardSteps: ChatStoryline {
     }
 }
 
-/// The card has the keys as it arrives over an empty composer: ↓ and ↩ pick and go on to the
-/// next question, a digit picks, Space toggles, the number after the options opens Other, Esc
-/// leaves its field and then gives the keys back; a click takes them again, ⇥ ⇧⇥ go between
-/// questions and ⌘↩ submits.
 final class QuestionCardKeys: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .approvals] }
     static let layout = "Which settings layout?"
@@ -153,7 +141,6 @@ final class QuestionCardKeys: ChatStoryline {
             Expect("2 and Space ticked two") { _ in self.ticked(Self.sync, "Shortcuts") && self.ticked(Self.sync, "Appearance") },
             Key(.key("4")),
             WaitForElement(.id(StoryID.Approval.other(Self.sync).part(.field))),
-            // Typed before the field has the keys, the space would go to the card and close Other.
             Expect("Other's field has the keys") { story in story.window?.firstResponder is NSText },
             TypeText("Window size"),
             Snapshot("keys-other"),
@@ -178,8 +165,6 @@ final class QuestionCardKeys: ChatStoryline {
     }
 }
 
-/// One question: no tabs. Any-of draws checkboxes, Other is a row with its field in it, and an
-/// Other left empty keeps Submit an outline.
 final class QuestionCardSingle: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .approvals] }
     static let sync = "Which settings should sync across Macs?"
@@ -219,7 +204,6 @@ final class QuestionCardSingle: ChatStoryline {
     }
 }
 
-/// Skip, beside Submit, as the link's Skip: the question turned down unanswered, the card gone.
 final class QuestionCardSkip: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .approvals] }
     static let sync = "Which settings should sync across Macs?"
@@ -246,9 +230,6 @@ final class QuestionCardSkip: ChatStoryline {
     }
 }
 
-/// One-of holds one pick, Other included: Other typed into, then an option, leaves the option
-/// alone picked and Other closed; Other again brings its words back and clears the option; the
-/// answer is only the last pick. Each CLI's shape: Claude's question is its id, Codex's has its own.
 final class QuestionCardOtherThenOption: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .approvals] }
     static let text = "Which settings layout?"
@@ -291,7 +272,6 @@ final class QuestionCardOtherThenOption: ChatStoryline {
     }
 }
 
-/// Options with previews: the well shows the current row's, else the picked one's.
 final class QuestionCardPreview: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .approvals] }
     static let layout = "Which settings layout?"
@@ -333,8 +313,6 @@ final class QuestionCardPreview: ChatStoryline {
     }
 }
 
-/// The narrowest window: four tabs that don't fit, so the card steps, "1/4 ‹ ›"; previews go under
-/// the options.
 final class QuestionCardNarrow: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .approvals] }
     override class var needs: Needs { Needs(window: CGSize(width: 360, height: 700)) }
@@ -381,9 +359,6 @@ final class QuestionCardNarrow: ChatStoryline {
     }
 }
 
-/// A card arriving under a long transcript that follows its end, then growing as Other's answer
-/// wraps: the transcript gives up the card's height and pins its end again each time, so the
-/// last row sits whole above the card, not under it.
 final class QuestionCardUnderTranscript: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .approvals] }
     static let release = "The README is now 34 lines, and the changelog dates v0.1.0 to Sun 25 Oct. Nobody can land it the usual way. "
@@ -416,14 +391,9 @@ final class QuestionCardUnderTranscript: ChatStoryline {
     }
 
     private var cardHeight: CGFloat = 0
-    /// A pin lands a point or two short at most (rows are placed at estimated heights first);
-    /// a card covering the end leaves far more hidden.
     private static let slack: CGFloat = 4
 
-    /// How far the transcript's end is below what shows (0 when pinned at its end, its 40pt
-    /// under the last row), and how far its bottom edge is over the card's top (window, y up).
     @MainActor private static func end(_ story: StoryContext) -> (hidden: CGFloat, over: CGFloat)? {
-        // Any row drawn in the transcript finds its scroll view.
         let rows = StoryRegistry.ids.filter { $0.hasPrefix("transcript.answer") || $0.hasPrefix("transcript.user") }
         guard let scroll = rows.lazy.compactMap({ StoryRegistry.entry($0)?.registeredView?.enclosingScrollView }).first,
             let document = scroll.documentView, let top = StoryElement(card.part(.focus))?.frame
@@ -439,7 +409,6 @@ final class QuestionCardUnderTranscript: ChatStoryline {
             TurnFinished(1),
             Send("Ask me"),
             Expect.rows("the line before the question") { $0.last?.text == Self.before },
-            // Past the send's glide: the card arrives while the transcript sits pinned at its end.
             Pause(.milliseconds(2300)),
             Release(),
             WaitForElement(.id(card.part(.focus))),
@@ -470,7 +439,6 @@ final class QuestionCardUnderTranscript: ChatStoryline {
     }
 }
 
-/// Waits a set time: past a glide, or a draw-in.
 private struct Pause: Step {
     let duration: Duration
     var label: String { "Wait \(duration)" }
@@ -482,7 +450,6 @@ private struct Pause: Step {
     }
 }
 
-/// Waits out the corner marks' draw-in (`Motion.drawIn`), so a snapshot shows them whole.
 private struct MarksDrawn: Step {
     var label: String { "Wait for the corner marks" }
 

@@ -5,17 +5,9 @@ import src
 import SwiftUI
 
 extension StoryID.UsageModal {
-    /// What lies around the card: a click there closes it.
     package static let backdrop = StoryID(.usage, "backdrop")
 }
 
-/// The Usage popup's extended view (usage-monitor.html §10), a card centred over the chat: the
-/// plan's limits on top, as in the popup but roomier (a 6pt bar with Kore's hatch, the plan's %,
-/// Kore's ~%), which pick the limit shown below; then that limit's distribution: In Kore, every
-/// chat that made it, largest first, Outside Kore, and on Claude's week the plan's own split.
-/// Esc, Return, the × or a click outside close it; ↑ ↓ (k j) step through the limits; a click
-/// on a chat closes it and goes to that chat. ⇥ rings its buttons and chats in turn, and Return
-/// or Space presses the ringed one.
 struct UsageModal: View {
     let chat: Chat
     let state: UsageState
@@ -48,8 +40,6 @@ struct UsageModal: View {
         .task(id: state.shares?.at) { await nameChats() }
     }
 
-    // MARK: Card
-
     private func card(width: CGFloat, room: CGFloat) -> some View {
         let reading = state.reading
         let stale: String?? = if case .unavailable(let detail) = state.status { .some(detail) } else { nil }
@@ -57,8 +47,6 @@ struct UsageModal: View {
         let limit = state.pickedLimit
         let share = limit.flatMap { state.share($0) }
         let lines = (share?.surfaces.isEmpty == false ? 1 : 0) + (quality(limit, share) == nil ? 0 : 1) + (share?.boxes.isEmpty == false ? 1 : 0)
-        // What doesn't scroll: the insets, the header, the limits, the rules, In Kore, Outside
-        // Kore and the lines under it. The chats get the rest, whole rows and a half.
         var fixed = Inset.card.top + Inset.card.bottom + Size.iconButtonSmall + CGFloat(bars.count) * Self.row
         fixed += Space.md * 2 + Space.xs * 2 + Stroke.hairline * 2 + Self.row * 2 + CGFloat(lines) * (Size.contextCardLine + Space.sm)
         if stale != nil { fixed += Size.contextCardLine * 2 + Space.xs }
@@ -77,7 +65,6 @@ struct UsageModal: View {
             }
             Group {
                 if all {
-                    // Not even a row and a half for the chats: everything under the header scrolls.
                     ScrollView { below(bars, limit, share, width: width, list: nil) }
                         .scrollIndicators(.automatic)
                         .frame(maxHeight: max(room - Inset.card.top - Inset.card.bottom - Size.iconButtonSmall, Self.row))
@@ -110,9 +97,6 @@ struct UsageModal: View {
         }
     }
 
-    // MARK: Header
-
-    /// The plan (the account on hover), when the reading was made, ↗ and ×.
     private func header(_ account: PlanAccount?) -> some View {
         HStack(spacing: Space.md) {
             Text(account?.plan ?? " ")
@@ -148,10 +132,6 @@ struct UsageModal: View {
         .frame(height: Size.iconButtonSmall)
     }
 
-    // MARK: Limits
-
-    /// One row per limit, the picked one filled: title, bar, the plan's %, Kore's ~%, ↻ reset.
-    /// A row is a button laid under the grid, so the grid's columns stay its titles' width.
     private func limits(_ bars: [PlanLimit]) -> some View {
         let now = Date()
         return ZStack(alignment: .topLeading) {
@@ -170,7 +150,6 @@ struct UsageModal: View {
                     .storyID(StoryID.UsageModal.limit(bar.title), press: { state.pick(bar.title) })
                 }
             }
-            // The fill past the text on both sides, as the popup's rows have it.
             .padding(.horizontal, -Space.sm)
             Grid(alignment: .leading, horizontalSpacing: Space.lg, verticalSpacing: 0) {
                 ForEach(bars, id: \.title) { bar in
@@ -214,10 +193,6 @@ struct UsageModal: View {
         }
     }
 
-    // MARK: Ledger
-
-    /// The picked limit's distribution. While Kore's share is worked out, a spinner; with none
-    /// from Kore, or none to be had, one line; else In Kore, the chats (scrolling past `list`), Outside Kore and its lines.
     @ViewBuilder private func ledger(_ limit: PlanLimit, _ share: KoreShare?, width: CGFloat, list: CGFloat?) -> some View {
         if let share {
             if share.kore > 0 {
@@ -226,7 +201,6 @@ struct UsageModal: View {
                 let showFolders = folders.count > 1 && width >= Size.usageModalFolders
                 let this = UsageChats.key(chat)
                 UsageShareRow(title: "In Kore", points: share.kore, used: limit.used, bar: bar, hatched: true)
-                // Where Kore's share ran, when any of it ran on a box: one line, this Mac first.
                 if let split = UsageText.places(share) { note(split) }
                 let rows = LazyVStack(spacing: 0) {
                     ForEach(share.chats) { chatShare in
@@ -281,7 +255,6 @@ struct UsageModal: View {
         }
     }
 
-    /// One tertiary line under the ledger.
     private func note(_ text: String) -> some View {
         Text(text)
             .font(TextStyle.caption)
@@ -292,9 +265,6 @@ struct UsageModal: View {
             .padding(.top, Space.sm)
     }
 
-    /// Says how much to trust the figure, only when it matters: cut down to the plan's, or with
-    /// nothing from the plan to check it against (Claude's session and model weeks; Codex with
-    /// no readings in its rollouts for the window).
     private func quality(_ limit: PlanLimit?, _ share: KoreShare?) -> String? {
         guard let limit, let share, share.kore > 0 else { return nil }
         if share.clamped { return "~ scaled down to the plan's \(UsageText.percent(limit.used))" }
@@ -302,10 +272,6 @@ struct UsageModal: View {
         return checked ? nil : "~ estimated from this Mac's records"
     }
 
-    // MARK: Names
-
-    /// Each chat's name: from an open window's tabs and history, a Codex thread's first prompt,
-    /// else (Claude) its transcript's title, read off the main thread.
     private func nameChats() async {
         guard let shares = state.shares else { return }
         var names = state.chatNames
@@ -329,10 +295,6 @@ struct UsageModal: View {
         state.named(names)
     }
 
-    // MARK: Keys
-
-    /// While open it has this window's keys: Esc and Return close, ↑ ↓ / k j step through the
-    /// limits. Other plain keys are swallowed; ⌘ shortcuts pass through.
     private func handleKey(_ event: NSEvent) -> NSEvent? {
         guard let window = window.value, event.window === window else { return event }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask).contains(.command) { return event }
@@ -352,7 +314,6 @@ struct UsageModal: View {
     }
 }
 
-/// A limit row's button, under its grid row: the row hover under the pointer, selected while picked.
 private struct UsagePickRow: View {
     let selected: Bool
     let help: String
@@ -376,7 +337,6 @@ private struct UsagePickRow: View {
     }
 }
 
-/// In Kore or Outside Kore: its name, a mini bar (hatched for Kore's, solid for the rest) and its ~%.
 private struct UsageShareRow: View {
     let title: String
     let points: Double
@@ -404,8 +364,6 @@ private struct UsageShareRow: View {
     }
 }
 
-/// A part of a limit as long as its share of what's used: the chats' bars and Outside Kore's
-/// make up the limit's fill. In the limit's colour.
 private struct UsageMiniBar: View {
     let points: Double
     let used: Double
@@ -417,9 +375,6 @@ private struct UsageMiniBar: View {
     }
 }
 
-/// One chat in the ledger: its name (accent on hover, a link), the folder when the chats span
-/// several (a box's chat: the box's mark and alias), its mini bar, ~% and agents. A click goes
-/// to it; the chat the card is over can't.
 private struct UsageChatRow: View {
     let name: String
     let folder: String?
@@ -477,7 +432,6 @@ private struct UsageChatRow: View {
         .accessibilityAddTraits(current ? [] : .isButton)
     }
 
-    /// Two rings and the count, with their part on hover.
     private var agents: some View {
         ZStack(alignment: .leading) {
             Color.clear
@@ -498,7 +452,6 @@ private struct UsageChatRow: View {
     }
 }
 
-/// Two rings side by side: a chat's agents.
 private struct AgentRings: View {
     var body: some View {
         SizedPath { size in
@@ -513,24 +466,19 @@ private struct AgentRings: View {
     }
 }
 
-/// Finding and opening the chats the extended view lists.
 @MainActor
 enum UsageChats {
-    /// A chat's id in the ledger: its session's; a box chat's "<box>/<id>", as its requests were
-    /// noted.
     static func key(_ chat: Chat?) -> String? {
         guard let chat, let id = chat.sessionId else { return nil }
         return (chat.services as? BoxChatServices).map { $0.connection.alias + "/" + id } ?? id
     }
 
-    /// The folder of the open window a chat belongs to: its tab's, else its history's.
     static func folder(_ id: String) -> String? {
         Workspace.all.allObjects.first { workspace in
             workspace.tabs.contains { $0.agent == nil && key($0.chat) == id } || workspace.chats.contains { $0.id == id }
         }?.folder.path
     }
 
-    /// A chat's name from an open window: its tab's, else its folder's history.
     static func name(_ id: String) -> String? {
         for workspace in Workspace.all.allObjects {
             if let chat = workspace.tabs.first(where: { $0.agent == nil && key($0.chat) == id })?.chat { return chat.title }
@@ -539,8 +487,6 @@ enum UsageChats {
         return nil
     }
 
-    /// Its tab in an open window; else opened in its folder's window (opened for it), from the
-    /// history.
     static func go(to share: ChatShare, provider: String, name: String) {
         for workspace in Workspace.all.allObjects {
             if let tab = workspace.tabs.first(where: { $0.agent == nil && key($0.chat) == share.id }) {

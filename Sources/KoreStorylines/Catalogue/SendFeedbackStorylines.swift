@@ -1,8 +1,6 @@
 import AppKit
 import KoreUI
 
-/// A backend holds its acknowledgement, then acknowledges a turn without content. The
-/// transcript gives immediate, truthful feedback through both gaps, with one spinner.
 final class SendStartupFeedback: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript {
@@ -34,9 +32,6 @@ final class SendStartupFeedback: ChatStoryline {
     }
 }
 
-/// Wait for the actual label raster after the existing 300 ms fade. Registry presence and
-/// a model spinner alone cannot pass: pixels beyond the glyph must differ from the row's
-/// own background. This uses the same AppKit rendering path as the saved window snapshots.
 private struct PaintedFeedback: Step {
     let phase: String
     var label: String { "See painted \(phase) feedback after its fade" }
@@ -80,7 +75,6 @@ private struct PaintedFeedback: Step {
             let background = rep.colorAt(x: rep.pixelsWide - 3, y: rep.pixelsHigh / 2)?.usingColorSpace(.deviceRGB)
         else { return (nil, "Feedback raster has no background sample") }
         let scale = CGFloat(rep.pixelsWide) / row.width
-        // Skip the animated glyph. Only painted label characters can satisfy this check.
         let first = Int(40 * scale)
         let last = min(rep.pixelsWide - 4, Int(300 * scale))
         guard last > first else { return (nil, "Feedback label has no raster area") }

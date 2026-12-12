@@ -3,44 +3,29 @@ import Foundation
 import KoreUI
 import LinkProtocol
 
-/// A ring at the doorbell (`z-docs/link-protocol.md` §1). The first ring shows Kore's card; on
-/// Allow the companion is allowed for this run and its first connection wakes. Later rings with a
-/// valid proof wake a connection at once, with no card. One card at a time; while a card is up or
-/// a client is connected, rings are answered `busy`; after a Deny, the same sender's rings are
-/// answered `denied` for the rest of this run.
 @MainActor
 package enum LinkDoorbell {
     package enum Answer: Equatable, Sendable {
-        /// `runSecret` only in the first Allow's reply.
         case allowed(socket: String, secret: Data, runSecret: Data?)
         case denied, busy, invalid
     }
 
-    /// How long a ring waits for the user before it's answered `denied`.
-    package static var replyWait: TimeInterval = 120
-    /// Senders denied in this run, by their designated requirement's text.
+    static var replyWait: TimeInterval = 120
     private static var refused = Set<String>()
 
-    // MARK: The Apple Event
-
-    /// The re-ring's proof (`'rprf'`, text) and its time (`'rgts'`, Unix seconds).
     static let proofKeyword: AEKeyword = 0x7270_7266
     static let timeKeyword: AEKeyword = 0x7267_7473
 
-    /// `'KoRe'/'ring'`, from `AppDelegate`.
     package static func ring(_ event: NSAppleEventDescriptor, _ reply: NSAppleEventDescriptor) {
-        // keySenderAuditTokenAttr ('tokn'): who sent it, as the system stamped it on delivery.
         ring(
             name: event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue ?? "", token: event.attributeDescriptor(forKeyword: 0x746F_6B6E)?.data,
             proof: event.paramDescriptor(forKeyword: proofKeyword)?.stringValue, ts: event.paramDescriptor(forKeyword: timeKeyword).flatMap { Int($0.stringValue ?? "") },
             reply: reply)
     }
 
-    /// A ring from the sender with this audit token, with a re-ring's proof if it has one.
     package static func ring(name: String, token: Data?, proof: String? = nil, ts: Int? = nil, reply: NSAppleEventDescriptor) {
         if let answer = rering(token: token, proof: proof, ts: ts) { return fill(reply, answer) }
         guard let identity = token.flatMap(LinkIdentity.requirement(auditToken:)) else { return fill(reply, .invalid) }
-        // Answered now unless the user is asked.
         if let answer = immediate(key: identity.1) { return fill(reply, answer) }
         let manager = NSAppleEventManager.shared()
         guard let suspension = manager.suspendCurrentAppleEvent() else { return fill(reply, .invalid) }
@@ -66,17 +51,12 @@ package enum LinkDoorbell {
         }
     }
 
-    // MARK: Asking
-
-    /// The answer without asking: a card up or a client connected, or a sender denied before.
     static func immediate(key: String) -> Answer? {
         if LinkHost.current?.linked == true || LinkPanel.cardOpen { return .busy }
         if refused.contains(key) { return .denied }
         return nil
     }
 
-    /// The allowed companion ringing again with a valid proof: a new connection at once, no card.
-    /// Nil when it isn't one (no proof, a bad, replayed or stale one): the normal flow answers.
     package static func rering(token: Data?, proof: String?, ts: Int?, directory: URL = LinkHost.defaultDirectory) -> Answer? {
         guard proof != nil, let run = LinkRun.current, !LinkPanel.cardOpen else { return nil }
         if LinkHost.current?.linked == true { return .busy }
@@ -94,7 +74,6 @@ package enum LinkDoorbell {
         }
     }
 
-    /// Shows the card for `name` and answers once: Allow wakes the link, pinned to `requirement`.
     package static func ask(
         name: String, requirement: SecRequirement, key: String, appURL: URL? = nil, directory: URL = LinkHost.defaultDirectory,
         respond: @escaping @MainActor (Answer) -> Void
@@ -131,13 +110,11 @@ package enum LinkDoorbell {
         }
     }
 
-    /// The name as the card shows it: printable, at most 64 characters.
     static func shown(_ name: String) -> String {
         let clean = String(name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.map(Character.init))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return clean.isEmpty ? "A companion app" : String(clean.prefix(64))
     }
 
-    /// Forgets this run's Denies (tests).
     package static func forgetRefusals() { refused = [] }
 }

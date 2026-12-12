@@ -12,11 +12,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Link 1.13 `background`: read from the wire's own fixture, and a chat with it counts as working. */
 class WaitingTest {
     private fun o(s: String): JsonObject = Json.parseToJsonElement(s).jsonObject
 
-    /** The fixture both sides test against (`Tests/Fixtures/link/v1/delta.background.json`). */
     @Test fun theFixtureParses() {
         val delta = o(File("../../Tests/Fixtures/link/v1/delta.background.json").readText())
         val chat = delta.objs("chats").single()
@@ -32,7 +30,6 @@ class WaitingTest {
         assertEquals("Waiting on a command", Waiting(0, 3).words)
     }
 
-    /** Between turns (idle), background work keeps a chat with the working ones, its symbols on its row. */
     @Test fun anIdleChatWithBackgroundWorkRanksAsWorking() {
         val now = 1_800_000_000_000L
         val snap = o("""{"windows":[{"id":"w","name":"kore","tabs":[{"kind":"chat","chatId":"a"},{"kind":"chat","chatId":"b"}]}],
@@ -46,7 +43,6 @@ class WaitingTest {
         assertNull(rows[1].waiting)
     }
 
-    /** bg-command-cue C: ">_" only while commands alone run and the model is idle or waits on you. */
     @Test fun promptOnlyWhenCommandsAloneRun() {
         assert(Waiting.promptOnly(o("""{"state":"working","running":false,"background":{"commands":1}}""")))
         assert(Waiting.promptOnly(o("""{"state":"needsYou","running":true,"background":{"commands":2}}""")))
@@ -56,7 +52,6 @@ class WaitingTest {
         assert(!Waiting.promptOnly(null))
     }
 
-    /** The row leads with ">_" and doesn't repeat the command symbol on its line. */
     @Test fun aPromptRowDropsItsCommandSymbol() {
         val now = 1_800_000_000_000L
         val snap = o("""{"windows":[{"id":"w","name":"kore","tabs":[{"kind":"chat","chatId":"a"}]}],

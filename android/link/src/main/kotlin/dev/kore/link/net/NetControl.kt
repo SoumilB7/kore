@@ -12,11 +12,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 
-/**
- * The session's own messages, JSON on stream 0 (interactive), told apart by `t`
- * (`Tests/Fixtures/link/v2/control.json`). Bytes are base64; device ids are UUID strings. Encoded
- * compact with sorted keys, as the Mac's encoder gives them.
- */
 sealed class NetControl {
     data class Challenge(val route: String, val device: UUID, val nonce: ByteArray, val v: Int = VERSION) : NetControl()
 
@@ -29,11 +24,10 @@ sealed class NetControl {
         val ticket: ByteArray? = null,
         val enroll: Enroll? = null,
         val v: Int = VERSION,
-        /** 0.3.13: the "/" lists this phone holds by hash (a box sends each once, then names it). Null: says nothing. */
         val commandLists: List<String>? = null,
+        val linkCaps: List<String>? = null,
     ) : NetControl()
 
-    /** Who this phone is, for a server without its record (the Mac's Add device window). */
     data class Enroll(val name: String, val identityKey: ByteArray, val model: String? = null, val kind: String? = "phone", val raiseKey: ByteArray? = null)
 
     data class Welcome(
@@ -43,20 +37,16 @@ sealed class NetControl {
         val resumed: Boolean,
         val abilities: List<String>,
         val devicesRev: Int? = null,
-        /** First contact (an enroll): the server's directory, its own record among them. */
         val directory: List<JsonObject>? = null,
         val v: Int = VERSION,
     ) : NetControl()
 
     data class Credit(val n: Long) : NetControl()
 
-    /** Either side, after the welcome: "are you there?", sent only on demand (never on a timer). */
     data class Ping(val n: Long) : NetControl()
 
-    /** The answer to [Ping], with its `n`. */
     data class Pong(val n: Long) : NetControl()
 
-    /** The client's first message after the welcome when it has cursors. */
     data class Resume(val cursors: JsonObject) : NetControl()
 
     data class Bye(val reason: String) : NetControl()
@@ -70,6 +60,7 @@ sealed class NetControl {
                 put("t", p("hello")); put("v", p(v)); put("service", p(service)); put("device", p(id(device)))
                 put("nonce", p(b64(nonce))); put("sig", p(b64(sig))); put("credit", p(credit))
                 ticket?.let { put("ticket", p(b64(it))) }
+                linkCaps?.let { caps -> put("linkCaps", JsonArray(caps.map { p(it) })) }
                 enroll?.let { e ->
                     put("enroll", sorted(buildMap {
                         put("name", p(e.name)); put("identityKey", p(b64(e.identityKey)))
@@ -95,18 +86,14 @@ sealed class NetControl {
     companion object {
         const val VERSION = 2
 
-        /** Why a session ended, as `bye` says it. */
         object Reason {
             const val UNKNOWN = "unknown"
             const val REVOKED = "revoked"
             const val PAUSED = "paused"
             const val REPLACED = "replaced"
             const val PROOF = "proof"
-            /** This side's own end: a Mac it pinned answered with another identity key (Kore 0.3.7
-             * made a new one, out of the Keychain). The phone pairs again through Add device. */
             const val KEY_CHANGED = "key-changed"
             const val REFUSED = "refused"
-            /** The Mac's KoreNet was switched off: it comes back when switched on. */
             const val OFF = "off"
             const val SERVICE = "service"
             const val VERSION = "version"
@@ -117,7 +104,6 @@ sealed class NetControl {
 
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** A control message off stream 0; throws on anything malformed. */
         fun decode(bytes: ByteArray): NetControl {
             val o = json.parseToJsonElement(bytes.decodeToString()) as? JsonObject ?: error("not an object")
             fun s(k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: error("no $k")
@@ -136,6 +122,7 @@ sealed class NetControl {
                     },
                     i("v"),
                     (o["commandLists"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                    (o["linkCaps"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
                 )
                 "welcome" -> Welcome(
                     sig = bytes("sig"), credit = l("credit"), ticket = bytes("ticket"),
@@ -159,7 +146,6 @@ sealed class NetControl {
         private fun id(u: UUID) = u.toString().uppercase()
         private fun b64(b: ByteArray): String = Base64.getEncoder().encodeToString(b)
 
-        /** Keys sorted at every level, as the Mac's `.sortedKeys` encoder writes them. */
         fun sorted(map: Map<String, JsonElement>): JsonObject = JsonObject(map.toSortedMap().mapValues { (_, v) -> sortedDeep(v) })
 
         private fun sortedDeep(e: JsonElement): JsonElement = when (e) {

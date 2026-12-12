@@ -5,8 +5,7 @@ import Testing
 
 @testable import KoreUI
 
-/// The Agents button's summary is stored before observers hear of it: SwiftUI can draw while
-/// it's told (a scroll view's pending commit), and what it reads then has to be the new one.
+// SwiftUI may draw while observers are being notified; store the new value before notifying.
 @MainActor
 @Suite("Transcript: the agent summary")
 struct AgentSummaryTests {

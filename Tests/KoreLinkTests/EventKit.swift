@@ -1,12 +1,11 @@
 import Darwin
 import Foundation
 import KoreNet
+import LinkProtocol
 import KoreTrust
 import Synchronization
 import Tailnet
 
-/// Things that happen, awaited as they happen: each `next` takes the first one that matches,
-/// already here or still to come. No polling, no wall clock; a suite's time limit bounds a hang.
 final class Feed<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [T] = []
@@ -42,14 +41,11 @@ final class Feed<T: Sendable>: @unchecked Sendable {
     }
 }
 
-/// Returns once everything already queued on the main queue has run (an Observation callback's
-/// hop, a connection's event): an ordering point, never a wait for time.
 @MainActor
 func drainMain() async {
     await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { done.resume() } }
 }
 
-/// A JSON object handed across queues.
 struct Object: @unchecked Sendable {
     var fields: [String: Any]
     var type: String? { fields["t"] as? String }
@@ -57,8 +53,6 @@ struct Object: @unchecked Sendable {
     subscript(_ key: String) -> Any? { fields[key] }
 }
 
-/// One end of a KoreNet session driven by its socket on a queue of its own (as a phone's is):
-/// what arrives is fed to `events`, as it arrives.
 final class LiveEnd: @unchecked Sendable {
     enum Event: Sendable {
         case up
@@ -95,8 +89,9 @@ final class LiveEnd: @unchecked Sendable {
         writer?.cancel()
     }
 
-    /// The types that came, in order.
     var types: [String] { seen.withLock { $0 } }
+    var packedTypes: [String] { packed.withLock { $0 } }
+    private let packed = Mutex<[String]>([])
 
     func send(_ json: String) {
         queue.async { [self] in
@@ -122,11 +117,8 @@ final class LiveEnd: @unchecked Sendable {
     var peer: NetPeer? { queue.sync { if case .established(let p) = session.state { p } else { nil } } }
     var directory: [DeviceRecord]? { queue.sync { session.directory } }
 
-    // MARK: Awaiting
-
     func up() async { await events.next { if case .up = $0 { true } else { false } } }
 
-    /// The next message of type `t` (and `id`, when given).
     @discardableResult
     func next(_ t: String, id: String? = nil) async -> Object {
         let event = await events.next {
@@ -136,7 +128,6 @@ final class LiveEnd: @unchecked Sendable {
         return Object(fields: [:])
     }
 
-    /// Why the session ended.
     func closed() async -> String {
         if case .closed(let why) = await events.next({ if case .closed = $0 { true } else { false } }) { return why }
         return ""
@@ -152,9 +143,12 @@ final class LiveEnd: @unchecked Sendable {
             events.send(.up)
         }
         for message in messages {
-            guard let fields = (try? JSONSerialization.jsonObject(with: message.payload)) as? [String: Any] else { continue }
+            guard let payload = try? LinkZip.unpack(message.payload, max: 16 << 20),
+                let fields = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
+            else { continue }
             let object = Object(fields: fields)
             seen.withLock { $0.append(object.type ?? "?") }
+            if LinkZip.isPacked(message.payload) { packed.withLock { $0.append(object.type ?? "?") } }
             events.send(.message(object))
         }
         if let pong = session.lastPong, pong != lastPong {

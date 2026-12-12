@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Buttons in a row, right-aligned; stacked one per line when the row doesn't fit (a narrow
-/// tile), so no label is ever clipped.
 struct AdaptiveButtons<Content: View>: View {
     @ViewBuilder let content: Content
 

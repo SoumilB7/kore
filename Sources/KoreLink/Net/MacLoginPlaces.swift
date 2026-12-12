@@ -4,18 +4,12 @@ import KoreCore
 import KoreUI
 import LinkProtocol
 
-/// The owner's paired Macs as places a login can move to (`LoginMoves`): "Move to MacBook Air"
-/// in a login's ⋯, over `MacPeers`' link. One offline is listed dimmed ("isn't reachable"); one
-/// that said it doesn't take login moves, "needs a newer Kore". Caps not heard yet don't hold a
-/// move back: only a Kore that takes moves can pair at all.
 extension MacPeers {
-    /// At launch: the Account popup's ⋯ lists the paired Macs, and its opening asks them again.
-    package static func installLoginPlaces() {
+    static func installLoginPlaces() {
         LoginMoves.shared.macs = { MacPeers.shared.paired().map { MacPeers.place($0) } }
         LoginMoves.shared.lookAgain = { MacPeers.shared.refresh() }
     }
 
-    /// Why a paired Mac can't take a login now; nil: it can.
     static func unready(_ peer: Peer) -> LoginMove.Failure? {
         guard peer.online else { return .unreachable }
         if peer.capsKnown, !peer.takesLoginMove { return .tooOld }
@@ -39,8 +33,6 @@ extension MacPeers {
             login: { cli, email in await MacPeers.login(cli: cli, email: email, send: send) }, mac: true)
     }
 
-    /// The other Mac's name for its `cli` login with this email: what its fingerprints list says
-    /// (under a throwaway key: only the names are read).
     package static func login(cli: String, email: String?, send: PeerLogins.Send) async -> String? {
         guard let email = email?.lowercased(), !email.isEmpty else { return nil }
         let key = Data((0..<32).map { _ in UInt8.random(in: 0...255) })

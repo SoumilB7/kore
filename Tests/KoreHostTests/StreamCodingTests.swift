@@ -5,9 +5,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// The stream's wire forms against golden JSON (`Tests/Fixtures/stream/v1`): every `ChatEvent`
-/// and `ChatCommand` case, encoded as the fixture says and read back the same. A renamed Swift
-/// case or label that changes a byte fails here. `KORE_WRITE_FIXTURES=1` writes them again.
 @Suite("stream coding")
 struct StreamCodingTests {
     static let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -83,7 +80,6 @@ struct StreamCodingTests {
         }
         let golden = try String(contentsOf: file, encoding: .utf8)
         #expect(made == golden)
-        // Read back, and written again: the same bytes.
         let read = try golden.split(separator: "\n").map { try JSONDecoder().decode(T.self, from: Data($0.utf8)) }
         #expect(lines(read) == golden)
     }
@@ -98,7 +94,6 @@ struct StreamCodingTests {
         #expect(item.s == 3 && item.e == nil)
         var assembler = StreamAssembler()
         #expect(assembler.take(item) == nil)
-        // A history with one event this side can't read keeps the rest.
         let history = try JSONDecoder().decode(ChatEvent.self, from: Data(#"{"type":"replayed","events":[{"type":"hologram"},{"type":"titleChanged","title":"x"}]}"#.utf8))
         guard case .replayed(let inner) = history else { Issue.record("not a history"); return }
         #expect(inner.count == 1)

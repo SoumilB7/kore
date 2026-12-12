@@ -1,12 +1,11 @@
 import Foundation
 import KoreCore
 @testable import src
+import KoreModel
 import Testing
 
 @testable import KoreUI
 
-/// Resume after a close (the owner via Kore-main, 2026-11-24): what a window notes as its chats
-/// work, what a quit keeps, what a reopened window offers, and what Resume and × do.
 @MainActor
 @Suite("Resume after a close", .serialized)
 struct ResumeAfterCloseTests {
@@ -41,7 +40,6 @@ struct ResumeAfterCloseTests {
 
     private static let folder = URL(fileURLWithPath: "/tmp/kore-resume-after-close")
 
-    /// A window whose one chat runs on `backend`, started.
     private func window(_ backend: Backend) async -> (Workspace, Chat) {
         StorylineSeams.backend = { _, _ in backend }
         NetworkWatch.shared.pin(true)
@@ -82,7 +80,6 @@ struct ResumeAfterCloseTests {
         backend.sink.yield(.turnStarted("t1", origin: .user, at: .now))
         try await until { chat.isBusy }
         #expect(w.work(of: w.tabs[0]) == SavedWork(agents: nil, commands: nil, turn: true))
-        // Its turn ends with a helper still running: still working, with one sub-agent.
         backend.sink.yield(helper("scan"))
         backend.sink.yield(.turnFinished("t1", .completed, duration: nil))
         try await until {
@@ -96,7 +93,6 @@ struct ResumeAfterCloseTests {
             return !chat.hasLiveWork
         }
         #expect(w.work(of: w.tabs[0]) == nil)
-        // Each start and end was said: the window saves its note again each time.
         #expect(changes == 4)
     }
 
@@ -108,12 +104,10 @@ struct ResumeAfterCloseTests {
         try await until { chat.isBusy }
         Workspace.ending = true
         #expect(w.work(of: w.tabs[0]) != nil)
-        // The CLIs end with Kore: the note stays as it was.
         backend.sink.yield(.turnFinished("t1", .interrupted, duration: nil))
         backend.sink.yield(.exited(status: 0))
         try await until { !chat.isBusy }
         #expect(w.work(of: w.tabs[0]) != nil)
-        // A Stop before the close: the turn's over, nothing noted.
         Workspace.ending = false
         w.workAtEnd = nil
         #expect(w.work(of: w.tabs[0]) == nil)
@@ -138,7 +132,6 @@ struct ResumeAfterCloseTests {
         #expect(offer.items.map(\.tab) == [w.tabs[0].id, w.tabs[3].id])
         #expect(offer.title == "Resume 2 chats that were working?" && offer.action == "Resume with sub-agents")
         #expect(offer.items.map(\.doing) == ["working · 2 sub-agents", "working"])
-        // A closed tab leaves the offer; Not now lets the rest go.
         w.tabs.remove(at: 3)
         #expect(w.resumeOffer?.items.map(\.tab) == [w.tabs[0].id])
         w.dismissResume()
@@ -152,7 +145,6 @@ struct ResumeAfterCloseTests {
         let other = ChatTab()
         w.tabs.append(other)
         w.resumeOffer = ResumeOffer(items: [.init(tab: w.tabs[0].id, agents: 1, commands: 2), .init(tab: other.id, agents: 0, commands: 0)])
-        // The user sent the first something: it's going again, so it leaves the offer.
         backend.sink.yield(.turnStarted("t2", origin: .user, at: .now))
         try await until { chat.isBusy }
         #expect(w.resumeOffer?.items.map(\.tab) == [other.id])
@@ -178,7 +170,6 @@ struct ResumeAfterCloseTests {
             (Item(tab: id, agents: 0, commands: 1), "1 command running", "1 command"),
             (Item(tab: id, agents: 0, commands: 2), "2 commands running", "2 commands"),
             (Item(tab: id, agents: 0, commands: 0, queued: 1), "1 queued message", "1 queued"),
-            // Noted by an older Kore (sub-agents and commands only): working.
             (Item(tab: id, agents: 0, commands: 0), "working", "working"),
         ]
         for (item, doing, short) in cases {
@@ -195,7 +186,6 @@ struct ResumeAfterCloseTests {
         let w = Workspace(folder: Self.folder)
         defer { w.closeAll() }
         #expect(w.resumeOffer?.items.map(\.doing) == ["working"] && w.resumeClosedAt == at)
-        // Nothing working now (the chat hasn't started again): saved with no time and no note.
         let snapshot = w.persistenceSnapshot()
         #expect(snapshot.savedAt == nil && snapshot.tabs.allSatisfy { $0.working == nil })
     }

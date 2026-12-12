@@ -1,29 +1,15 @@
 import Foundation
 import KoreCore
 
-/// The selection as text for the pasteboard, built from the model, never from glyphs. Copy what
-/// is seen; Markdown only when the selection crosses a line break between blocks (owner,
-/// 2026-11-22): both ends in one text (a paragraph, a list point, a heading, a table cell, a code
-/// block, a quote line), whole or part, copy exactly its selected characters, with no list marker,
-/// no markup and no link target. A selection across two or more blocks copies Markdown: blocks
-/// selected whole as written, the end blocks rebuilt from what's selected (a list's markers, a
-/// heading's #, a table with its header row, a code block fenced only when all of it is in).
-/// Links are their visible text everywhere. A tool row copies only when it's open on screen (its
-/// command and output as lines), nothing from a folded turn's steps. When the selection spans more
-/// than one message, each starts with who said it on its own line ("You:", the agent's name, a
-/// peer's name).
 @MainActor
 enum SelectionCopy {
-    /// A row the timeline shows, by its entry, as copy reads it.
     struct Shown {
         enum Kind { case message, answer, plan, notice, summary, thinking, tool, file }
         let entry: TranscriptStore.Entry
         let kind: Kind
-        /// Open (a tool's box, thinking, a file's diff, a summary) or a message shown whole.
         let open: Bool
     }
 
-    /// Every row the timeline shows, in order, once each.
     static func rows(_ store: TranscriptStore) -> [Shown] {
         var seen = Set<UUID>()
         var out: [Shown] = []
@@ -57,7 +43,6 @@ enum SelectionCopy {
     static func text(_ store: TranscriptStore, from start: TextPoint, to end: TextPoint) -> String {
         guard let s = store.index(of: start.entry), let e = store.index(of: end.entry) else { return "" }
         let agent = store.agentName
-        // Each message's parts, under who said it: an answer's rows (tools, notes) are one message.
         var messages: [(who: String, parts: [String])] = []
         for row in rows(store) {
             guard let i = store.index(of: row.entry.id), s <= i, i <= e else { continue }
@@ -76,7 +61,6 @@ enum SelectionCopy {
         return messages.map { $0.who + ":\n" + $0.parts.joined(separator: "\n\n") }.joined(separator: "\n\n")
     }
 
-    /// One row's part: whole, or clipped at `lo` / `hi` (an end inside it).
     private static func text(_ row: Shown, _ lo: TextPoint?, _ hi: TextPoint?) -> String? {
         let e = row.entry
         let clip = Clip(lo: lo, hi: hi, plainText: true)
@@ -101,8 +85,6 @@ enum SelectionCopy {
                 guard !text.isEmpty else { return nil }
                 return text
             }
-            // A command shown only in its header (no IN row) still copies first, when the
-            // selection starts above the row.
             if lo == nil, clip.touches([0]), !parts.contains(where: { $0.label == "IN" }) {
                 let command = e.input ?? e.text
                 if !command.isEmpty { blocks.insert(command, at: 0) }
@@ -115,17 +97,10 @@ enum SelectionCopy {
         }
     }
 
-    // MARK: Answers
-
     private static func answer(_ e: TranscriptStore.Entry, _ clip: Clip) -> String? {
-        // As the row shows it: while it streams, only its settled blocks.
         markdownText(e.done ? Substring(e.text) : MarkdownParser.settled(e.text), clip, settled: e.done)
     }
 
-    /// A markdown text as `MarkdownView` shows it, clipped. Both ends in one of its texts: that
-    /// text's selected characters as shown. Otherwise Markdown: blocks selected whole as written,
-    /// the end blocks rebuilt from what's selected, links as their text. `settled: false` drops
-    /// an open last block.
     static func markdownText(_ source: Substring, _ clip: Clip, settled: Bool = true) -> String {
         let clip = Clip(lo: clip.lo, hi: clip.hi)
         if clip.whole { return MarkdownLinks.unlinked(source.trimmingCharacters(in: .whitespacesAndNewlines)) }
@@ -139,7 +114,6 @@ enum SelectionCopy {
         for (i, block) in blocks.enumerated() {
             guard clip.touches([i]) else { continue }
             if clip.covers([i]) {
-                // Selected whole: its own source, exactly as written, links as their text.
                 let from = utf8.index(utf8.startIndex, offsetBy: block.id)
                 let to = i + 1 < blocks.count ? utf8.index(utf8.startIndex, offsetBy: blocks[i + 1].id) : utf8.endIndex
                 let text = String(source[from..<to]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -151,7 +125,6 @@ enum SelectionCopy {
         return out.joined(separator: "\n\n")
     }
 
-    /// The text at `path` as it shows (the selection's offsets are into it); nil for none.
     static func shown(_ blocks: [MarkdownBlock], _ path: ArraySlice<Int>) -> String? {
         guard let i = path.first, blocks.indices.contains(i) else { return nil }
         let rest = path.dropFirst()
@@ -170,16 +143,12 @@ enum SelectionCopy {
         }
     }
 
-    // MARK: Pieces
-
-    /// A message as its row shows it (leading and trailing line breaks dropped).
     static func messageText(_ text: String) -> String { TextPrefix.of(text, lines: .max, bytes: .max).text }
 
     nonisolated static func quote(_ text: String) -> String {
         text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n")
     }
 
-    /// A code block with a fence longer than any backtick run inside it.
     nonisolated static func fence(_ text: String, language: String) -> String {
         var longest = 0, run = 0
         for c in text {
@@ -210,9 +179,6 @@ enum SelectionCopy {
     }
 }
 
-/// Where a selection's ends fall inside one entry: `lo` and `hi` are the ends inside it (nil:
-/// the selection runs on past that side). `plainText`: blocks come back as their visible text,
-/// not markdown.
 struct Clip {
     let lo: TextPoint?
     let hi: TextPoint?
@@ -220,7 +186,6 @@ struct Clip {
 
     var whole: Bool { lo == nil && hi == nil }
 
-    /// The selected part of the text at `path`, as offsets (`Int.max`: to its end); nil for none.
     func span(_ path: [Int]) -> (Int, Int)? {
         if let lo, path.lexicographicallyPrecedes(lo.path) { return nil }
         if let hi, hi.path.lexicographicallyPrecedes(path) { return nil }
@@ -229,15 +194,12 @@ struct Clip {
         return a < b ? (a, b) : nil
     }
 
-    /// Whether any text under `prefix` is selected.
     func touches(_ prefix: [Int]) -> Bool {
         if let lo, prefix.lexicographicallyPrecedes(lo.path), !lo.path.starts(with: prefix) { return false }
         if let hi, hi.path.lexicographicallyPrecedes(prefix) { return false }
         return true
     }
 
-    /// Whether everything under `prefix` is selected: no end falls inside it (an end at the
-    /// very start of a text block still takes all of it).
     func covers(_ prefix: [Int]) -> Bool {
         if let lo {
             let before = lo.path.lexicographicallyPrecedes(prefix) && !lo.path.starts(with: prefix)
@@ -250,7 +212,6 @@ struct Clip {
         return true
     }
 
-    /// Plain text, clipped.
     func plain(_ text: String, _ path: [Int]) -> String {
         if whole { return text }
         guard let (a, b) = span(path) else { return "" }
@@ -263,7 +224,6 @@ struct Clip {
         return String(decoding: units[a..<b], as: UTF16.self)
     }
 
-    /// A parsed block, clipped, back as markdown (or as plain text).
     func block(_ block: MarkdownBlock, _ path: [Int]) -> String? {
         if plainText { return text(block, path) }
         switch block.kind {
@@ -272,7 +232,6 @@ struct Clip {
         case .paragraph(let text):
             return span(path).map { inline(text, $0) }
         case .code(let language, let text):
-            // Fenced only when all of it is selected; part of it is its lines.
             return span(path).map {
                 $0.0 == 0 && $0.1 >= text.utf16.count ? SelectionCopy.fence(text, language: language) : Self.slice(text, $0.0, $0.1)
             }
@@ -286,7 +245,6 @@ struct Clip {
             guard touches(path) else { return nil }
             var lines: [String] = []
             for (n, item) in list.items.enumerated() {
-                // A nested list sits on the next line, as in a tight list.
                 let parts = item.blocks.enumerated().compactMap { j, inner in self.block(inner, path + [n, j]).map { (inner, $0) } }
                 let body = parts.enumerated().map { k, part in
                     k == 0 ? part.1 : (part.0.kind.isList ? "\n" : "\n\n") + part.1
@@ -310,7 +268,6 @@ struct Clip {
                 guard texts.contains(where: { $0 != nil }) else { return nil }
                 return "| " + texts.map { $0 ?? "" }.joined(separator: " | ") + " |"
             }
-            // The header row always, so what's pasted is still a table.
             var out = [row(table.header, 0) ?? "| " + table.header.map { inline($0, (0, .max)).replacingOccurrences(of: "|", with: "\\|") }.joined(separator: " | ") + " |"]
             out.append("|" + String(repeating: "---|", count: width))
             for (r, cells) in table.rows.enumerated() { if let line = row(cells, r + 1) { out.append(line) } }
@@ -322,8 +279,6 @@ struct Clip {
         blocks.enumerated().compactMap { i, block in self.block(block, prefix + [i]) }
     }
 
-    /// A parsed block, clipped, as the text it shows: no markup, list markers and a table's
-    /// cells kept so it still reads the same.
     private func text(_ block: MarkdownBlock, _ path: [Int]) -> String? {
         switch block.kind {
         case .heading(_, let text), .paragraph(let text):
@@ -356,15 +311,12 @@ struct Clip {
                 guard texts.contains(where: { $0 != nil }) else { return nil }
                 return texts.map { $0 ?? "" }.joined(separator: "\t")
             }
-            // The header row always, so the cells still have their names.
             var out = [row(table.header, 0) ?? table.header.map { String($0.characters) }.joined(separator: "\t")]
             for (r, cells) in table.rows.enumerated() { if let line = row(cells, r + 1) { out.append(line) } }
             return out.joined(separator: "\n")
         }
     }
 
-    /// Part of an attributed text back as inline markdown, from the attributes the parser kept:
-    /// code, bold, italic and strikethrough. A link is its text.
     func inline(_ text: AttributedString, _ span: (Int, Int)) -> String {
         let (a, b) = span
         var out = ""
@@ -392,8 +344,6 @@ private extension MarkdownBlock.Kind {
     var isList: Bool { if case .list = self { true } else { false } }
 }
 
-/// Markdown source with its links as their visible text: `[text](url)` is `text`, `<url>` is
-/// `url`. Code spans, escapes and images are left as written.
 enum MarkdownLinks {
     nonisolated static func unlinked(_ text: String) -> String {
         guard text.contains("](") || text.contains("<") else { return text }
@@ -424,8 +374,6 @@ enum MarkdownLinks {
         return out
     }
 
-    /// Past a code span opening at `i` (a run of backticks to the next run as long); past the
-    /// run alone when it never closes.
     private static func codeSpanEnd(_ c: [Character], _ i: Int) -> Int {
         var n = 0
         while i + n < c.count, c[i + n] == "`" { n += 1 }
@@ -440,7 +388,6 @@ enum MarkdownLinks {
         return i + n
     }
 
-    /// `[text](destination)` at `i`: its text and where it ends.
     private static func link(_ c: [Character], _ i: Int) -> (String, Int)? {
         var depth = 0, j = i
         while j < c.count {
@@ -470,7 +417,6 @@ enum MarkdownLinks {
         return (String(c[(i + 1)..<j]), k + 1)
     }
 
-    /// `<scheme:…>` or `<name@host>` at `i`: where it ends.
     private static func autolinkEnd(_ c: [Character], _ i: Int) -> Int? {
         var j = i + 1
         while j < c.count, c[j] != ">" {
@@ -484,7 +430,6 @@ enum MarkdownLinks {
 }
 
 extension TranscriptStore: SelectionSource {
-    /// The tag on the agent's messages in a copy: "Claude", "Codex".
     var agentName: String { provider?.name ?? providerName }
 
     var selectionBounds: (first: UUID, last: UUID)? {

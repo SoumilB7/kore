@@ -7,8 +7,6 @@ import Glibc
 import Musl
 #endif
 
-// The few system calls and fields whose names differ between macOS and Linux, under one name.
-
 enum Posix {
     static func read(_ fd: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int {
         #if canImport(Darwin)
@@ -53,7 +51,6 @@ enum Posix {
 }
 
 extension stat {
-    /// The last change of the file's contents.
     var modified: timespec {
         #if canImport(Darwin)
         st_mtimespec
@@ -62,7 +59,6 @@ extension stat {
         #endif
     }
 
-    /// When it was made; Linux's `stat` has no birth time, so its last status change stands in.
     var born: timespec {
         #if canImport(Darwin)
         st_birthtimespec
@@ -73,6 +69,5 @@ extension stat {
 }
 
 #if !canImport(ObjectiveC)
-/// No autorelease pool off Apple's platforms: the body runs as it is.
 func autoreleasepool<Result>(invoking body: () throws -> Result) rethrows -> Result { try body() }
 #endif

@@ -1,6 +1,3 @@
-// Kore for Android: the phone's side of KoreNet. :link is plain Kotlin on the JVM (link 2.0, the
-// node clients, updates), tested on the Mac against Tests/Fixtures/link/v2; :tailnet is the
-// embedded Tailscale node (a gomobile AAR built from tailnet/go); :app is the app.
 pluginManagement {
     repositories {
         google()
@@ -23,7 +20,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "kore-android"
 include(":link")
-// The Android modules need the SDK; `-Pkore.jvmOnly` leaves them out (link tests on a bare JDK).
 if (!providers.gradleProperty("kore.jvmOnly").isPresent) {
     include(":tailnet")
     include(":app")

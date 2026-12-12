@@ -3,10 +3,6 @@ import KoreCore
 import Observation
 import src
 
-/// Account-list reads use the login's own CLI folder, never an open chat's session. One read
-/// at a time, only while the list is visible, shared across windows. The card reads the active
-/// login alone (a minute's cache); a login not in use is read only when its row is hovered or
-/// ringed (`hover`), once per five minutes, so opening the card never starts a CLI as it.
 @MainActor @Observable
 final class LoginUsage {
     static let shared = LoginUsage()
@@ -17,7 +13,6 @@ final class LoginUsage {
         let email: String?
         let workspace: String?
         let signedOut: Bool
-        /// The login every CLI starts with: the only one the card reads by itself.
         let active: Bool
         let generation: Int
 
@@ -26,7 +21,6 @@ final class LoginUsage {
             self.login = login.id
             email = login.email?.lowercased()
             workspace = login.workspace
-            // A login on a box is never read here.
             signedOut = login.signedOut || login.onBox != nil
             active = login.active
             self.generation = generation
@@ -38,13 +32,10 @@ final class LoginUsage {
         }
     }
 
-    /// How long a reading holds before the card reads it again: the active login's, and one
-    /// read on hover.
     static let activeCache: TimeInterval = 60
     static let hoverCache: TimeInterval = 5 * 60
 
     enum State: Equatable {
-        /// A login not in use, not read yet: nothing is read until its row is hovered.
         case idle
         case loading
         case ready(PlanReading, Date)
@@ -64,21 +55,17 @@ final class LoginUsage {
     @ObservationIgnored private var waiters: [UUID: Set<UUID>] = [:]
     @ObservationIgnored private var tail: Task<Void, Never>?
     @ObservationIgnored private var epoch = 0
-    /// Cards showing each provider's list: hover reads run only while one is.
     @ObservationIgnored private var viewers: [String: Int] = [:]
     private let read: @MainActor (String, String?) async throws -> PlanReading
     private let clock: @MainActor () -> Date
-    /// The active login's reading feeds this Mac's usage cues: not a box's.
     private let cues: Bool
 
     init(
         read: @escaping @MainActor (String, String?) async throws -> PlanReading = { provider, login in
-            // A storyline without a usage fixture must never fall through to a real CLI.
             if StoryHost.installed {
                 guard let read = StorylineSeams.loginUsage else { throw UsageUnavailable() }
                 return try await read(provider, login)
             }
-            // A login moving to or from another device: nothing of Kore's runs its CLI.
             if AccountStore.shared.isMoving(provider, login) { throw UsageUnavailable() }
             return try await CLIProfiles.$pinned.withValue(.init(cli: provider, id: login)) {
                 switch provider {
@@ -97,8 +84,6 @@ final class LoginUsage {
 
     func state(_ key: Key) -> State { states[key] ?? confirmed(key) ?? (key.active ? .loading : .idle) }
 
-    /// A global account generation changes all keys, even for logins whose identity did not
-    /// change. Their own last verified reading stays visible until their new read completes.
     private func confirmed(_ key: Key) -> State? {
         guard !key.signedOut, key.email != nil else { return nil }
         return states.compactMap { old, state -> (State, Date)? in
@@ -120,8 +105,6 @@ final class LoginUsage {
         viewers = [:]
     }
 
-    /// A card's list for as long as it shows: the active login read, then hover reads allowed
-    /// until the last card of the provider goes, which drops any still under way.
     func show(_ keys: [Key]) async {
         guard let provider = keys.first?.provider else { return }
         let epoch = epoch
@@ -140,8 +123,6 @@ final class LoginUsage {
         }
     }
 
-    /// The pointer (or Tab's ring) rests on a login not in use: one read of it, unless one ran
-    /// in the last five minutes or runs now. Nothing while no card shows its list.
     func hover(_ key: Key) {
         guard !key.active, !key.signedOut, key.email != nil, viewers[key.provider, default: 0] > 0,
             currentKeys[key.provider]?.contains(key) == true, requests[key] == nil
@@ -149,25 +130,19 @@ final class LoginUsage {
         if let at = attempted[key], clock().timeIntervalSince(at) < Self.hoverCache { return }
         if case .ready(_, let at) = state(key), clock().timeIntervalSince(at) < Self.hoverCache { return }
         requests[key] = start(key, epoch: epoch)
-        // Its place shows the reading coming, behind any read before it.
         if case .ready = state(key) { } else { states[key] = .loading }
     }
 
-    /// Refresh in display order. Cancelling the view stops queued work and the current read;
-    /// another window may join an existing request rather than start a second CLI.
     func refresh(_ keys: [Key]) async {
         guard !Task.isCancelled else { return }
         let epoch = epoch
-        // Carry verified readings across a generation before discarding obsolete keys.
         for key in keys where states[key] == nil {
             if let reading = confirmed(key) { states[key] = reading }
         }
-        // Discard removed logins and prior identities, including their old percentages.
         let kept = Set(keys)
         let providers = Set(keys.map(\.provider))
         for provider in providers { currentKeys[provider] = kept.filter { $0.provider == provider } }
-        // An old identity's cancelled read can ignore cancellation until its CLI exits.
-        // Remove its token now so it cannot restore a pruned reading when it returns.
+        // A cancelled read may run until its CLI exits; drop its token now so it can't restore a pruned reading.
         for (key, request) in requests where providers.contains(key.provider) && !kept.contains(key) {
             request.task.cancel()
             requests[key] = nil
@@ -180,7 +155,6 @@ final class LoginUsage {
                 states[key] = .unavailable
                 continue
             }
-            // A login not in use waits for its row's hover.
             guard key.active else { continue }
             if let request = requests[key], !request.task.isCancelled {
                 await wait(request)
@@ -196,7 +170,6 @@ final class LoginUsage {
         }
     }
 
-    /// One read of `key`, after any before it: one CLI at a time across logins.
     private func start(_ key: Key, epoch: Int) -> Request {
         let before = tail
         let token = UUID()
@@ -204,7 +177,6 @@ final class LoginUsage {
         let task = Task {
             defer {
                 completion.done = true
-                // A hover read has no waiter to clear it.
                 if !key.active, self.epoch == epoch, requests[key]?.id == token { requests[key] = nil }
             }
             await before?.value
@@ -222,11 +194,9 @@ final class LoginUsage {
             }
             guard self.epoch == epoch, requests[key]?.id == token else { return }
             if let reading {
-                // A confirmed different identity must clear the old reading immediately.
                 states[key] = Self.matches(reading.account, key) ? .ready(reading, clock()) : .unavailable
                 if cues, key.active, Self.matches(reading.account, key) { UsageCues.shared.take(key.provider, reading: reading) }
             } else if case .ready = states[key] {
-                // Transient failures keep the real timestamp of the last confirmed read.
             } else {
                 states[key] = .unavailable
             }
@@ -235,8 +205,6 @@ final class LoginUsage {
         return Request(id: token, task: task, completion: completion)
     }
 
-    /// A closing window releases its interest; it cancels the CLI only if no other window
-    /// still needs that read. This also removes queued work before another CLI starts.
     private func wait(_ request: Request) async {
         let ticket = UUID()
         waiters[request.id, default: []].insert(ticket)
@@ -256,8 +224,6 @@ final class LoginUsage {
         }
     }
 
-    /// A folder can have been signed into as someone else since the row was built. An email
-    /// is required for plan limits; Claude's organisation must also agree when known.
     static func matches(_ account: PlanAccount, _ key: Key) -> Bool {
         guard account.access != .signedOut,
             let email = key.email, !email.isEmpty, account.email?.lowercased() == email
@@ -271,9 +237,6 @@ final class LoginUsage {
         return true
     }
 
-    /// The same limits Usage lists, model-scoped weeks included, so a login's rows and the Usage
-    /// popup always agree (owner, 2026-11-24). These are the plan's totals, so the list never
-    /// invents a Kore share or hatch.
     static func bars(_ reading: PlanReading) -> [PlanLimit] {
         reading.limits?.bars ?? []
     }

@@ -5,13 +5,13 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// History's rows show a chat's Arsenal as its tab does: an open chat's own tier, a closed one's
-/// kept tier (`ArsenalMemory`, read once per list), none when it's off.
+private let historyArsenalTestsDomain = testDomain("history-arsenal-tests")
+
 @MainActor
 @Suite("History: the logo's Arsenal", .serialized)
 struct HistoryArsenalTests {
     private static func fresh() {
-        ArsenalMemory.defaults = UserDefaults(suiteName: "history-arsenal-tests")!
+        ArsenalMemory.defaults = UserDefaults(suiteName: historyArsenalTestsDomain)!
         ArsenalMemory.clear()
     }
 
@@ -19,7 +19,6 @@ struct HistoryArsenalTests {
         SessionSummary(id: id, agent: provider == .claude ? .claude : .codex, title: id, updated: .now)
     }
 
-    /// The tier the row's logo is drawn with.
     private func shown(_ row: SessionSummary, in workspace: Workspace) -> ArsenalTier? {
         let arsenal = workspace.historyArsenal(row, on: workspace.boxRowPlace(row.id), kept: ArsenalMemory.all())
         return arsenal.live.map(\.arsenal) ?? arsenal.kept
@@ -37,22 +36,17 @@ struct HistoryArsenalTests {
         workspace.tabs = [tab]
         ArsenalMemory.keep(.watch, under: ArsenalMemory.key(cli: provider.id, session: "closed1"))
 
-        // Open: its tab's chat, so the logo follows the tab.
         let open = workspace.historyArsenal(row("open1", provider), on: nil, kept: ArsenalMemory.all())
         #expect(open.live === chat && open.kept == nil)
         #expect(shown(row("open1", provider), in: workspace) == .drive)
-        // Closed with a kept tier: blue; the other CLI's session of that id isn't it.
         #expect(shown(row("closed1", provider), in: workspace) == .watch)
         #expect(shown(row("closed1", provider == .claude ? .codex : .claude), in: workspace) == nil)
-        // Off: its own colours.
         #expect(shown(row("never", provider), in: workspace) == nil)
         chat.arsenal = nil
         #expect(shown(row("open1", provider), in: workspace) == nil)
         #expect(ProviderLogo.tint(shown(row("closed1", provider), in: workspace)) == Theme.Arsenal.color(.watch))
     }
 
-    /// A box window's rows are its box chat ids: kept under the box, and an open one found by its
-    /// box chat id.
     @Test(arguments: [Provider.claude, .codex])
     func aBoxWindowsRows(_ provider: Provider) {
         Self.fresh()
@@ -71,9 +65,7 @@ struct HistoryArsenalTests {
         #expect(workspace.historyArsenal(row("c1", provider), on: nil, kept: [:]).live === chat)
         #expect(shown(row("c1", provider), in: workspace) == .own)
         #expect(shown(row("c2", provider), in: workspace) == .drive)
-        // A Mac session's key isn't the box's chat.
         #expect(shown(row("c3", provider), in: workspace) == nil)
-        // The paired box's row in a Mac window: kept under that box.
         let mac = Workspace(folder: URL(fileURLWithPath: "/tmp/kore-history-arsenal"), restore: false)
         #expect(mac.historyArsenal(row("c2", provider), on: "mybox", kept: ArsenalMemory.all()).kept == .drive)
     }

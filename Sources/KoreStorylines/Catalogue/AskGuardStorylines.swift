@@ -2,10 +2,7 @@ import AppKit
 import Foundation
 import KoreUI
 import src
-
-// What a question must not do (review of 0.3.10): wait in a closed window, let the window behind
-// take keys or its title bar's buttons, or ask twice about one file; and a cut pasted twice is
-// still one move.
+import KoreModel
 
 @MainActor
 private final class Answers {
@@ -17,11 +14,8 @@ private final class Answers {
 
 @MainActor private func answers(_ story: StoryContext) -> Answers { story.stash(Answers.self) { Answers() } }
 
-/// The card up now, in a window that can be seen.
 @MainActor private func cardSeen() -> Bool { StoryElement(StoryID.Ask.card)?.window?.isVisible == true }
 
-/// Asked in a window that has closed since (its object still alive): the card comes up in an open
-/// one, it answers, and the question after it is asked too.
 final class AskInClosedWindow: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -50,11 +44,9 @@ final class AskInClosedWindow: ChatStoryline {
     }
 }
 
-/// With a question up, the window's close button does nothing; the card stays and answers.
 final class AskTitleBarHeld: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
-    /// A press on the window's close button, its release waiting in the queue for the button's tracking.
     private static let pressClose = Do("Press the window's close button") { story in
         guard let window = story.window else { throw StoryFailure.modelMissing("the window") }
         try press(window)
@@ -74,7 +66,6 @@ final class AskTitleBarHeld: ChatStoryline {
 
     override func steps() -> [any Step] {
         super.steps() + [
-            // The press itself closes a window with no question up.
             OpenOtherWindow(),
             Do("Press the other window's close button") { story in
                 guard let other = try TabPaste.windows(story).otherWorkspace().window else { throw StoryFailure.modelMissing("the other window") }
@@ -101,8 +92,6 @@ final class AskTitleBarHeld: ChatStoryline {
     }
 }
 
-/// One question per file: Close Tab chosen again (the menu bar's) while the first is up asks
-/// nothing more, and Don't Save leaves the file on disk as it was.
 final class AskOnceForAFile: FilesStoryline {
     override class var tags: Set<Tag> { [.editor, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -111,7 +100,6 @@ final class AskOnceForAFile: FilesStoryline {
 
     override func steps() -> [any Step] {
         [Do("Auto Save off") { _ in FileAutoSave.shared.isEnabled = false }] + super.steps() + [
-            // A chat tab beside it: closing the file's tab isn't closing the window.
             Command(.newTab), Command(.toggleExplorer),
             Press(.treeRow(Self.file)), Click(.editor), WaitForFocus(.editor), Key(KeyChord(.up, .command)),
             TypeText("thrown away "),
@@ -131,8 +119,6 @@ final class AskOnceForAFile: FilesStoryline {
     }
 }
 
-/// A chat held on the clipboard and a question up: ⌘V pastes nothing, ⌘T and ⌘W do nothing, ⌘.
-/// stops nothing. Once it's answered, ⌘V pastes.
 final class AskHoldsWindowKeys: OpenEndStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript {
@@ -154,7 +140,6 @@ final class AskHoldsWindowKeys: OpenEndStoryline {
             },
             Expect("it's up, the chat still working") { story in let working = try source(story).chat?.isWorking == true; return KoreAsk.storyOpen == "keys" && working },
             WaitIdle(),
-            // To the chat's own window, the card's (the key one can be another).
             BoxStep("⌘V, ⌘. and ⌘W in its window") { story in
                 guard let window = try TabPaste.workspace(story).window else { throw StoryFailure.modelMissing("the window") }
                 for key in [KeyChord.cmd("v"), .cmd("."), .cmd("w")] { try await story.input.key(key, in: window) }
@@ -172,7 +157,6 @@ final class AskHoldsWindowKeys: OpenEndStoryline {
             },
             Key(.escape),
             Expect("answered") { story in answers(story).first == 0 },
-            // A key that got through may ask its own question, behind this one.
             BoxStep("Whatever asked behind it has its turn") { _ in try await Task.sleep(for: .milliseconds(500)) },
             Expect("nothing was asked behind it", found: { _ in KoreAsk.storyOpen }) { _ in KoreAsk.storyOpen == nil },
             Click(Self.lastAnswer),
@@ -184,8 +168,6 @@ final class AskHoldsWindowKeys: OpenEndStoryline {
     }
 }
 
-/// A question over `window` (the storyline's), its keys pressed there, then answered: the steps
-/// around what must not move behind it.
 @MainActor private func behindAQuestion(_ what: String, _ keys: [KeyChord], in window: @escaping @MainActor (StoryContext) -> NSWindow? = { $0.window }, found: @escaping @MainActor (StoryContext) -> String?, unmoved: @escaping @MainActor (StoryContext) throws -> Bool) -> [any Step] {
     [
         Do("A question") { story in
@@ -209,7 +191,6 @@ final class AskHoldsWindowKeys: OpenEndStoryline {
     ]
 }
 
-/// A board behind a question: its resize and detach keys do nothing; answered, they work.
 final class AskHoldsBoardKeys: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .gate] }
     override class var chats: Int { 2 }
@@ -227,7 +208,6 @@ final class AskHoldsBoardKeys: BoardStoryline {
                 story.stash(Edits.self) { Edits() }.at = model.history.undoStack.count
             },
             Expect("two chats on it") { story in try BoardProbe.model(story).chats.count == 2 },
-            // Not Return with modifiers: the card takes it as its own answer.
         ] + behindAQuestion("⌃⌘− and ⌥⌘T", [smaller, .cmdOption("t")], found: { story in
             (try? BoardProbe.model(story)).map { "\($0.chats.count) chats on it, \($0.history.undoStack.count) edits, were \(story.stash(Edits.self) { Edits() }.at), question \(KoreAsk.storyOpen ?? "none")" }
         }, unmoved: { story in
@@ -240,7 +220,6 @@ final class AskHoldsBoardKeys: BoardStoryline {
     }
 }
 
-/// A PDF behind a question: ⌘= and ⌘F are the card's; answered, ⌘= zooms the PDF.
 final class AskHoldsRendererKeys: DriveFilesPDFStoryline {
     override class var tags: Set<Tag> { [.editor, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -261,7 +240,6 @@ final class AskHoldsRendererKeys: DriveFilesPDFStoryline {
     }
 }
 
-/// A chat behind a question: ⌃` and ⌃⇧` open no terminal; answered, ⌃` does.
 final class AskHoldsTerminalKeys: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -280,8 +258,6 @@ final class AskHoldsTerminalKeys: ChatStoryline {
     }
 }
 
-/// The picture viewer behind a question: ⌘= doesn't zoom it and Esc is the question's; answered,
-/// ⌘= zooms it.
 final class AskHoldsViewerKeys: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     private typealias Viewer = DriveWindowViewerImage
@@ -310,8 +286,6 @@ final class AskHoldsViewerKeys: ChatStoryline {
     }
 }
 
-/// The changes view behind a question: ↓ picks no other file and Esc is the question's; answered,
-/// ↓ picks the next.
 final class AskHoldsChangesKeys: DriveChangesView {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -332,8 +306,6 @@ final class AskHoldsChangesKeys: DriveChangesView {
     }
 }
 
-/// The agent map behind a question: ↓ selects no other agent and Esc is the question's; answered,
-/// ↓ selects the next.
 final class AskHoldsAgentMapKeys: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents, .gate] }
     override class var script: CLIScript { AgentMapOpen.script }
@@ -356,8 +328,6 @@ final class AskHoldsAgentMapKeys: ChatStoryline {
     }
 }
 
-/// The Usage extended card behind a question: ↓ picks no other limit and Esc is the question's;
-/// answered, ↓ picks the next.
 final class AskHoldsUsageKeys: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -387,8 +357,6 @@ final class AskHoldsUsageKeys: ChatStoryline {
     }
 }
 
-/// The Welcome window behind a question: ↓ lights no other folder and Esc is the question's;
-/// answered, ↓ lights the next.
 final class AskHoldsWelcomeKeys: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -412,8 +380,6 @@ final class AskHoldsWelcomeKeys: ChatStoryline {
     }
 }
 
-/// A chat's own question card behind Kore's question: 2 ticks nothing on it and Esc is Kore's;
-/// answered, 2 ticks.
 final class AskHoldsChatQuestionKeys: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .approvals, .gate] }
     private static let question = "Which settings should sync?"
@@ -441,7 +407,6 @@ final class AskHoldsChatQuestionKeys: ChatStoryline {
     }
 }
 
-/// Return answers a question, alone: with ⌘, ⇧, ⌥ or ⌃ held it's another key, and answers nothing.
 final class AskPlainReturn: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -471,13 +436,11 @@ final class AskPlainReturn: ChatStoryline {
     }
 }
 
-/// A popup open when a question comes: Esc is the question's (it cancels), not the popup's.
 @MainActor private func escOverPopup(_ popup: String, open: @escaping @MainActor (StoryContext) throws -> Bool) -> [any Step] {
     [Expect("\(popup) open") { try open($0) }]
         + behindAQuestion("nothing", [], found: { story in "\(popup) open \((try? open(story)) == true)" }, unmoved: { _ in true })
 }
 
-/// The hidden tabs' list open, then a question: Esc cancels the question.
 final class AskOverHiddenTabs: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override func steps() -> [any Step] {
@@ -486,7 +449,6 @@ final class AskOverHiddenTabs: ChatStoryline {
     }
 }
 
-/// A tab group's popup open, then a question: Esc cancels the question.
 final class AskOverTabGroup: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override func steps() -> [any Step] {
@@ -502,7 +464,6 @@ final class AskOverTabGroup: ChatStoryline {
     }
 }
 
-/// The composer's / menu open, then a question: Esc cancels the question.
 final class AskOverSlashMenu: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override func steps() -> [any Step] {
@@ -511,7 +472,6 @@ final class AskOverSlashMenu: ChatStoryline {
     }
 }
 
-/// History open, then a question: Esc cancels the question.
 final class AskOverHistory: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override func steps() -> [any Step] {
@@ -520,7 +480,6 @@ final class AskOverHistory: ChatStoryline {
     }
 }
 
-/// The context card open, then a question: Esc cancels the question.
 final class AskOverContextCard: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override func steps() -> [any Step] {
@@ -529,7 +488,6 @@ final class AskOverContextCard: ChatStoryline {
     }
 }
 
-/// A path segment's menu open, then a question: Esc cancels the question.
 final class AskOverCrumbMenu: EditorStoryline {
     override class var tags: Set<Tag> { [.editor, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -540,7 +498,6 @@ final class AskOverCrumbMenu: EditorStoryline {
     }
 }
 
-/// Devices open, then a question: Esc cancels the question.
 final class AskOverDevices: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override func steps() -> [any Step] {
@@ -549,7 +506,6 @@ final class AskOverDevices: ChatStoryline {
     }
 }
 
-/// A cut pasted twice, quickly: one move, one chat.
 final class CutPastedTwice: OpenEndStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 

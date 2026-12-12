@@ -4,7 +4,6 @@ import dev.kore.phone.ui.TableCopy
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** "Copy table" copies what the Mac's table Copy does (`TranscriptSelectionTests.aTablesCopyIsItsWholeSelection`). */
 class TableCopyTest {
     @Test fun headerThenRowsSplitByTabs() {
         assertEquals(

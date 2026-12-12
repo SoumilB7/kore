@@ -3,20 +3,14 @@ import KoreCore
 import KoreUI
 import src
 
-/// The rows lit right now: the `.lit` marks a one-highlight list puts on its lit row, under `area`.
 @MainActor private func litRows(_ area: String) -> [String] {
     StoryRegistry.ids.filter { $0.hasPrefix(area + ".") && $0.hasSuffix(".lit") }.map { String($0.dropLast(".lit".count)) }
 }
 
-/// The rows a one-highlight list lights, as one check: exactly `row`.
 private func onlyLit(_ what: String, area: String, _ row: StoryID) -> Expect {
     Expect(what, found: { _ in litRows(area).joined(separator: ", ") }) { _ in litRows(area) == [row.raw] }
 }
 
-/// One hover and selection vocabulary (design review 2026-10 §1.4), in a narrow window whose
-/// explorer floats: the floating tree's selected and hovered rows show on its panel; in quick
-/// open and the / menu the keys and the pointer move one highlight, so after ↓ and a hover only
-/// the hovered row is lit and Return takes it.
 final class OneHighlight: Storyline {
     override class var tags: Set<Tag> { [.files, .chat] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -45,7 +39,6 @@ final class OneHighlight: Storyline {
     override func steps() -> [any Step] {
         let command = { (name: String) in StoryID.Composer.command(name) }
         let swift = ["Sources/App.swift", "Sources/Model.swift", "Sources/View.swift"]
-        // The pointer goes to a row the keys didn't light.
         let pointed = Kept<String>()
         let unlit = Locator("a quick open row that isn't lit") { _ in
             guard let path = swift.first(where: { !litRows("quickopen").contains(StoryID.QuickOpen.row($0).raw) }) else {
@@ -56,8 +49,6 @@ final class OneHighlight: Storyline {
         }
         return [
             WriteFiles(Self.files), UseScript(Self.script), OpenFolder(), StartChat(),
-            // The / menu: ↓ lights the second row; the pointer on another takes the light, and Return
-            // picks the pointer's command.
             WaitForFocus(.id(StoryID.Composer.field)),
             Press(.id(StoryID.Composer.slash)),
             WaitForElement(.id(command("plan"))),
@@ -68,7 +59,6 @@ final class OneHighlight: Storyline {
             Snapshot("slash-menu"),
             Key(.returnKey),
             Expect("Return took the pointer's command", found: { $0.app.chat?.command?.name }) { $0.app.chat?.command?.name == "review" },
-            // Quick open: the same, and Return opens the pointer's file.
             Command(.goToFile),
             WaitForFocus(.id(StoryID.QuickOpen.field)),
             TypeText("swift"),
@@ -84,7 +74,6 @@ final class OneHighlight: Storyline {
             Snapshot("quick-open"),
             Key(.returnKey),
             Expect.fileTabs("Return opened the pointer's row") { tabs in tabs.contains { $0.path == pointed.value && $0.active } },
-            // The floating explorer: "Sources" selected, "scripts" under the pointer.
             Command(.toggleExplorer),
             WaitForElement(.treeRow("scripts")),
             RevealInTree("Sources"),
@@ -94,12 +83,10 @@ final class OneHighlight: Storyline {
     }
 }
 
-/// A value one step finds and a later one reads.
 @MainActor final class Kept<Value> {
     var value: Value?
 }
 
-/// Selects a row of the tree as Reveal in Explorer does, without giving the tree the keys.
 struct RevealInTree: Step {
     let path: String
     var label: String { "Reveal “\(path)” in the tree" }
@@ -112,14 +99,9 @@ struct RevealInTree: Step {
     }
 }
 
-/// ↑ ↓ and Return in every list (design review 2026-10 §1.7). The import picker: ↑ ↓ move a
-/// highlight over its chats and Return picks the highlighted one, never importing. History: the
-/// first chat lit as it opens, ↑ ↓ move the light and Return opens the lit chat. Welcome: ↑ ↓
-/// light a recent folder and Return opens it.
 final class ListKeys: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
-    /// This folder's Claude Code chats, by session id: their titles.
     static let chats = ["5e55-0001": "Check the build number.", "5e55-0002": "Tidy the tests."]
     static let welcome = "New Window"
 
@@ -128,7 +110,6 @@ final class ListKeys: ChatStoryline {
         let importer = StoryID.Composer.importer
         let lit = Kept<String>()
         var steps = super.steps()
-        // The import picker: two files chosen, the second picked; ↓ lights the first, Return picks it.
         steps += [
             OfferFile("first.jsonl", lines: other),
             Press(.id(StoryID.Composer.importLine)),
@@ -156,7 +137,6 @@ final class ListKeys: ChatStoryline {
             Key(.escape),
             ExpectElement(.id(importer), .absent),
         ]
-        // History: two chats; the first lit, ↓ lights the other, Return opens it.
         steps += Self.chats.map { PutHistoryChat(session: $0.key, title: $0.value) }
         steps += [
             Press(.id(StoryID.Titlebar.history)),
@@ -180,11 +160,9 @@ final class ListKeys: ChatStoryline {
                 return session.flatMap { Self.chats[$0] } == story.app.chat?.storyTitle
             },
         ]
-        // Welcome: a second folder opened, so two recent ones; ↓ ↓ light the older, Return opens it.
         steps += [
             OpenAnotherFolder(),
             ShowWelcome(),
-            // Shown again (the Claude run's Return closed it): nothing lit from last time.
             Expect("nothing lit as it opens", found: { _ in litRows("welcome").joined(separator: ", ") }) { _ in litRows("welcome").isEmpty },
             KeyIn(Self.welcome, .down),
             Expect("↓ lights the newest folder", found: { _ in litRows("welcome").joined(separator: ", ") }) { _ in
@@ -205,10 +183,6 @@ final class ListKeys: ChatStoryline {
     }
 }
 
-/// ⇥ in a popup rings its buttons in turn and keeps it open (design review 2026-10 §1.7): in
-/// Usage, ⇥ and ⇧⇥ move the 1pt ring and Return presses the ringed button (the extended view,
-/// where ⇥ reaches its ×); in Account, Return on the ringed Sign out asks, the ring on No, go
-/// back, and a second Return goes back with the ring on Sign out again.
 final class PopupTab: Storyline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -242,12 +216,10 @@ final class PopupTab: Storyline {
             Snapshot("usage-extended-tab"),
             Key(.returnKey),
             ExpectElement(.id(StoryID.UsageModal.card), .absent),
-            // Account.
             WaitForFocus(.id(StoryID.Composer.field)),
             Press(.id(StoryID.Composer.slash)),
             Press(row("account")),
             WaitForElement(.id(account.part(.signOut))),
-            // The card's header first (the privacy eye), then its rows, top to bottom.
             Key(.tab),
             ExpectElement(.id(StoryID.Composer.accountPrivacy.part(.focus))),
             Key(.tab),
@@ -270,7 +242,6 @@ final class PopupTab: Storyline {
     }
 }
 
-/// ⇥ until a button has the ring, a few times at most, each time waiting for the ring to move.
 struct TabTo: Step {
     let id: StoryID
     var label: String { "⇥ to \(id)" }
@@ -290,7 +261,6 @@ struct TabTo: Step {
     }
 }
 
-/// A Claude Code chat in this folder's store, for History and the import picker to list.
 struct PutHistoryChat: Step {
     let session: String
     let title: String
@@ -304,13 +274,11 @@ struct PutHistoryChat: Step {
                 .replacingOccurrences(of: "Check the build number.", with: title)
         }
         try (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
-        // Archived by the storyline or not, it isn't after: the run's defaults outlive it.
         let session = session
         story.atFinish { ClaudeArchive.set(session, archived: false) }
     }
 }
 
-/// A second folder opened in its own window, so Welcome lists two recent folders.
 struct OpenAnotherFolder: Step {
     var label: String { "Open another folder" }
     var timeout: Duration? { .seconds(15) }
@@ -326,7 +294,6 @@ struct OpenAnotherFolder: Step {
     }
 }
 
-/// The Welcome window, as Window ▸ Welcome Window shows it.
 struct ShowWelcome: Step {
     var label: String { "Show the Welcome window" }
 
@@ -335,14 +302,11 @@ struct ShowWelcome: Step {
         try await story.until("the Welcome window with its recent folders") {
             NSApp.windows.contains { $0.title == ListKeys.welcome && $0.isVisible } && StoryRegistry.ids.contains { $0.hasPrefix("welcome.recent") }
         }
-        // Its view has appeared, and with it the keys' monitor: a key the monitor sees comes back.
         try await story.until("Welcome taking keys") { AppModel.shared?.welcomeTakesKeys == true }
     }
 }
 
 
-/// Right-clicking Kore in the Dock offers New Window, which brings up Welcome (a folder, or a
-/// recent one, opens its window from there).
 final class DockMenuNewWindow: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -359,7 +323,6 @@ final class DockMenuNewWindow: ChatStoryline {
     }
 }
 
-/// Waits out a row's fade (`Motion.fade`), so a snapshot shows where it ends.
 private struct FadesEnd: Step {
     var label: String { "Wait for the fades to end" }
 
@@ -369,8 +332,6 @@ private struct FadesEnd: Step {
     }
 }
 
-/// History opened while a read of the folder's chats is under way (one that looked before a
-/// chat came): the chat shows once that read ends, the open's own read run after it.
 final class HistoryReadUnderWay: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.claude] }
@@ -397,7 +358,6 @@ final class HistoryReadUnderWay: ChatStoryline {
             Expect("the read has looked") { _ in hold.reached && hold.release != nil },
             PutHistoryChat(session: Self.session, title: "Came while it read"),
             Press(.id(StoryID.Titlebar.history)),
-            // History up: its own read asked for while the held one is still under way.
             WaitForElement(.id(StoryID.History.search)),
             Expect("not listed while the read is held", found: { "\($0.app.workspace?.storyHistoryRead ?? ([], false))" }) {
                 $0.app.workspace?.storyHistoryRead.ids.contains(Self.session) == false

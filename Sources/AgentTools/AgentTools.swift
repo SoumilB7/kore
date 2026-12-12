@@ -1,9 +1,5 @@
 import Foundation
 
-/// Kore's `kore_app` tools as an MCP server lists them: one list for `kore mcp` on the Mac and
-/// `kore-host mcp` on a box, so a chat's agent sees the same tools wherever its CLI runs. Each tool
-/// is one command on Kore's agent channel (`z-docs/agent-protocol.md`); Kore decides every call
-/// by the chat's Arsenal tier. Foundation only: `kore` stays small and starts fast.
 package enum AgentTools {
     package typealias Object = [String: Any]
 
@@ -11,54 +7,43 @@ package enum AgentTools {
         package let name: String
         package let command: String
         package let description: String
-        /// Argument name, JSON type, description.
         package let args: [(String, String, String)]
         package let required: [String]
     }
 
     static let chatArg = ("chat", "string", "The chat: its title (any part only it has), its short id, or . for this chat.")
-    /// Own's tools: this chat, or with Drive another chat it reaches.
     static let ownChatArg = ("chat", "string", "Default: this chat. Another at or below this chat's mode (title, short id): in this window with Window, any with Workspace.")
 
-    /// The chat a reminder is for: Own's reach, and Device's for another device's chat.
     static let remindChatArg = (
         "chat", "string", "Default: this chat (works with Arsenal off). Another at or below this chat's mode (title, short id): in this window with Window, any with Workspace; one on another device needs Device."
     )
 
-    /// A message's sender told once that chat's work on it ends, unless false (`arsenalReportDone`).
     static let reportArg = (
         "report", "boolean",
         "false: no message from Kore once that chat finishes this one (default: one, when its work on it ends, if nothing was sent to it after)."
     )
-    /// How a message goes (the owner via Kore-main, 2026-12-03): queue by default.
     static let whenArg = (
         "when", "string",
         "queue (default): Kore holds it until that chat's work ends (its turn, background work, cards), then sends it; it survives a relaunch or a closed tab. now: to its CLI at once, into its running turn as that CLI takes one."
     )
-    /// A tab made or opened without coming to the front (`--silent`).
     static let silentArg = (
         "silent", "boolean",
         "true when the user won't watch this tab now: the tab isn't selected, its window isn't brought forward, Kore isn't activated. " + silentGuide
     )
 
-    /// When a chat opens tabs silently: its own call, from what the user asked (the owner, 2026-11-23).
-    package static let silentGuide =
+    static let silentGuide =
         "Silent for several chats, background workers, fan-out, or tabs the user didn't ask to look at; in front for one chat the user wants to see or read. Unclear: one chat in front, several silent."
 
 
-    /// The tab a chat opens, put in a group of its window (the owner via Kore-main, 2026-11-24).
     static let groupArg = ("group", "string", "Put its tab in this tab group, joined or made.")
 
-    /// Where a tab a chat opens goes (the owner via Kore-main, 2026-11-30): beside the chat by default.
     static let toArg = ("to", "string", "Where its tab goes: start, end, before:<tab|group> or after:<tab|group> (default: beside this chat).")
 
-    /// A chat on a box opens its new chats on that box, in its folder; `place` opens one on the Mac.
     static let placeArg = (
         "place", "string",
         "box (default: this chat's box and folder) or mac: the Mac window of the folder this one syncs with, or with folder, that open Mac window (its path or name). Refused otherwise, with the open Mac windows; Device only."
     )
 
-    /// Every tool, in the order an agent reads them. `box`: as a chat on a box sees them.
     package static func tools(box: Bool = false) -> [Tool] {
         guard box else { return all }
         return all.map { tool in
@@ -234,8 +219,7 @@ package enum AgentTools {
             ], required: ["chat", "card"]),
     ]
 
-    /// What the server tells the CLI about itself.
-    package static let serverInstructions = """
+    static let serverInstructions = """
         Kore's own controls, for when the user asks for something in Kore: open a tab with a new claude or codex \
         chat (kore_new_chat), message another chat (kore_send), list and read chats, change this chat's model. \
         They act only while the user has Arsenal on for this chat; a tool says so when it's off. \
@@ -250,22 +234,17 @@ package enum AgentTools {
         say so. Fold your group while it waits; archive its tabs when the task ends.
         """
 
-    /// The tier each command needs, lowest first: wire ids (`tierName` names them).
     package static func tierNeeded(_ command: String) -> String {
         if ownCommands.contains(command) || driveCommands.contains(command) || ["tabs.arrange", "chat.archive", "chat.unarchive", "window.close"].contains(command) { return "own" }
         return "watch"
     }
 
-    /// A reminder's: the chat's own at any tier, another's at Workspace; always the Mac's to
-    /// answer, where the dot shows (a box only passes them on).
     package static let remindCommands = ["chat.remind", "chat.unremind"]
 
-    /// What Window does to other chats in its window, and Workspace in any (the owner, 2026-12-04).
     package static let driveCommands = ["chat.new", "chat.fork", "chat.send", "chat.stop", "tab.show", "cards.answer", "chat.open", "chat.close", "chat.ask", "chat.reply", "file.fetch"]
 
     package static let ownCommands = ["chat.options", "chat.rename", "chat.model", "chat.effort", "chat.fast", "chat.planallow", "chat.mode", "chat.compact", "chat.autocompact"]
 
-    /// A tier's name as the user sees it, from its wire id (`watch`, `own`, `drive`, `device`, `full`, `off`).
     package static func tierName(_ id: String) -> String {
         switch id {
         case "watch": "Read"
@@ -278,84 +257,56 @@ package enum AgentTools {
         }
     }
 
-    /// How long a caller waits for Kore's answer to a command, in seconds: the same for `kore`,
-    /// `kore mcp` and a box chat's calls (which add `linkMargin`). A wait holds until the chat's
-    /// turn ends (`timeout`, 300 s at most); the CLI makes a fork; a file crosses to or from a box;
-    /// a box's History opens its chat over the link.
     package static func answerWait(_ command: String, _ args: Object = [:]) -> Int {
         switch command {
         case "chat.wait": min(max(args["timeout"] as? Int ?? 300, 1), 300) + 15
         case "chat.fork": 75
         case "file.fetch", "chat.reply": 120
         case "chat.open": 30
-        // A box's History is written over the link.
         case "chat.archive", "chat.unarchive": 30
-        // A chat that isn't open is woken first: opened, its CLI started, then sent.
         case "chat.send": 60
-        // Another folder's window, opened when none is (a box's dialed first): it can take a while.
         case "chat.new" where args["folder"] != nil: 60
         default: 10
         }
     }
 
-    /// A box chat's call crosses the box's link to the Mac and back: kore-host waits this much
-    /// longer than a caller on the Mac would.
     package static let linkMargin = 20
 
-    /// Nothing came back within `answerWait`: what the agent reads on the Mac and on a box.
     package static let noAnswerLine = "Kore didn't answer in time."
 
-    /// More calls at once than a chat may make: a chat's own process on the Mac
-    /// (`AgentSlots.perProcess`), a box chat's calls in flight.
     package static let callsAtOnce = 4
     package static let tooManyLine = "Too many connections to Kore from this process, or at once."
 
-    /// A call's arguments as the command takes them: only the tool's own, and Own's tools act on
-    /// the chat this runs in unless one is named.
     package static func arguments(_ tool: Tool, _ given: Object) -> Object {
         var args = given.filter { key, _ in tool.args.contains { $0.0 == key } }
         if ownCommands.contains(tool.command) || remindCommands.contains(tool.command) { args["chat"] = args["chat"] ?? "." }
-        // A point given as a number (50) is the same as "50".
         if let point = args["point"] as? NSNumber { args["point"] = point.stringValue }
         return args
     }
 
-    /// Kore's off, or this chat's Arsenal is: what the agent tells the user. A chat on a box
-    /// reaches Kore through this server alone, so Codex's sandbox doesn't come into it.
     package static func offLine(box: Bool = false) -> String {
         "Arsenal is off for this chat. " + howLine + (box ? "" : " A Codex chat needs Full access.")
     }
 
-    /// How the user sets a chat's Arsenal, said the same wherever it's said: on from the tab, its
-    /// tier from the icon that shows in the window's top row while it's on.
     package static let howLine =
         "The user turns it on from the chat's tab (right-click → Arsenal, or ⌥⌘K) and picks a tier from the Arsenal icon at the top right of Kore's window."
 
-    /// A command above the chat's tier: which one it needs.
     package static func tierLine(_ command: String, has tier: String) -> String {
         "This needs Arsenal's \(tierName(tierNeeded(command))) tier; this chat has \(tierName(tier)). " + howLine
     }
 
-    /// A chat in another window than the caller's, below Workspace (the owner, 2026-12-04): Window
-    /// acts only in its own window; on a box, the box window (its folder) the chat is in.
     package static func otherWindowLine(has tier: String) -> String {
         "A chat in another window needs Arsenal's \(tierName("drive")) tier; this chat has \(tierName(tier)). " + howLine
     }
 
-    /// A chat on another device, or a new one there, below Device (the owner, 2026-12-06).
     package static func otherDeviceLine(has tier: String) -> String {
         "A chat on another device needs Arsenal's \(tierName("device")) tier; this chat has \(tierName(tier)). " + howLine
     }
 
-    /// `chat.new` with `folder` below Device (the owner, 2026-11-22), on the Mac and on a box.
     package static func folderTierLine(has tier: String) -> String {
         "A chat in another folder needs Arsenal's \(tierName("device")) tier; this chat has \(tierName(tier)). " + howLine
     }
 
-    /// Kore's line for a call (its result, or a `bye`) as the agent reads it, the same from
-    /// `kore mcp` on the Mac and from kore-host on a box: the command's data, or why not. Off, or
-    /// turned off as it asked, says how the user turns Arsenal on (`inChat`: a chat's caller).
-    /// Reports a result carries (`reports`) follow its text as a note, a line each.
     package static func answer(_ line: Object, box: Bool, inChat: Bool = true) -> (ok: Bool, code: String?, text: String) {
         if line["type"] as? String == "result", line["ok"] as? Bool == true { return (true, nil, withReports(text(line["data"] as? Object ?? [:]), line)) }
         let code = line["code"] as? String ?? "refused"
@@ -363,33 +314,27 @@ package enum AgentTools {
         return (false, code, withReports(off ? offLine(box: box) : line["message"] as? String ?? "Kore refused.", line))
     }
 
-    /// The lines of the reports a result carries (`reports`, each with its `line`).
     package static func reportLines(_ line: Object) -> [String] {
         (line["reports"] as? [Object] ?? []).compactMap { $0["line"] as? String }.filter { !$0.isEmpty }
     }
 
-    /// Between a result's text and its reports' note.
     package static let reportsBreak = "\n\nReports: "
 
-    /// `text`, then the note of the reports `line` carries: "Reports: <line>", a line each.
     package static func withReports(_ text: String, _ line: Object) -> String { withReports(text, reportLines(line)) }
 
     package static func withReports(_ text: String, _ reports: [String]) -> String {
         reports.isEmpty ? text : text + "\n\n" + reports.map { "Reports: " + $0 }.joined(separator: "\n")
     }
 
-    /// The report lines in a text's note (`withReports`).
     package static func reportLines(inNote text: String) -> [String] {
         guard let at = text.range(of: reportsBreak) else { return [] }
         return text[at.lowerBound...].split(separator: "\n").compactMap { $0.hasPrefix("Reports: ") ? String($0.dropFirst(9)) : nil }
     }
 
-    /// A text read back without its reports' note (a box's call, whose data is the text).
     package static func withoutReports(_ text: String) -> String {
         text.range(of: reportsBreak).map { String(text[..<$0.lowerBound]) } ?? text
     }
 
-    /// A command's data as the agent reads it.
     package static func text(_ data: Object) -> String {
         (try? JSONSerialization.data(withJSONObject: data, options: [.sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
@@ -406,19 +351,15 @@ package enum AgentTools {
     }
 }
 
-/// An MCP server on stdio (JSON-RPC, one message a line): initialize, ping, the tools and their
-/// calls. Blocking; it ends when stdin does.
 package enum MCPStdio {
     package typealias Object = AgentTools.Object
 
-    /// `list`: the tools to list. `call`: a call's result (`content`, `isError`).
     package static func run(list: () -> [AgentTools.Tool], call: (String, Object) -> Object) -> Int32 {
         while let line = readLine(strippingNewline: true) {
             guard let data = line.data(using: .utf8), let message = (try? JSONSerialization.jsonObject(with: data)) as? Object else {
                 reply(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "Parse error"]])
                 continue
             }
-            // Notifications (no id) need no answer.
             guard let id = message["id"] else { continue }
             let params = message["params"] as? Object ?? [:]
             switch message["method"] as? String {

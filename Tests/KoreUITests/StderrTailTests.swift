@@ -3,7 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A CLI's stderr reaches the session log as a reason and a byte count only, never its text.
 @Suite("CLI stderr")
 struct StderrTailTests {
     @Test func onlyAReasonAndACountAreTaken() {

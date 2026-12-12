@@ -1,15 +1,9 @@
 import Foundation
 
-/// Installs the claude or codex CLI for a person who clicked Install: the CLI's official installer
-/// by default, or Homebrew or npm when the Mac has them. It runs as a child process with the
-/// login shell's PATH, off the main thread, and stops when its task is cancelled. Only its
-/// stages and a parsed reason come out: its own output stays inside. `kore setup` runs the same
-/// commands (`command(_:for:)`).
 public enum CLIInstaller {
     public enum Method: String, CaseIterable, Sendable {
         case official, homebrew, npm
 
-        /// Its name in a list of ways to install.
         public var title: String {
             switch self {
             case .official: "Official installer"
@@ -18,7 +12,6 @@ public enum CLIInstaller {
             }
         }
 
-        /// The program the Mac must have for it; nil: nothing beyond curl and a shell.
         public var needs: String? {
             switch self {
             case .official: nil
@@ -28,7 +21,6 @@ public enum CLIInstaller {
         }
     }
 
-    /// The command for `cli` (`claude`, `codex`) by `method`; nil for a CLI it doesn't know.
     public static func command(_ method: Method, for cli: String) -> String? {
         switch (cli, method) {
         case ("claude", .official): "curl -fsSL https://claude.ai/install.sh | bash"
@@ -41,21 +33,15 @@ public enum CLIInstaller {
         }
     }
 
-    /// The ways this Mac can install: the official installer always, then those whose program
-    /// `has` finds.
     public static func methods(has: (String) -> Bool) -> [Method] {
         Method.allCases.filter { $0.needs.map(has) ?? true }
     }
 
-    /// The ways this Mac can install, looking for brew and npm on the login shell's PATH and in
-    /// Homebrew's folders.
     public static func methods() async -> [Method] {
         let env = await CLIExecutable.environment()
         let folders = (env["PATH"] ?? "").split(separator: ":").map(String.init) + ["/opt/homebrew/bin", "/usr/local/bin"]
         return methods { program in folders.contains { FileManager.default.isExecutableFile(atPath: $0 + "/" + program) } }
     }
-
-    // MARK: Progress
 
     public enum Stage: String, Sendable, CaseIterable {
         case starting = "Starting"
@@ -67,9 +53,7 @@ public enum CLIInstaller {
 
     public struct Progress: Equatable, Sendable {
         public var stage: Stage = .starting
-        /// Megabytes downloaded and in all, when the installer says.
         public var megabytes: (done: Double, total: Double)?
-        /// Done, 0 to 1, when the installer gives a percentage.
         public var percent: Double?
 
         public init(stage: Stage = .starting, megabytes: (done: Double, total: Double)? = nil, percent: Double? = nil) {
@@ -83,13 +67,11 @@ public enum CLIInstaller {
                 && a.percent == b.percent
         }
 
-        /// The stage line: "Downloading · 18 of 29 MB" when the size is known, else the stage.
         public var text: String {
             guard stage == .downloading, let mb = megabytes else { return stage.rawValue }
             return "\(stage.rawValue) · \(Self.number(mb.done)) of \(Self.number(mb.total)) MB"
         }
 
-        /// How far along, 0 to 1: the bytes or percentage when known, else the stage's place.
         public var fraction: Double {
             if stage == .downloading, let mb = megabytes, mb.total > 0 { return 0.1 + 0.6 * min(1, mb.done / mb.total) }
             if stage == .downloading, let percent { return 0.1 + 0.6 * percent }
@@ -107,8 +89,6 @@ public enum CLIInstaller {
         }
     }
 
-    /// The progress after one line of the installer's output: a stage word moves it on (never
-    /// back), and a size ("18 of 29 MB", "18.2MB/29.0MB") or a percentage fills it in.
     public static func progress(after line: String, _ progress: Progress) -> Progress {
         var next = progress
         let lower = line.lowercased()
@@ -147,9 +127,6 @@ public enum CLIInstaller {
         return value / 100
     }
 
-    // MARK: Failure
-
-    /// Why an install failed, as one plain reason: never the installer's words.
     public enum Reason: String, Error, Sendable {
         case offline, permission, other
 
@@ -162,7 +139,6 @@ public enum CLIInstaller {
         }
     }
 
-    /// The reason in the installer's output (kept private) and exit status.
     public static func reason(output: String, status: Int32) -> Reason {
         let text = output.lowercased()
         let offline = [
@@ -179,11 +155,6 @@ public enum CLIInstaller {
         return .other
     }
 
-    // MARK: Running
-
-    /// What a test or storyline runs in place of the real command: a script given the CLI's name
-    /// as `$1`, in an environment of its own (a temp HOME). `KORE_CLI_INSTALLER=<script>` sets
-    /// it for a whole run of the app. Nil in Kore: the real installers run.
     package struct StandIn: Sendable {
         package var script: URL
         package var environment: [String: String]
@@ -197,9 +168,6 @@ public enum CLIInstaller {
     package static let standIn = HostSetting<StandIn?>(
         ProcessInfo.processInfo.environment["KORE_CLI_INSTALLER"].map { StandIn(script: URL(fileURLWithPath: $0)) })
 
-    /// Runs the install, telling `progress` (on any thread) as it moves. Throws a `Reason` when
-    /// it fails, and `CancellationError` when cancelled, after the installer and everything it
-    /// started have ended.
     public static func install(
         _ cli: String, method: Method, progress: @escaping @Sendable (Progress) -> Void
     ) async throws {
@@ -231,9 +199,6 @@ public enum CLIInstaller {
     }
 }
 
-/// One installer process: `/bin/bash` as the leader of its own process group (so Cancel ends
-/// the curl and the shell it pipes into too), its output read line by line into stages and
-/// kept, last 64 KB, for the reason.
 private final class InstallRun: @unchecked Sendable {
     private let lock = NSLock()
     private var output = Data()
@@ -263,7 +228,6 @@ private final class InstallRun: @unchecked Sendable {
         }
         guard pid > 0 else { return }
         kill(-pid, SIGTERM)
-        // One that ignores the ask goes anyway.
         DispatchQueue.global().asyncAfter(deadline: .now() + 2) { kill(-pid, SIGKILL) }
     }
 
@@ -275,7 +239,6 @@ private final class InstallRun: @unchecked Sendable {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        // Signals as a fresh process has them, whatever this thread blocks or ignores.
         var none = sigset_t(), all = sigset_t()
         sigemptyset(&none)
         sigfillset(&all)
@@ -313,7 +276,6 @@ private final class InstallRun: @unchecked Sendable {
             let count = read(readEnd, &buffer, buffer.count)
             if count < 0, errno == EINTR { continue }
             if count <= 0 { break }
-            // curl's meter rewrites one line with \r: each rewrite counts as a line.
             let chunk = Data(buffer[0..<count].map { $0 == 13 ? 10 : $0 })
             for line in splitter.feed(chunk) { take(line) }
         }
@@ -321,7 +283,6 @@ private final class InstallRun: @unchecked Sendable {
         if let rest = splitter.finish() { take(rest) }
         var status: Int32 = 0
         while waitpid(child, &status, 0) < 0, errno == EINTR {}
-        // Whatever it left running in its group goes with it.
         kill(-child, SIGKILL)
         let (wasCancelled, said) = lock.withLock { (cancelled, String(decoding: output, as: UTF8.self)) }
         if wasCancelled { return .failure(CancellationError()) }
@@ -330,7 +291,6 @@ private final class InstallRun: @unchecked Sendable {
         guard exited, code == 0 else { return .failure(CLIInstaller.reason(output: said, status: exited ? code : -1)) }
         return .success(())
         #else
-        // The box installs no CLIs: they are set up by hand there.
         return .failure(CLIInstaller.Reason.other)
         #endif
 

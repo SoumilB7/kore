@@ -6,12 +6,7 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// A chat's turn that ends with work still running in the background hasn't finished the work
-/// it was sent (the owner, 2026-12-02): its report waits for that work, across the turns its end
-/// wakes, and goes on the first turn end with nothing queued and nothing running. Stopped, a
-/// card and an ended CLI still say so at once.
 extension AgentChannelTests.SendWakeTests {
-    /// Wakes run at once; the background grace waits until `run` (a turn may start meanwhile).
     @MainActor final class Grace {
         var held: [@MainActor () -> Void] = []
 
@@ -36,10 +31,8 @@ extension AgentChannelTests.SendWakeTests {
         .agentSpawned(AgentInfo(id: id, parent: .main, toolId: nil, name: id, type: nil, model: nil, prompt: nil, background: true))
     }
 
-    /// Lets the chats take what came (a few hundred passes, not `until`'s whole wait).
     func quiet() async { for _ in 0..<300 { await Task.yield() } }
 
-    /// B's turn starts, `during` happens in it, and it ends.
     func turn(_ backend: WakeBackend, _ id: String, during: [ChatEvent]) {
         backend.sink.yield(.turnStarted(id, origin: .user, at: .now))
         work(backend, id)
@@ -47,7 +40,6 @@ extension AgentChannelTests.SendWakeTests {
         backend.sink.yield(.turnFinished(id, .completed, duration: nil))
     }
 
-    /// A background shell: nothing at the turn's end; its end wakes B, and that turn's end reports, once.
     @Test(arguments: ["claude", "codex"])
     func aBackgroundShellHoldsTheReportUntilTheTurnItWakesEnds(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")
@@ -58,7 +50,6 @@ extension AgentChannelTests.SendWakeTests {
         turn(cliB, "t1", during: [shell("c1")])
         await quiet()
         #expect(reports().isEmpty && b.arsenalReportHeld && b.arsenalReportTo != nil, "\(reports())")
-        // The shell ends; B's CLI starts a turn for it at once.
         cliB.sink.yield(.commandEnded(id: "c1", .completed, at: .now))
         await quiet()
         cliB.sink.yield(.turnStarted("t2", origin: .user, at: .now))
@@ -74,7 +65,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(reports().count == 1)
     }
 
-    /// A background sub-agent: the same; with no turn after its end, the report goes once the grace is over.
     @Test(arguments: ["claude", "codex"])
     func aBackgroundAgentHoldsTheReportUntilItEnds(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")
@@ -92,7 +82,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(await settles { reports() == [line(b, .endedTurn)] }, "\(reports())")
     }
 
-    /// Its background work stopped: "stopped".
     @Test(arguments: ["claude", "codex"])
     func stoppedBackgroundWorkReportsStopped(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")
@@ -107,7 +96,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(await settles { reports() == [line(b, .stopped)] }, "\(reports())")
     }
 
-    /// Its CLI ends while the report waits: said at once.
     @Test(arguments: ["claude", "codex"])
     func anEndedCLIReportsAtOnceWhileHeld(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")
@@ -122,7 +110,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(reports().first?.contains("its CLI ended") == true && grace.held.isEmpty && !b.arsenalReportHeld)
     }
 
-    /// A card is said at once, background work or not.
     @Test(arguments: ["claude", "codex"])
     func aCardIsSaidAtOnceWithBackgroundWork(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")
@@ -137,7 +124,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(await settles { reports() == [line(b, .waitingOnCard, last: "Allow git push?")] }, "\(reports())")
     }
 
-    /// An armed scheduled job isn't work running: the turn's end reports.
     @Test(arguments: ["claude", "codex"])
     func anArmedJobHoldsNothing(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")
@@ -150,7 +136,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(!b.arsenalReportHeld)
     }
 
-    /// The owner's message while the report waits: B's work is the owner's then; nothing goes.
     @Test(arguments: ["claude", "codex"])
     func theOwnersMessageWhileHeldEndsIt(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")

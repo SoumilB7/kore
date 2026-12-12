@@ -2,9 +2,6 @@ import AppKit
 import src
 import SwiftUI
 
-/// KORE_GALLERY=1: a window showing every approval card and composer chip with fixed sample
-/// content, so their look can be snapshotted and compared without a live CLI. The transcript's
-/// items are in `DevTimelineGallery` (KORE_GALLERY=timeline).
 @MainActor
 enum DevGallery {
     static func showIfRequested() {

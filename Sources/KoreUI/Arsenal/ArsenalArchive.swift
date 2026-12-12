@@ -3,23 +3,15 @@ import Foundation
 import KoreCore
 import src
 
-/// Archive through Arsenal (the owner via Kore-main, 2026-12-01), as History's Archive does it: an
-/// open chat's tab closes first (as kore_close closes it), then it's archived; a past chat is
-/// archived in History; an unarchived one goes back to History, not opened. A box window's go over
-/// the link (`history.archive`). Who may is the agent channel's (`AgentChannel.archiveChat`).
 extension Workspace {
-    /// The History row an open chat is: its CLI session here, its chat id on a box.
     package func arsenalSession(of chat: Chat) -> SessionSummary? {
         let id = box != nil ? (chat.services as? BoxChatServices)?.chatId : chat.listedId
         guard let id, let agent = SessionSummary.Agent(rawValue: chat.providerID) else { return nil }
         return SessionSummary(id: id, agent: agent, title: chat.title, updated: .now)
     }
 
-    /// The open chat a History id names (a tab's CLI session here, its chat id on a box).
     package func arsenalOpenChat(session id: String) -> Chat? { openTab(for: id)?.chat }
 
-    /// A past chat this window's History has, by its id: whole, its short id, or 6 or more letters
-    /// of its start (`ShortID.names`).
     package func arsenalPast(_ ref: String) async -> Result<SessionSummary, ArsenalRefusal> {
         let wanted = ref.trimmingCharacters(in: .whitespaces).lowercased()
         func lookup() -> [SessionSummary] {
@@ -27,7 +19,6 @@ extension Workspace {
             return historyChats.filter { ids.contains($0.id) }
         }
         var found = lookup()
-        // A box's History is read over the link: read again once before saying it has no such chat.
         if found.isEmpty, box != nil {
             await refresh()
             found = lookup()
@@ -40,9 +31,6 @@ extension Workspace {
         return .success(summary)
     }
 
-    /// An open chat archived: refused as kore_close refuses (it works, or something in it would be
-    /// lost; its window's last tab, unless the caller may close the window, which then closes with
-    /// it: `closesWindow`); one with no conversation has nothing History keeps.
     package func arsenalArchive(_ chat: Chat, closesWindow: Bool = false) async -> Result<String, ArsenalRefusal> {
         var hold = chat.arsenalCloseHold
         if let box { hold.boxAway = !box.connection.isOnline }
@@ -57,7 +45,6 @@ extension Workspace {
         }
         let archived = Chat.archivedLine(chat.title, short: shortID(session.id))
         if last {
-            // Archived, then the window goes, as its last tab's ⌘W takes it.
             if let why = arsenalWindowHold() { return .failure(.init(why)) }
             await archive(session)
             switch arsenalCloseWindow() {
@@ -71,7 +58,6 @@ extension Workspace {
         return .success(archived)
     }
 
-    /// A past chat archived in History.
     package func arsenalArchive(past session: SessionSummary) async -> Result<String, ArsenalRefusal> {
         guard !session.archived else { return .failure(.init("It's archived already.")) }
         if openTab(for: session.id) != nil { return .failure(.init("It's open: name it by its tab's id (kore_list_chats).")) }
@@ -79,16 +65,13 @@ extension Workspace {
         return .success(Chat.archivedLine(session.title, short: shortID(session.id)))
     }
 
-    /// An archived chat back in History, not opened.
     package func arsenalUnarchive(_ session: SessionSummary) async -> Result<String, ArsenalRefusal> {
         guard session.archived else { return .failure(.init("It isn't archived.")) }
         await unarchive(session, open: false)
         return .success("“\(session.title)” is back in History. kore open \(shortID(session.id)) opens it.")
     }
 
-    /// A History id's short id, its own among this window's History (`ShortID`).
     package func shortID(_ id: String) -> String { ShortID.of(id, among: historyChats.map(\.id)) }
 
-    /// The same with no History to hand (`ShortID.of`).
     package static func shortID(_ id: String) -> String { ShortID.of(id) }
 }

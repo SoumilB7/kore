@@ -1,30 +1,17 @@
 import Foundation
 import Tailnet
 
-/// Link 2.0's framing (phase 18 §1): `u32 len | u8 queue | u8 flags | u32 stream | payload`, big
-/// endian, `len` counting the payload only. A message longer than one frame is cut into fragments
-/// of at most `maxPayload` with MORE set on all but the last; fragments of different streams
-/// interleave, so a large stream message never holds up an interactive one.
-/// `Tests/Fixtures/link/v2/frames.json` holds worked encodings.
 package struct NetFrame: Equatable, Sendable {
     package static let headerSize = 10
     package static let maxPayload = 64 << 10
-    /// The largest whole message (a reassembled stream message).
     package static let maxMessage = 16 << 20
-    /// Messages being reassembled at once, per connection.
-    package static let maxPartialStreams = 64
-    /// Bytes of unfinished messages held at once, per connection (64 streams of 16 MiB each would
-    /// otherwise be a gigabyte a peer could make the receiver hold).
-    package static let maxPartialBytes = 64 << 20
-    /// Before the hello is verified: one frame, header included, no fragments.
+    static let maxPartialStreams = 64
+    static let maxPartialBytes = 64 << 20
     package static let preAuthMaxFrame = 4 << 10
-    /// Stream 0 is the session's own (challenge, hello, welcome, credit, bye), interactive only.
     package static let controlStream: UInt32 = 0
 
     package enum Queue: UInt8, Sendable, CaseIterable {
-        /// Control, commands and results, nav reads, pty input, the first pty output after quiet.
         case interactive = 0
-        /// Catch-up events, transcript pages, blobs, file reads, pty floods; under stream credit.
         case stream = 1
     }
 
@@ -58,7 +45,7 @@ package struct NetFrame: Equatable, Sendable {
     }
 }
 
-package enum NetFrameError: Error, Equatable, CustomStringConvertible {
+enum NetFrameError: Error, Equatable, CustomStringConvertible {
     case tooLong(Int)
     case badQueue(UInt8)
     case badFlags(UInt8)
@@ -84,7 +71,6 @@ package enum NetFrameError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-/// A whole message off the wire.
 package struct NetMessage: Equatable, Sendable {
     package var queue: NetFrame.Queue
     package var stream: UInt32
@@ -97,39 +83,26 @@ package struct NetMessage: Equatable, Sendable {
     }
 }
 
-/// Bytes in, whole messages out, every limit checked as the bytes arrive: a violation is an
-/// error and the connection ends.
 package struct NetFrameDecoder: Sendable {
-    /// Before the hello is verified (one small frame), or after.
     package var preAuth: Bool
     private var buffer = Data()
     private var partial: [UInt32: (queue: NetFrame.Queue, bytes: Data)] = [:]
-    /// Bytes held in `partial`, all streams together.
-    package private(set) var partialBytes = 0
-    /// Frames taken while `preAuth`.
-    package private(set) var preAuthFrames = 0
-    /// A learning client's: past its one pre-auth frame (the box's `bye`, or its welcome when it
-    /// trusts this side already), the rest is left unread, never an error that loses that frame.
-    package var holdAfterOne = false
-    /// Stream-queue payload bytes taken off the wire since the last `takeStreamBytes()`: what the
-    /// receiver gives back as credit (fragments count as they land, so a message larger than the
-    /// window still completes).
+    private(set) var partialBytes = 0
+    private(set) var preAuthFrames = 0
+    var holdAfterOne = false
     private var streamBytes = 0
 
-    package mutating func takeStreamBytes() -> Int {
+    mutating func takeStreamBytes() -> Int {
         defer { streamBytes = 0 }
         return streamBytes
     }
 
     package init(preAuth: Bool) { self.preAuth = preAuth }
 
-    /// Bytes its storage spans: what it holds, and what was taken off the front but not yet let go.
     package var held: Int { buffer.endIndex }
 
-    /// Lets one more pre-auth frame in: the client's welcome after its challenge.
-    package mutating func expectAnotherPreAuthFrame() { preAuthFrames = 0 }
+    mutating func expectAnotherPreAuthFrame() { preAuthFrames = 0 }
 
-    /// Bytes held but not yet a whole frame.
     package var pending: Int { buffer.count }
 
     package mutating func feed(_ bytes: Data) throws -> [NetMessage] {

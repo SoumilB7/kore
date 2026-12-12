@@ -16,7 +16,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.fail
 import org.junit.Test
 
-/** frames.json: every valid frame encodes and decodes byte for byte; every invalid one fails with its code. */
 class FramesFixtureTest {
     private val f = Fixtures.json("frames.json")
 
@@ -47,7 +46,6 @@ class FramesFixtureTest {
     @Test fun fragmentsReassembleAroundAnInteractiveMessage() {
         val frag = f.o("fragmented")
         val d = NetFrameDecoder(preAuth = false)
-        // Byte by byte: the decoder holds partial frames.
         val bytes = (frag["frames"] as kotlinx.serialization.json.JsonArray).flatMap { hex((it as JsonPrimitive).content).toList() }
         val got = bytes.flatMap { d.feed(byteArrayOf(it)) }
         val want = frag.a("messages")

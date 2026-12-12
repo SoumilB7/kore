@@ -3,8 +3,7 @@ import Testing
 
 @testable import KoreCore
 
-/// Codex's "no rollout found" can come from a search a busy Mac cut short: Kore looks for the
-/// thread's rollout itself before it starts a new thread in the chat's place.
+// Codex's "no rollout found" can come from a rollout search a busy machine cut short.
 @Suite struct CodexRolloutOnDiskTests {
     @Test func aThreadsRolloutIsFoundInItsDayOrArchived() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("codex-home-\(UUID().uuidString)")

@@ -104,7 +104,7 @@ otherwise. All additions are optional fields or new command types, so a 1.3 peer
 | `chat.setEffort` | `chatId, level` | Also for an `act` grant. A running CLI switches; a stopped one starts on it. `invalid` when the chat's models offer no such level. |
 | `chat.setFast` | `chatId, on` | Also for an `act` grant. A running CLI that has said fast mode switches it, `invalid` when its model has none; a stopped one keeps it and starts on it (`invalid` when the CLI listed its model without fast mode). |
 | `chat.setPlanAllow` | `chatId, on` | Allow commands in Plan, kept by the box with the chat: its chat answers each permission while planning, and `controls.planAllow` says it to every client. Off for an `act` grant; on for `full` only. |
-| `chat.setMode`, `chat.setPlan`, `chat.planReady`, `chat.answer approvePlanAcceptEdits` | as in link 1.0 | A `full` grant is full control, which may raise a chat's mode up to Auto (Auto, Approve for me, leaving plan, approving with auto-accept edits), the same rule as the Mac's link under full control (1.2). Full access (Claude's and Codex's) and unknown modes stay refused to every client; `watch` and `act` stay lower-only (`denied.raiseMode`). Under full control `ChatMeta.allowedModeIds` lists every mode up to Auto, and a plan card's `approvePlanAcceptEdits` isn't marked `refused`. Always allow and `!` lines stay refused. |
+| `chat.setMode`, `chat.setPlan`, `chat.planReady`, `chat.answer approvePlanAcceptEdits` | as in link 1.0 | A `full` grant is full control, which may raise a chat's mode up to Auto (Auto, Approve for me, leaving plan, approving with auto-accept edits), the same rule as the Mac's link under full control (1.2). Full access (Claude's and Codex's) is refused to every client but a Mac with full control (`fullAccess`) and, since 0.3.14 (D13), a phone's `raise` its fingerprint signed; unknown modes stay refused; `watch` and `act` stay lower-only (`denied.raiseMode`). A phone's `raise` to `arsenal.device` is refused: Device is given at a Mac, with Touch ID. Under full control `ChatMeta.allowedModeIds` lists every mode up to Auto, and a plan card's `approvePlanAcceptEdits` isn't marked `refused`. Always allow and `!` lines stay refused. |
 | `folders.list` | | Result: `folders: [{windowId, path, missing?}]`; `missing: true` for a served folder that isn't there any more. |
 | `folder.add` | `path` | An existing folder, by absolute path or under `~` (the box's home); it's added to `config.json`. Result: `folders`, and (0.3.5) `windowId`, its window. `gone.folder` otherwise. An act grant (a phone's Open here) adds only an absolute folder inside the home with no hidden name on the way, its links resolved inside the home (`denied.path` otherwise); each add is journalled `audit folder add device=… control=… path=… ok=…`. |
 | `account.refresh` | `provider, chatId?, login?` | Result `message`: "Signed in as …" / "… isn't signed in.". With `chatId` (or `login`), Claude's status in that chat's (or that) account's folder. |
@@ -253,6 +253,11 @@ keep the `tx.*` projection above. Policy stays on the box, in `LinkPolicy`.
   listed in `calls` when the box keeps it), `close` (the tab closed, as
   `chat.close`), and `keepRow {text, id}` (a typed /compact's row, which the CLI isn't sent: the
   box's chat and log keep it; only a /compact row is taken). A type the box doesn't know reads as unknown and is refused `invalid`.
+- 0.3.14 (F14): the box keeps a call's id far longer than its answer (4096 per chat). A repeat
+  whose answer was let go is answered `gone.answer` and never runs again. A chat the box never had
+  is `unknown.ref`: the Mac asks once more after the box's next `snapshot` or `delta`, and that
+  answer stands. One it closed or let go is `gone.chat`, which is final. Commands with a `chatId`
+  and `chat.follow` answer the same way.
 - The answer is a `result {id, ok, code?, message?, value?}`. `value` holds the call's one return:
   `bool` (send: a turn is under way), `text`, `events` and `more` (agent history, earlier pages,
   rollback), `forkFrom`/`forkAt` (a fork's start; none for a fresh chat), `messages`,
@@ -369,6 +374,22 @@ starts again. All of it is additive, and a client sends it only to a box that li
 - A chat the box's own Arsenal opens has the opening box chat as its opener.
 - `ChatMeta.opener`: the box's. A Mac takes it for its tab (another client's change, a box chat's
   own helper); a Mac whose tab has one the box doesn't (a chat from before) says its own.
+
+### Agents' Always rules (0.3.14)
+
+An Always allow a box chat's agent gives in another box chat's card is recorded on the box: who
+kept it, at what Arsenal tier, when (`AgentRules`). Claude's record is beside the folder's
+`.claude/settings.local.json`, in `.claude/kore-agent-rules.json`; Codex's is in kore-host's state,
+for that chat, and the box answers that chat's later cards for the line itself. Every later match
+is checked again (Claude's by `kore-host hook pretool --agent-rules <folder>`): a critical
+removal, a write or removal at a critical path, a target Kore can't read, a rule taken back, or one
+whose agent's tier dropped since, asks the owner again. An agent's Always is kept only for a chat
+on its own device. Additive; a client sends the call only to a box that lists `revokeAgentRule`.
+
+- `ChatMeta.agentRules`: `[{rule, by, tier, at, lapsed?}]`, the rules the chat follows, none taken
+  back; absent: none. The Mac's Arsenal popup lists them.
+- `chat.call` `revokeAgentRule {rule}`, a full grant's: takes it back. Claude's settings lose the
+  rule's `Bash(…)` entry when the agent's Always put it there; the record keeps it as taken back.
 
 ## Link 1.7: a box's files
 
@@ -566,8 +587,17 @@ Its `meta.json` keeps, besides 1.4's fields:
   running CLI takes it as its own title too; a stopped one isn't started for it.
 - A fork (`chat.call fork`/`forkAtEnd`, then `chat.new` with `sessionId` and `entryId`, or
   `chat.fork`) is a new chat with its own record, titled "<title> (fork)".
-- `draft`: the composer's draft as text (a `/` command first; files stay on the client), at
-  most 64 KiB, and `draftRev`, how many times it changed. Full grants get only the count, as
+- `draft`: the composer's draft as text (a `/` command first; files other than pictures stay on
+  the client), at most 64 KiB, and `draftRev`, how many times it changed (text or pictures).
+- `draftFiles` (0.3.14, D5): the draft's pictures, at most 10, each `{sha256, name, mime, size}`
+  and at most 12 MB. The box keeps each picture's bytes once, by its SHA-256
+  (`state/drafts/<sha256>`), and drops them when no chat's draft holds it. A client sends a
+  picture only when the box doesn't hold it: that file in the list carries `blob`, its upload
+  (`blob.put.*`); a device's own, unsent uploads only. The box checks the bytes against the
+  name. Every client with full or act control gets the list as `controls.draftFiles` (absent:
+  none). `blob.get` reads one as `ref: "draft:<sha256>"` (a phone takes `variant: "thumb"`), and
+  `chat.send` / `send` may name one in `blobs` the same way: the turn reads the box's copy.
+  The welcome's caps say `draftFiles`. Full grants get only the count, as
   `controls.draftRev`; a client reads the draft with the `draft` call when the count moves (not
   for its own change), so a meta never carries it.
 - `autoCompact`: the chat's own auto-compact point (0 for off), the one its own compaction uses
@@ -588,6 +618,7 @@ New `chat.call` types, in `providers[].calls` for a full grant:
 |---|---|---|
 | `setAutoCompact` | `at?` | The chat's point, 1 to 100; absent for off. |
 | `setDraft` | `text` | The composer's draft; empty clears it. The Mac sends it half a second after typing stops. Result `value.bool`: it changed (the count moved). |
+| `setDraftFiles` | `files` | 0.3.14 (D5): the draft's pictures, the whole list (above). Refused `gone.blob` when one the box lacks has no upload, `bad.hash` when the upload's bytes aren't the ones named. Result `value.bool`: it changed. |
 | `draft` | | Result `value.text`: the draft kept, empty for none. |
 | `setArsenal` | `tier?` | `watch`, `own` or `drive`; absent for off. Said when the tier changes. |
 
@@ -637,6 +668,7 @@ stay refused to every grant.
 | Send at the limit's reset | `send` when it resets | `chat.sendAtReset {chatId, text}` | full |
 | Cancel the continuation | (the client's own) | `chat.cancelContinue {chatId}` | act |
 | Draft | `setDraft {text}` | `chat.setDraft {chatId, text}` | act |
+| Draft pictures (D5) | `setDraftFiles {files}` | `chat.setDraft {chatId, files, text?}`: `files` without `text` changes only the pictures | act |
 | Arsenal tier on | `setArsenal {tier}` | `chat.setArsenal {chatId, tier}` | full |
 | Arsenal off | `setArsenal {}` | `chat.setArsenal {chatId, tier: "off"}` | act |
 | Allow commands in Plan on / off | `setPlanAllow {on}` | `chat.setPlanAllow {chatId, on}` | full on; act off |
@@ -923,6 +955,20 @@ the recent turn ends), then `attn.event`s as they happen. Claude and Codex chats
 is looked at only when a chat changes (an event, a command on it, it closing or its CLI sleeping):
 no timer.
 
+A Mac passes a box chat's cards and turn ends to its own phones as its chat's, with `via {node,
+chatId}`: the box's device id (lowercased) and the chat's id there. A phone linked to that box too
+raises each once, whichever device tells it first (0.3.14).
+
+From 0.3.14 (S6c, F30) a turn end stays news until a viewer says it saw it, a restart included:
+the box keeps the turn ends no viewer has seen, and its last `aid`, in `attention.json`, so ids
+go on across a restart and a client resuming from its `aid` hears what it hadn't. A viewer that
+showed the chat sends `attn.ack {chatId, seen}` (`seen`: the last `aid` it had for that chat; any
+grant, a phone's too, no raise). The box drops that chat's turn ends up to `seen`, and every
+client gets `attn.event {op: "seen", key: chatId, turn}` (`turn`: the newest of them): each drops
+that chat's turn ends up to that one. A client that connects later isn't told them. An older
+client reads `seen` as an op it doesn't know and keeps its own. A Mac answers `attn.ack` for its
+own chats with "Kore doesn't know that command".
+
 ### Presence
 
 | `type` | fields | |
@@ -930,8 +976,15 @@ no timer.
 | `presence` | `onScreen, chatId?` | Client to box: whether its user is looking at it, and at which chat. Kept per client. |
 
 A client off screen (`onScreen: false`) is sent attention only: no `delta`, `tx.delta` or
-`tx.reset`. When it's back on screen and missed any, the box sends a fresh `snapshot` and a page of
-each chat it follows. A client that never says (the Mac) is on screen.
+`tx.reset`. When it's back on screen and missed any, the box sends what changed since the
+revision it was last sent (a `delta` with `since`, below; a `snapshot` past the ring) and the page
+of the chat it looks at (`chatId`) if that one changed. Each other chat it follows that changed
+stays owed until a `presence` names it: then one `tx.delta` on its tx cursor (the next `txRev`)
+carries what changed meanwhile, or a `tx.reset` and its page after a reset or past 200 entries
+(0.3.14, so a phone back on screen doesn't take a page per chat it follows). A `tx.open` or
+`tx.more` pages as before. A client that never says (the Mac) is on screen. The Mac's link serves
+phones the same way, and a phone opens only the chat on screen on a new link, each other followed
+chat when it shows.
 
 ## Link 1.15: a file's bytes for a preview
 
@@ -949,3 +1002,277 @@ the start, once. At most 50 MB a file (past it the tab says so, with Download to
 Downloads by the explorer's copy) and 500 MB in all, the least lately used going first; a box
 window's copies go when it closes. The copy is read again when the box says the file changed, in
 the same place, and the renderer reloads it. A box without `fsBytes` shows the file as before.
+
+## Revisions and catch-up (0.3.14)
+
+Every `snapshot` and `delta` carries the box's own revision, one count for all its clients that
+rises within a run of kore-host. The run is the welcome's `epoch`. The box keeps what changed at
+each of the last 1024 revisions: ids only (chats changed or gone, the windows, the extras).
+
+A client back after a drop names the run and the revision it last applied:
+
+- in the hello, `client.at {epoch, rev}` (a Mac over ssh or the socket);
+- in a KoreNet session's hello, `linkEpoch` and `linkRev` (the Mac);
+- in a KoreNet resume, its `snapshot.rev` cursor (the phone). It holds only when the session's
+  ticket was honoured, which proves the same run.
+
+When the box still has that revision, and the device's grant is the one its last state was made
+for, it answers with one `delta` with `since` (the revision it starts from) in place of the
+snapshot:
+
+- `chats` holds each changed chat's meta as it is now;
+- `removed` holds the chats gone since;
+- `windows` comes only if they changed, and the extras only if any changed.
+
+The client keeps what it holds and applies the delta on top. A reconnect with nothing changed
+costs the welcome, a delta of a few dozen bytes and the attention. Any other case gets a
+`snapshot`: another run, a revision past the ring or ahead of the box, or another grant.
+
+The Mac keeps its revision in memory only, so a Kore started again takes a snapshot. It doesn't
+trust a `since` other than the one it named: it drops the link and dials again, naming none.
+
+A followed transcript (`tx.delta`) and a full grant's stream (`chat.events`) are coalesced while
+a chat streams, at a pace that follows the link (`LinkPace`); the first change goes at once:
+
+| Pace | When | Frames a second |
+|---|---|---|
+| quick | round trip under 80 ms, not flaky, under 32 KiB queued to it | 30 (as before 0.3.14) |
+| slow | a slower or flaky link, one not measured, or 32 KiB queued | 4 |
+| backed | 256 KiB queued to it | 2 |
+
+- A box that reads it says `pace` in its welcome's `caps`. The Mac then sends
+  `{"t":"link.pace","rtt":<ms>,"flaky":<bool>}`: its round trip (its checks' answers, smoothed)
+  and whether the link dropped in the last minute. It sends it on each link once it has a round
+  trip, again when the pace they make changes, and a minute after a drop.
+- The box adds what it sees of its own queue to that client. A chat streams at the quickest pace
+  among the clients following it; a slower one beside it takes the same frames until its queue
+  backs up, then what waits goes in fewer, fuller frames as it drains.
+- A client that says nothing (a phone, a Mac from before) is slow.
+
+## Frame compression (0.3.14)
+
+A frame's payload over 2048 bytes may go deflated: the byte `0x1F` (never JSON's first byte),
+then raw DEFLATE (RFC 1951, no zlib or gzip header). It goes so only when it comes out smaller;
+anything else goes as it is, so a reader takes both kinds. Inflating stops at the reader's frame
+limit (the box and the Mac's phone server: 256 KiB; the Mac from a box: 1 MiB; the phone: 16 MiB):
+past it, or a frame that doesn't inflate, ends the link as an unreadable frame.
+
+It's negotiated: each side deflates only to a peer that said it reads them.
+
+- A host that reads them says `deflate` in its welcome's `caps` (a box, and the Mac to a phone). A
+  client that sees it may deflate its own frames, and sends `{"t":"link.caps","caps":["deflate"]}`.
+- A client says it reads them in its hello's `client.caps` (`deflate`) where there is a hello (the
+  Mac over ssh or the box's socket): the box deflates from the welcome on.
+- Over KoreNet the host's welcome and snapshot go as soon as the session is up, before any link
+  message, so the client says it in the session's hello: `linkCaps: ["deflate"]` (not signed: it
+  only asks for a form of what's sent). The host deflates from the welcome on, on the first link
+  and every redial. A Mac's link to a box and the phone say it; a host from before ignores it.
+- A peer from before never says or sees any of it, and every frame between them goes plain.
+
+The Mac deflates a large frame off its main thread and keeps the order of what it sends; a Stop or
+a lower (the urgent lane) goes at once, never behind one being deflated. The fixture both sides
+read is `Tests/Fixtures/link/v2/zip.json`.
+
+## Make before break (0.3.14)
+
+A Mac moving its link from SSH to KoreNet keeps the SSH link up until the KoreNet one works.
+
+- A box that supports it says `beside` in its welcome's `caps`. The Mac then dials KoreNet with
+  `linkCaps: ["beside"]` in the session's hello. The box doesn't replace the device's SSH link for
+  it, and routes nothing to it (no tool call, no chat's events, no shown window); it sends it the
+  welcome, the snapshot and the deltas as to any link.
+- The Mac holds what the new link brings and, once its state is in, sends one probe
+  (`folders.list`). The state is a snapshot, or the catch-up (`delta` with `since`) when its hello
+  named the revision the Mac held as it dialled. The SSH link may go past that revision meanwhile;
+  the catch-up carries each changed thing as it is now, so it's applied all the same, with what
+  came after it on the new link, each once. Its answer moves the link over: `{"t":"link.take"}` on the new link, whose
+  held welcome, snapshot and deltas are applied in order; each followed chat's `chat.follow`
+  names the last item its copy has, so the catch-up brings what came meanwhile once; shown tabs,
+  folder watches, terminals, git and the sync watch go to the new link.
+- On `link.take` the box routes to the new link and retires the device's others. The Mac keeps
+  the old link only for the answers it owes (at most 30 s; a forwarded call left goes again on the
+  new link, which the box runs once), then says `bye` and closes it.
+- A new link that doesn't answer in the handshake's and a probe's time (25 s), or ends, is closed;
+  SSH was never touched. It counts as a KoreNet failure: the next try waits 30 s, then 60, 120,
+  240 s, whatever asks meanwhile, until a KoreNet link stays up.
+- A KoreNet dial (beside SSH, or with the link down) that fails after one of the box's nodes was
+  heard online meanwhile isn't a failure: the box moved to that node while the dial went to the
+  old one, so KoreNet is dialled again at once, with no hold (at most 24 such quick dials in 10
+  minutes).
+- With a box from before (no `beside`), the move drops SSH first and dials KoreNet, as it did.
+
+## Layout state and the dry run (0.3.14)
+
+A box keeps who lays out its windows, and its windows, in two files of its own beside `chats/` in
+its state folder (0600, written whole). A kore-host from before never reads or rewrites them, and
+fields a newer one wrote are kept when this one rewrites a file.
+
+- `authority.json`: `mode` (`legacy`, `frozen` or `active`), `generation`, `writer` (the
+  kore-host version that last wrote it), the last dry run (`dryRun {export, at, writer, taken,
+  kept, refused}`), and after a switch `by`, `export` and `refill`. It stays `legacy` until the
+  layout switch: each Mac lays out, as before.
+- `windows.json`: `version` (1), each window's `id`, `folder`, `chatIds` in order, `boards`,
+  `groups`, `order` and `editedAt` (ms since 1970, moved on when the window changes), and the
+  box's `forgotten` recents and `deletedGroups` (tombstones). Before the switch it's dormant: made
+  from the box's own state, every entry a default (`byBox` absent), which never beats a Mac's
+  layout. After it, a change is the box's own (`byBox`).
+- A file that doesn't read is kept aside as `<name>.bad-<ms>`, with one journal line. The window
+  list comes back from `windows.json.prev` (its last good copy, written with it), else is made
+  again from the box's chats; a lost `windows.json` comes back the same way. The authority loads
+  as `legacy`. The welcome's
+  snapshot then says `stateNote` (one line) for that run, and the Mac shows it on the box's row in
+  Devices.
+- Each chat's `meta.json` carries `writer`, which an older kore-host drops when it rewrites the
+  file. A record without it while `authority.json` was already there means an older box wrote
+  since: the dry run is forgotten and, before the switch, the window list made again; after it the
+  layout stays and `refill` is set (D16).
+
+`layout.import {layout}` (full control; a box that takes it says `layout` in its welcome's `caps`)
+takes a Mac's `LayoutExport`:
+
+- `export` (its id), `dryRun`, `box` (the box's device id it was made for; another box refuses it);
+- `windows [{folder, chatIds, boards?, groups?, order?, open?, editedAt}]`: each box window as
+  the Mac lays it out. `chatIds` are its chats with a tab, in order (a chat on a board has none);
+  `boards [{tabId, title, board {sections [{id, name, chatIds}]}}]`; `groups [{id, name, color,
+  folded, tabIds}]`; `order` every tab's id in order (a chat's tab is `t_<chatId>`, a board's its
+  `tabId`); `open: false` for a window closed on the box;
+- `reminders [{chatId, reminder}]` (the Mac's `boxReminders`), `held [{chatId, id, text, at,
+  sender?, files?}]` (the messages the Mac holds for box chats), `forgotten` (box folders hidden
+  from the Mac's recents for the box);
+- `keep` (`box` or `mac`) and `fill`, below.
+
+At most 64 windows a call and 500 tabs, boards, groups or sections each, and 1,000 held messages.
+The answer's `receipt {export, dryRun, items, generation?}` has an item per window, board,
+reminder and held message: `take`, `keepBox` or `refuse`, with `why`. For the Mac, `take` and
+`keepBox` both mean the box has it now (it disarms that reminder, drops that held message); on
+`refuse` it keeps its own. A folder the box doesn't serve, a reminder or held message for a chat it
+doesn't have, and a held message with files are refused. A dry run (`dryRun: true`) writes only
+that it ran.
+
+### The layout switch (S6)
+
+A box that says `layout-authority` in its welcome's `caps` takes `layout.import` with `dryRun:
+false` from an owner's Mac (full control; a phone's is refused, `denied.control`). It's one box
+transaction:
+
+1. The export is kept first (`cutover.json`); one that can't be kept is refused (`busy`) and
+   nothing is taken. A switch a restart cut short finishes at the next start from it.
+2. Windows by §6's precedence (M7): box tombstones first (groups deleted on the box never come
+   back), then a window changed on the box after the Mac's `editedAt` (`keepBox`), then the Mac's
+   (`take`; chats the box doesn't have dropped, said in `why`), then defaults. `open` closes or
+   opens the box window.
+3. Reminders (M4): each takes its chat's slot (`take`) unless the box holds one already
+   (`keepBox`). They fire on the box only once committed; one the Mac fired (`firedAt`) shows its
+   dot and never fires again. The Mac keeps its own armed until the receipt.
+4. Held messages (M5): drained into each chat's queue once by id, in place by `at`.
+5. The authority goes `active` under a new generation, the receipt is kept under the export id, and
+   every viewer gets the windows, the chats and `layout` (below). The same export id again gets
+   the kept receipt, taking nothing twice.
+
+Refusals before anything is taken:
+
+- `busy` while a Mac is linked whose `hello` caps lack `layout-authority` (D17): "Kore on <Mac> is
+  older: update it first…".
+- `layout.choose` when the box lays out its windows already (another Mac switched it, D15): the
+  Mac asks the owner which to keep and sends the export again with `keep: box` (the box's windows
+  stay; only reminders and held messages are taken) or `keep: mac` (the export's windows, box
+  tombstones still first).
+- After an older kore-host ran since the switch, the box's layout stays and `layout.refill` says so
+  (D16): a Mac sends its legacy layout with `fill: true`, which takes only windows the box has no
+  layout for.
+
+`layout.rollback {}` (full control, a Mac): back to each Mac's layout (M6, D16). The answer's
+`layout` is the box's layout as an export (windows, reminders, forgotten) for the Mac's own keys;
+the box disarms its reminders first, the authority goes `legacy` under a new generation, and the
+held messages and asks stay on the box with their chats (`message` says so).
+
+A Mac keeps the box's layout in its own keys for 30 days after the latest switch it saw (by
+`generation`; `legacy` ends it). Then, while the box is linked, `active`, says `layout-authority`
+and asks no `refill`, those keys go under every name the box went by (S8): kept groups,
+reminders, forgotten Recents, and the box chats' openers and tiers kept there. The box's layout
+stays on the Mac as `layout-backup.json` in its copy of the box; a rollback works as before.
+
+### Who lays out a box's windows
+
+Every snapshot, and a delta whenever it changes, carries `layout {mode, generation, by?, refill?,
+forgotten?}` (`legacy`, `frozen` or `active`; `by` the Mac whose export switched it). While
+`active`:
+
+- Each `LinkWindow` is the box's layout: `tabs` in its order with board tabs (`kind: board`,
+  `board.sections`) and each tab's `groupId`, and `groups [{id, name, color, folded, madeBy?}]`.
+  A chat on a board has no tab of its own. `madeBy` (S6c): the box chat whose Arsenal made the
+  group, by its id; absent, the user's. A viewer's rename or recolour (`group.edit` with `name` or
+  `color`) makes a group the user's, and the box chats in it, and a tab a viewer puts in a user's
+  group (`tab.move`, `group.set`), the user's too (their opener cleared, as a Mac's
+  `userTookOver`).
+- Viewers change it with the commands a Mac's own window takes, on the box: `tab.move {tabId,
+  index}`, `group.set {tabId, groupId: id | "new" | null}` (a new group's id comes back in
+  `tabId`), `group.edit {groupId, name?, color?, folded?}` (colours `blue teal green sand orange
+  rose violet grey`), `group.ungroup {groupId}`, `group.close {groupId, force?}`, `board.new
+  {windowId}` (its tab id in `tabId`), `board.attach {boardTabId, chatId, sectionId?: id | "new"}`,
+  `board.detach {boardTabId, chatId}` (back to a tab after the board), `board.section {boardTabId,
+  sectionId, name | remove}`, `board.close {boardTabId}` (the board goes, its chats back to tabs
+  where it was, still open, as a Mac's board tab closing), `window.reopen`, and `chat.new`'s `place {groupId | boardTabId,
+  sectionId}`. Each is made on the box (`editedAt` now) and every viewer gets the windows. A
+  group's tabs stay side by side: a tab moved inside another group's run joins it, one moved out of
+  its own group's run leaves it, and `group.set` with no group puts the tab after its old group.
+- `chat.reminder {chatId, reminder?}` sets a box chat's reminder, or clears it (and its dot).
+- A current Mac says `layout-authority` in its `hello` caps, a current phone in its KoreNet
+  session's `linkCaps`. A device whose caps lack it gets `invalid` with "update Kore on this
+  device" for those layout commands (D17); its chats work as before.
+
+Before the switch, these commands are refused (`invalid`): each Mac lays out box windows.
+
+From the switch on, a box chat's Arsenal is the box's for its own windows and reminders (S6c), by
+the Mac's rules and in its words:
+
+- What `kore_new_chat`, `kore_open_chat` and `kore_fork` open goes in the box window of its folder:
+  where `to` says (`start`, `end`, `before:` or `after:` a tab or group), else just after its
+  opener's tab (past the opener's group), past the tabs and groups that opener made there already;
+  then into the group `group` names, joined or made (`madeBy` the opener). A user's group may take
+  a tab; nothing of the user's moves. A chat whose folder had no window open makes it on the box
+  (D3); a viewer shows it when the user opens it, and nothing is sent to open it.
+- `kore_arrange` arranges the caller's own box window (a user's group changes only with `asked`),
+  and answers with the strip in one line; `show` brings the tab forward on the Mac the window is
+  shown on, if any. `kore_show_tab` stays the Mac's. `kore_list_chats` gives a box window's
+  `groups` with their maker (`by`: a chat's short id, or `user`).
+- `kore_remind`, `kore_remind_clear` and `kore_reminders` for box chats are answered on the box,
+  in the chat's slot: the caller's own at any tier (Off too), another's at Own and up within its
+  reach; the user's reminder no agent changes.
+
+An older Mac's (one without `layout-authority`) explicit acts are translated: a `chat.new` whose
+`place` names a group of its own opens the chat at the end of the box's window. Its tier and
+opener writes stay as S1 decides (a raise without the box's revision, an opener on an older
+take-over generation, aren't taken), and its layout commands are refused (above).
+
+A window closed by a box chat's Arsenal is kept first as one batch of exactly the chats checked
+(`close-batch.json`). A close a restart cut short finishes at the next start; a batch that can't
+be saved stops the close before anything is closed.
+
+A chat's reminder goes with it in `ChatSettings.reminder {at, note?, by?}` on a move, a cut and a
+send back, never on a copy. The box keeps it in the chat's record, dormant, until it shows its own
+reminders.
+
+From the switch on, the box keeps one reminder slot per chat, in its record with a generation
+that each set and clear moves on (a cleared slot keeps it). A slot fires once at its instant
+(`at`; `zone` names where it was set, for its label only): the fire is written as `firedAt` before
+it's said, so a restart never fires it twice, and one fired over a minute late (the box was down)
+is `late`. It's a dot only, in the chat's `meta.reminder` to every viewer, never in History. One
+journal line per set, clear and fire. Before the switch nothing fires and `meta.reminder` is
+absent.
+
+Also from the switch, the box keeps its chats' asks of each other in `asks.json`: each kept before
+it goes, its asker's reach checked again at delivery (`withdrawn` if lowered since), ended
+`answered`, `expired` (30 minutes), `gone` (a chat closed), `cancelled` (its asker rolled back
+past the turn it was asked in) or `interrupted` (open when the box stopped, marked at the next
+start). Until then box chats' asks go to the Mac.
+
+The box answers those asks itself (S6c, F16), by the Mac's rules (`ArsenalAsks`) and in its words:
+`kore_ask` to a box chat by its id (one the box doesn't have is the Mac's), at Own or above in the
+asker's window and Workspace in another, never while the asker is answering one (one hop), 20 an
+hour; held until the asked chat's work has ended and nothing is held for it (`when: now`: at
+once), then sent as its next message, "From <asker> · Arsenal", with how to answer for its agent
+only. `kore_reply {ask, text, path?}` answers it (`path`: a file in the replier's own folder, by
+fetch's rules, into the asker's `.kore/inbox/`); the answer is a line in the asker's chat and
+goes to `kore_wait {ask}` (`answered`, `expired`, `gone`, `withdrawn`, `cancelled`,
+`interrupted`, or `waiting` at its timeout). An ask to or from a Mac's chat stays the Mac's.

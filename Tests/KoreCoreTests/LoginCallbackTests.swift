@@ -72,7 +72,6 @@ struct LoginCallbackTests {
         defer {
             if process.isRunning { process.terminate(); process.waitUntilExit() }
         }
-        // The whole port line: under load its newline can arrive in a later read.
         var head = Data()
         while !head.contains(UInt8(ascii: "\n")) {
             let chunk = output.fileHandleForReading.availableData

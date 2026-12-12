@@ -3,7 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// Tool-input and signature deltas are thinned before parsing; nothing else is.
 @Suite("quiet stream deltas")
 struct QuietDeltaTests {
     private func line(_ text: String) -> Data { Data(text.utf8) }

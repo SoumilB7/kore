@@ -5,9 +5,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// Arsenal on "Auto asks" cards (the owner, 2026-11-21): another chat's agent at Auto or above,
-/// with Window or above, runs one once or Always allows its kind, as the person's
-/// buttons do; never a critical removal; another card's Always allow stays the person's.
 @MainActor
 @Suite("Arsenal: Auto asks cards", .serialized)
 struct ArsenalAutoAskTests {
@@ -38,7 +35,6 @@ struct ArsenalAutoAskTests {
         func close() async { sink.finish() }
     }
 
-    /// Kore's hook ask for `command`, as claude sends it in Auto, and its card.
     static func card(_ command: String) throws -> Approval {
         let json = #"{"type":"control_request","request_id":"r-ask","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"\#(command)"},"tool_use_id":"toolu_k","decision_reason_type":"hook","decision_reason":"Kore asks you first.","decision_reason_hook_event":"PreToolUse","decision_reason_hook_source":"settings"}}"#
         let value = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
@@ -47,7 +43,6 @@ struct ArsenalAutoAskTests {
         return try #require(translator.take().events.compactMap { if case .approvalRequested(let a) = $0 { a } else { nil } }.first)
     }
 
-    /// A chat with a recording CLI, the card up in it.
     func target(_ card: Approval, _ backend: Backend) async -> Chat {
         StorylineSeams.backend = { _, _ in backend }
         let chat = Chat(provider: .claude, folder: Self.folder)
@@ -63,7 +58,6 @@ struct ArsenalAutoAskTests {
         return chat
     }
 
-    /// Until the answer's task reaches the CLI.
     func reached(_ backend: Backend) async {
         for _ in 0..<200 where backend.answered.isEmpty { await Task.yield() }
     }
@@ -76,7 +70,6 @@ struct ArsenalAutoAskTests {
     @Test func runOnceAtWindowAndAboveAnswersAsThePersonsRunOnce() async throws {
         let ask = try Self.card("sudo reboot")
         #expect(ask.autoStop && ask.command == "sudo reboot" && ask.cwd == Self.folder.path)
-        // The person's Run once: what the CLI gets.
         let person = Backend()
         let theirs = await target(ask, person)
         theirs.answer(ask, .allow)
@@ -107,11 +100,9 @@ struct ArsenalAutoAskTests {
             #expect(said == "Running a command Auto asks about needs Window or above: this chat has \(tier?.title ?? "Arsenal off").")
             #expect(refusal(chat.arsenalAnswer("r-ask", [], deny: false, always: true, by: caller(), tier: tier)) == said)
         }
-        // No chat in Kore: no. (Any mode runs it: the owner, 2026-12-08.)
         #expect(refusal(chat.arsenalAnswer("r-ask", [], deny: false, allow: true, by: nil, tier: .device)) == "Only a chat in Kore runs a command Auto asks about.")
         #expect(chat.approvals.pending.map(\.id) == ["r-ask"] && backend.answered.isEmpty)
 
-        // A forced removal of the working folder, above it, a home folder or a system path: never, at any tier.
         for critical in ["rm -rf ~", "sudo rm -rf /usr", "rm -rf \(Self.folder.path)", "rm -rf /tmp"] {
             let card = try Self.card(critical)
             let other = await target(card, backend)
@@ -123,7 +114,6 @@ struct ArsenalAutoAskTests {
             #expect(other.approvals.pending.count == 1)
             other.close()
         }
-        // A card that doesn't say its command (an older box's) isn't run.
         var bare = Approval(id: "r-bare", title: "Auto asks: …", detail: nil, body: nil, canAlwaysAllow: false, questions: [])
         bare.autoStop = true
         bare.tool = "Bash"
@@ -132,8 +122,6 @@ struct ArsenalAutoAskTests {
         #expect(backend.answered.isEmpty)
     }
 
-    /// An agent's Always allow keeps the one line, as the person's button would for it; a kind
-    /// with a `*` is the person's alone (Edge Cases FC1-1, 2026-12-08).
     @Test func alwaysAllowKeepsTheOneLineAndNeverAWildcard() async throws {
         let wide = try Self.card("sudo apt install cowsay")
         #expect(wide.canAlwaysAllow && wide.alwaysRule == "sudo apt install *")
@@ -143,7 +131,6 @@ struct ArsenalAutoAskTests {
         #expect(chat.approvals.pending.map(\.id) == ["r-ask"] && refused.answered.isEmpty && !chat.alwaysAllowed)
         chat.close()
 
-        // A kind that is the line itself (a program that runs others): the agent's, as the person's.
         let ask = try Self.card("sudo bash setup.sh")
         #expect(ask.canAlwaysAllow && ask.alwaysRule == "sudo bash setup.sh")
         let person = Backend()
@@ -159,7 +146,6 @@ struct ArsenalAutoAskTests {
         #expect(exact.alwaysAllowed == theirs.alwaysAllowed)
         let short = agent.shortID
         #expect(exact.transcriptView.entries.contains { $0.kind == .notice && $0.text.hasPrefix("Always allowed by \u{201C}") && $0.text.contains("(\(short))") })
-        // The rule the CLI keeps in the project's local settings: the card's, from the same request.
         let payload = PermissionDecision.allowRule(try #require(ask.alwaysRule)).payload(
             for: PermissionRequest(id: "r-ask", ["tool_name": "Bash", "input": ["command": "sudo bash setup.sh"]]))
         #expect(payload["updatedPermissions"]?.array?.first?["destination"]?.string == "localSettings")
@@ -167,7 +153,6 @@ struct ArsenalAutoAskTests {
         exact.close()
         theirs.close()
 
-        // An Auto-asks card with no Always (the CLI suppressed it): run once only.
         var once = ask
         once = Approval(id: "r-once", title: ask.title, detail: nil, body: nil, canAlwaysAllow: false, questions: [])
         once.autoStop = true
@@ -176,8 +161,6 @@ struct ArsenalAutoAskTests {
         let plainChat = await target(once, plainBackend)
         defer { plainChat.close() }
         #expect(refusal(plainChat.arsenalAnswer("r-once", [], deny: false, always: true, by: caller(), tier: .device)) == "This card has no Always allow: run it once.")
-        // Claude's plain Bash card: its Always keeps the CLI's own suggestions, which the card
-        // doesn't say: once only. Codex's with no proposed prefix keeps the line for this session: the agent's.
         var plain = Approval(id: "r-plain", title: "Allow Bash?", detail: nil, body: "ls", canAlwaysAllow: true, questions: [])
         plain.tool = "Bash"
         plain.command = "ls"
@@ -200,8 +183,6 @@ struct ArsenalAutoAskTests {
         #expect(plainChat.approvals.pending.map(\.id) == ["r-once", "r-prefix"])
     }
 
-    /// Codex's Auto-asks card is its reviewer's denial: Run once is its one retry, never Always,
-    /// and a critical-risk denial's card runs nothing.
     @Test func aCodexReviewDenialRunsOnceAndNeverACriticalOne() async throws {
         let chat = Chat(provider: .codex, folder: Self.folder)
         var denied = Approval(id: CodexAutoStops.idPrefix + "rv1", title: "Auto stopped: curl -sI https://example.com", detail: nil, body: nil, canAlwaysAllow: false, questions: [])

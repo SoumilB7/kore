@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A control drawn smaller than `Size.hitTarget` takes clicks across that much, and no further,
-/// and sits where it did. Clicks go in as events, as a pointer's would, to a window off screen.
 @Suite("hit targets", .serialized)
 @MainActor
 struct HitTargetTests {
@@ -14,20 +12,12 @@ struct HitTargetTests {
         var count = 0
     }
 
-    /// Clicks taken by `control` (made with the counter to bump), centred in a window of its own
-    /// off screen, of one click `dx`, `dy` from the centre. The click goes straight to the app,
-    /// press then release, with nothing posted to its queue: a posted event ends the test runner's
-    /// main run loop when it lands outside the short run meant to take it, which other suites'
-    /// clicks, running at the same time, can cause.
     private func clicks(dx: CGFloat, dy: CGFloat = 0, _ control: (Hits) -> some View) async throws -> Int {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        // No ordering animation: AppKit runs one on a thread of its own, whose stop of the main run
-        // loop can land after the run meant to take it and end the test runner's own loop, so the
-        // process exits mid-run (the target's later tests never ran; a gate saw it hang at exit).
+        // AppKit's window ordering animation stops the main run loop from its own thread and can end a test runner.
         window.animationBehavior = .none
-        // Ordered in, off every screen: controls track the mouse only in a window that's shown.
         window.orderFront(nil)
         defer { window.orderOut(nil) }
         let hits = Hits()

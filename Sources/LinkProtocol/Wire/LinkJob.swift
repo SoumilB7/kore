@@ -1,30 +1,18 @@
 import Foundation
 
-/// 0.3.10: a box linked on KoreNet does its own setup jobs, so nothing goes over SSH beside a
-/// live link (the owner's rule: SSH is for first setup, or a fallback while the link is down).
-/// Each job is named, never a command: the box builds its script itself from what it finds
-/// (`BoxMachine`), from fixed lists (`BoxAgent`, `BoxMachine.installable`), or runs its own
-/// `kore-host upgrade`. A full grant's Mac only, never a phone.
 package enum JobWire {
     package static let cap = "jobs"
     package static let ask = "host.job"
     package static let result = "host.job.result"
 
-    /// What the box may be asked to do.
     package enum Job: String, Codable, Sendable {
-        /// Find the machine (`BoxMachine.script`), read only: its output, for `BoxMachine.parse`.
         case detect
-        /// Install or update a CLI there (`BoxAgent`: `name` claude, codex or gh).
         case agent
-        /// A tool that installs without a password there (`name` in `BoxMachine.installable`).
         case tool
-        /// The git identity there (`name`, `email`).
         case git
-        /// `kore-host upgrade` there (`relogin`: Kore's tailnet signs out first): its report.
         case upgrade
     }
 
-    /// Mac → box.
     package struct Ask: Codable, Equatable, Sendable {
         package var t = JobWire.ask
         package var id: String
@@ -44,8 +32,6 @@ package enum JobWire {
         }
     }
 
-    /// Box → Mac: how it ended (`status` the script's, 0 when it went), and what it printed (the
-    /// end of it, at most `outputMax`). `refused`: the box wouldn't run it (the line why).
     package struct Result: Codable, Equatable, Sendable {
         package var t = JobWire.result
         package var id: String
@@ -66,10 +52,8 @@ package enum JobWire {
         }
     }
 
-    /// The most of a job's output that comes back.
     package static let outputMax = 64 * 1024
 
-    /// How long each job may run on the box.
     package static func limit(_ job: Job) -> Duration {
         switch job {
         case .detect, .git: .seconds(30)
@@ -78,7 +62,6 @@ package enum JobWire {
         }
     }
 
-    /// Why the ask isn't one the box runs; nil when it is.
     package static func check(_ ask: Ask) -> String? {
         func plain(_ text: String?, max: Int) -> Bool {
             guard let text else { return true }

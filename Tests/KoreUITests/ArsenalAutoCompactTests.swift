@@ -5,7 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Arsenal's auto-compact point: the wheel's points or off, set as the wheel sets them.
 extension HostOverrideTests {
 @MainActor @Suite("Arsenal sets the auto-compact point", .serialized)
 struct ArsenalAutoCompactTests {

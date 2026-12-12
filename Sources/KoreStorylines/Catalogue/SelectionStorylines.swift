@@ -1,14 +1,6 @@
 import AppKit
 import KoreUI
 
-// The transcript's one text selection (z-docs/research/transcript-selection.md): a press and a
-// drag from any text to any other, across blocks, rows and turns; ⌘C copies from the model what
-// is seen inside one text, Markdown across blocks, each message tagged by who said it when it
-// spans several. Copies go to the storylines' own pasteboard, never the owner's clipboard.
-
-/// From the middle of turn 1's paragraph into turn 2's code block: the list, the second message
-/// and turn 2's first line between are selected, both answers draw their part, and ⌘C gives
-/// Markdown: the list as written, each message under its tag, a partial code block as its lines. A third turn streaming in afterwards leaves the selection as it was.
 final class SelectAcrossTurns: ChatStoryline {
     static let first = """
         ## Plan
@@ -76,8 +68,6 @@ final class SelectAcrossTurns: ChatStoryline {
     }
 }
 
-/// A double-click takes a word, a triple-click its paragraph, and a drag after a double-click
-/// grows by whole words; Escape lets the selection go.
 final class SelectWordsAndParagraphs: ChatStoryline {
     static let reply = """
         Some **bold** words and `code` here.
@@ -98,7 +88,6 @@ final class SelectWordsAndParagraphs: ChatStoryline {
             ClickText(.answer(1, [0], at: Self.first, "words"), count: 3),
             CopySelection("Some bold words and code here."),
             DragSelect(from: .answer(1, [0], at: Self.first, "ords"), to: .answer(1, [1], at: Self.second, "aragraph"), clicks: 2),
-            // Across two paragraphs: Markdown.
             CopySelection("words and `code` here.\n\nA second paragraph"),
             Key(.escape),
             Expect("Escape to let the selection go") { try !$0.activeChat().storyTranscript.hasSelection },
@@ -106,8 +95,6 @@ final class SelectWordsAndParagraphs: ChatStoryline {
     }
 }
 
-/// A drag across a table copies it as Markdown, as written, a link as its text; its Copy, beside
-/// its top-right corner on hover and taking no room, copies tabbed rows under its header.
 final class TableCopy: ChatStoryline {
     static let reply = """
         Totals so far:
@@ -122,7 +109,6 @@ final class TableCopy: ChatStoryline {
     static let tabbed = "Name\tQty\nalpha\t3\nbeta\t12"
     static let markdown = "| Name | Qty |\n|---|--:|\n| alpha | 3 |\n| beta | 12 |"
     static let table = StoryID.Transcript.table([1])
-    /// The table's height before its Copy shows: the same after (it takes no room).
     nonisolated(unsafe) static var resting: CGFloat = 0
 
     override class var tags: Set<Tag> { [.chat] }
@@ -144,7 +130,6 @@ final class TableCopy: ChatStoryline {
             Expect("Copy beside the table's top-right corner, outside it, the table no taller") { _ in
                 guard let table = StoryRegistry.entry(Self.table.raw)?.frame, let copy = StoryRegistry.entry(Self.table.part(.copy).raw)?.frame
                 else { return false }
-                // Frames are the window's, y up: the table's top is its maxY.
                 return abs(table.height - Self.resting) < 0.5 && copy.minX >= table.maxX - 0.5 && copy.minX < table.maxX + 4
                     && abs(copy.maxY - table.maxY) < 0.5
             },
@@ -154,17 +139,14 @@ final class TableCopy: ChatStoryline {
             Expect("Copy to take the whole table as tabbed rows, the link as its text", found: { _ in StoryTranscript.copied }) { _ in
                 StoryTranscript.copied == Self.tabbed
             },
-            // With Copy showing, the last row's text still selects.
             DragSelect(from: .answer(1, [1, 2, 0], at: "beta", "beta"), to: .answer(1, [1, 2, 1], at: "12", "12").shifted(2)),
             CopySelection("| Name | Qty |\n|---|---|\n| beta | 12 |"),
-            // One cell, its link: the visible text.
             ClickText(.answer(1, [1, 2, 0], at: "beta", "beta"), count: 2),
             CopySelection("beta"),
         ]
     }
 }
 
-/// A click puts the start down; a ⇧-click in the next turn selects everything between.
 final class ShiftClickExtends: ChatStoryline {
     static let first = "The first answer has a sentence to start in."
     static let second = "The second answer has one to end in."
@@ -183,9 +165,6 @@ final class ShiftClickExtends: ChatStoryline {
     }
 }
 
-/// A resumed chat shows only its last ten turns: ⌘A takes those, as tagged messages and answers, without
-/// laying out the texts it covers (a text selected whole fills its frame); once scrolling up has
-/// loaded the earlier turns it takes them all. A selection kept while its rows scroll away and back comes back.
 final class SelectAllLongChat: ChatStoryline {
     static let turns = 13
     static func answer(_ n: Int) -> String { "Answer \(n): a paragraph with **bold** and `code`.\n\n- point one of \(n)\n- point two of \(n)" }
@@ -219,7 +198,6 @@ final class SelectAllLongChat: ChatStoryline {
                 try story.activeChat().storyTranscript.selectionWork.laidOut == Remember.value(story, "work before ⌘A")
             },
             CopySelection(agent: { Self.whole((Self.turns - 9)...Self.turns, $0) }),
-            // Up near the top, the earlier turns go in above by themselves.
             Scroll(.answer(turn: Self.turns), to: .top),
             Expect("the earlier turns loaded") { story in try story.activeChat().storyTranscript.isBuilt(try Spot.answer(1).entry(story)) },
             ClickText(.answer(1, [0], at: Self.paragraph(1), "paragraph")),
@@ -242,7 +220,6 @@ final class SelectAllLongChat: ChatStoryline {
     }
 }
 
-/// Past turns loaded as a resumed session's history.
 struct ReplayTurns: Step {
     let turns: [(message: String, answer: String)]
     init(_ turns: [(String, String)]) { self.turns = turns.map { (message: $0.0, answer: $0.1) } }
@@ -258,9 +235,6 @@ struct ReplayTurns: Step {
     }
 }
 
-/// A turn whose steps fold into "Worked for…": a selection across it copies the turn's answer
-/// and earlier write-ups, without the folded commands. A clicked command box closes at a press
-/// elsewhere, so a drag across it copies its header, not its lines.
 final class SelectAcrossTools: ChatStoryline {
     static let before = "Let me look at the folder."
     static let after = "There are two files."
@@ -284,7 +258,6 @@ final class SelectAcrossTools: ChatStoryline {
             Press(.fold(turn: 1)),
             Press(Locator.tool("Bash").action(.toggle)),
             WaitForElement(Locator.tool("Bash").action(.open)),
-            // A press elsewhere (the drag's start) closes the box: the copy leaves its lines out.
             DragSelect(from: .firstAnswer(1, [0], at: Self.before, "the folder"), to: .lastAnswer(1, [0], at: Self.after, " files")),
             ExpectElement(Locator.tool("Bash").action(.open), .absent),
             CopySelection("the folder.\n\nBash ls\n\nThere are two"),
@@ -292,10 +265,6 @@ final class SelectAcrossTools: ChatStoryline {
     }
 }
 
-/// Presses that aren't the transcript's text: a drag from the composer selects nothing; a click
-/// on a link is the link's; a click away from text lets the selection go. (A pinned message is
-/// left alone the same way, by its reported frame; in-process scrolls don't pin one reliably, so
-/// it isn't driven here.)
 final class PressesOutsideText: ChatStoryline {
     static func long(_ n: Int, lines: Int = 25) -> String {
         (1...lines).map { "Line \($0) of answer \(n), long enough to wrap in a narrow column and fill the transcript." }.joined(separator: "\n\n")
@@ -321,21 +290,17 @@ final class PressesOutsideText: ChatStoryline {
     }
 }
 
-/// Links in an answer: a file's opens it in a Kore tab (an HTML page in the web renderer) and
-/// the system gets nothing; a web link is the system's (noted, never opened, under storylines).
 final class ChatFileLink: ChatStoryline {
     static let page = "site/index.html"
     static let shown = "Open the page or the docs."
     static let docs = "https://example.com/docs"
 
-    /// The links noted before the click: a run's earlier storylines noted theirs.
     @MainActor private static var notedBefore = 0
     override class var tags: Set<Tag> { [.chat] }
 
     override func steps() -> [any Step] {
         [
             WriteFiles([(Self.page, "<!doctype html><title>Page</title><p>Hello from the page.</p>")]),
-            // The link names the run's own folder, so the script is made once it's known.
             UseFolderScript { folder in
                 let file = folder.appendingPathComponent(Self.page).absoluteString
                 return CLIScript(turns: [CLIScript.reply("Open [the page](\(file)) or [the docs](\(Self.docs)).")])
@@ -364,11 +329,6 @@ final class ChatFileLink: ChatStoryline {
     }
 }
 
-/// A bullet whose second line, after a line break, is a long file path in inline code, at 110%
-/// zoom (Menlo at 13.2 pt, which once wrapped the selection's copy of it): a drag over that line and past its end, a
-/// double- and a triple-click on it, and a drag across both lines highlight their glyphs and
-/// nothing under them, in a wide window and a narrow one, and copy what they cover: one point's
-/// text, with no bullet.
 final class SelectCodeLineInBullet: ChatStoryline {
     static let path = "file:///Users/soumil/Code/Projects/kore/z-docs/design/chat-handoff.html"
     static let reply = "- The design doc is here: [chat-handoff.html](\(path))  \n  `\(path)`"
@@ -421,10 +381,6 @@ final class SelectCodeLineInBullet: ChatStoryline {
     }
 }
 
-/// The owner's case: a numbered point that starts in bold, with an install command in inline
-/// code. A drag across just the command copies the bare command (no "1.", no backticks, no bold,
-/// nothing before it); a triple-click takes the point's text with no number; a drag from it into
-/// the next point copies numbered Markdown lines.
 final class SelectCodeInNumberedPoint: ChatStoryline {
     static let command = "curl -fsSL https://example.com/install.sh | bash"
     static let reply = "1. **Install the CLI**: run `\(command)` once.\n2. Then sign in."
@@ -448,7 +404,6 @@ final class SelectCodeInNumberedPoint: ChatStoryline {
     }
 }
 
-/// Gives the window's content a new width, its height kept.
 struct SizeWindow: Step {
     let width: CGFloat
     var label: String { "Size the window \(Int(width)) pt wide" }
@@ -459,7 +414,6 @@ struct SizeWindow: Step {
     }
 }
 
-/// Sets the scripted CLI's script from the storyline's folder (a reply that names a file in it).
 struct UseFolderScript: Step {
     let make: @MainActor (URL) -> CLIScript
     var label: String { "Use a script for the folder" }
@@ -469,10 +423,6 @@ struct UseFolderScript: Step {
     }
 }
 
-// MARK: Places and steps
-
-/// A place in a text of the active chat: which row, which of its texts, and the offset of
-/// `word` in what the text shows.
 struct Spot: CustomStringConvertible {
     enum Row { case answer(Int), firstAnswer(Int), message(Int), tool(String) }
     let row: Row
@@ -482,9 +432,7 @@ struct Spot: CustomStringConvertible {
     static func answer(_ turn: Int, _ path: [Int] = [0], at shown: String = "", _ word: String = "") -> Spot {
         Spot(row: .answer(turn), path: path, offset: utf16(shown, word))
     }
-    /// The turn's last answer (after its work).
     static func lastAnswer(_ turn: Int, _ path: [Int], at shown: String, _ word: String) -> Spot { answer(turn, path, at: shown, word) }
-    /// The turn's first answer (before its work).
     static func firstAnswer(_ turn: Int, _ path: [Int], at shown: String, _ word: String) -> Spot {
         Spot(row: .firstAnswer(turn), path: path, offset: utf16(shown, word))
     }
@@ -500,7 +448,6 @@ struct Spot: CustomStringConvertible {
 
     var description: String { "\(row)\(path)@\(offset)" }
 
-    /// The same text, `by` UTF-16 units on.
     func shifted(_ by: Int) -> Spot { Spot(row: row, path: path, offset: offset + by) }
 
     @MainActor func entry(_ story: StoryContext) throws -> UUID { try entry(story: story) }
@@ -526,8 +473,6 @@ struct Spot: CustomStringConvertible {
         }
     }
 
-    /// Its point in window coordinates, its row brought into view first, and then the text
-    /// itself (a long row can hold it out of sight).
     @MainActor func point(_ story: StoryContext) async throws -> (NSWindow, CGPoint) {
         let id = try entry(story: story)
         let t = try story.activeChat().storyTranscript
@@ -541,7 +486,6 @@ struct Spot: CustomStringConvertible {
             throw StoryFailure.expectation("\(self) laid out: built \(t.isBuilt(id)), texts \(t.selectableTexts(id))")
         }
         if !Spot.visible(first, story), let content = story.window?.contentView {
-            // The timeline's own scroll to the row first: it stops following the end.
             t.show(id)
             try await Spot.holdStill(story)
             if let now = t.textPoint(id, path, offset: offset), !Spot.visible(now, story) {
@@ -564,14 +508,12 @@ struct Spot: CustomStringConvertible {
         return (window, p)
     }
 
-    /// On screen: below the title bar and above the composer.
     @MainActor static func visible(_ p: CGPoint, _ story: StoryContext) -> Bool {
         guard let content = story.window?.contentView else { return false }
         let composerTop = StoryElement(StoryID.Composer.field)?.frame.map { $0.maxY + 24 } ?? content.bounds.height * 0.2
         return p.y > composerTop && p.y < content.bounds.height - 60 && p.x > 0 && p.x < content.bounds.width
     }
 
-    /// The timeline glides for a moment after a send or a reveal: waits until rows hold still.
     @MainActor static func holdStill(_ story: StoryContext) async throws {
         var last: (CGFloat?, ContinuousClock.Instant) = (nil, .now)
         try await story.until("the transcript to hold still", timeout: .seconds(6)) {
@@ -582,12 +524,10 @@ struct Spot: CustomStringConvertible {
     }
 }
 
-/// A press at one place and a drag to another (a double-click press first with `clicks: 2`).
 struct DragSelect: Step {
     let from: Spot
     let to: Spot
     var clicks = 1
-    /// Where the drag ends past `to` (window points, y up): off the line's end, say.
     var past = CGVector.zero
     var label: String { "Drag-select from \(from) to \(to)" + (past == .zero ? "" : " and \(Int(past.dx)), \(Int(past.dy)) pt on") }
 
@@ -602,7 +542,6 @@ struct DragSelect: Step {
     }
 }
 
-/// A click (or several) on a place, maybe with ⇧.
 struct ClickText: Step {
     let spot: Spot
     var count = 1
@@ -620,7 +559,6 @@ struct ClickText: Step {
     }
 }
 
-/// A click in the row's margin, left of a text: on the transcript, away from text.
 struct ClickBeside: Step {
     let spot: Spot
     init(_ spot: Spot) { self.spot = spot }
@@ -632,7 +570,6 @@ struct ClickBeside: Step {
     }
 }
 
-/// A drag from an element's middle, up over the transcript.
 struct DragFromElement: Step {
     let element: Locator
     let up: CGFloat
@@ -650,9 +587,7 @@ struct DragFromElement: Step {
     }
 }
 
-/// ⌘C, then what it left on the storylines' pasteboard.
 struct CopySelection: Step {
-    /// What it copies, given the agent's name (the tag on its messages).
     let text: (String) -> String
     init(_ expected: String) { text = { _ in expected } }
     init(agent text: @escaping (String) -> String) { self.text = text }
@@ -673,7 +608,6 @@ struct CopySelection: Step {
     }
 }
 
-/// Keeps a number for a later step to compare with.
 struct Remember: Step {
     let name: String
     let value: @MainActor (StoryContext) throws -> Int
@@ -690,8 +624,6 @@ struct Remember: Step {
     @MainActor static func value(_ story: StoryContext, _ name: String) -> Int? { story.stash(Values.self) { Values() }.values[name] }
 }
 
-/// Scrolling the active chat with all of it selected, measured as `NavCost` measures it: a text
-/// selected whole costs its row nothing, so the numbers should match an unselected scroll.
 struct MeasureSelectedScroll: Step {
     var label: String { "Measure scrolling with the whole chat selected" }
     var timeout: Duration? { .seconds(120) }
@@ -719,8 +651,6 @@ struct MeasureSelectedScroll: Step {
     }
 }
 
-/// A drag from a place up past the transcript's top, held there a moment: the transcript
-/// scrolls up under it and the selection grows into the rows that come into view.
 struct DragPastTop: Step {
     let from: Spot
     var label: String { "Drag from \(from) up past the top and hold" }
@@ -730,8 +660,6 @@ struct DragPastTop: Step {
         let t = try story.activeChat().storyTranscript
         let before = t.selectionAnchorY
         guard let content = window.contentView else { return }
-        // Autoscroll is timer-driven; a fixed 400 ms assumes enough frames under load.
-        // Keep the pointer held until both observable effects arrive, with a bounded deadline.
         await story.input.drag(from: a, to: CGPoint(x: a.x, y: content.bounds.height - 8), in: window, hold: .seconds(2), until: {
             guard let after = t.selectionAnchorY, let before else { return false }
             return abs(after - before) > 100 && t.hasSelection
@@ -746,8 +674,6 @@ struct DragPastTop: Step {
     }
 }
 
-/// A bare URL in a reply is a link like a markdown one: drawn as a link, and a click opens it
-/// (noted, not opened, under storylines). Its trailing full stop stays text.
 final class BareLinkOpens: ChatStoryline {
     static let reply = "Fix PR (needs approval and merge): https://example.com/pull/5768."
 

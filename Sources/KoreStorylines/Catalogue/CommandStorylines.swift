@@ -3,14 +3,10 @@ import KoreCore
 import KoreUI
 import src
 
-/// A command the chat leaves running in the background: the Agents button counts it (">_ 1",
-/// with no agents to show), the map opens on the chat's own BACKGROUND, and its Stop asks first
-/// (Cancel leaves it running); Stop goes to the CLI, and the row ends stopped.
 final class BackgroundCommandStopped: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     static let id = "dev"
 
-    /// Claude names it; Codex has only the command.
     static func script(title: String) -> CLIScript {
         let command = ActiveCommand(
             id: id, kind: .shell, title: title, command: "npm run dev -- --port 5173", folder: "/tmp", startedAt: Date(), owner: .main,
@@ -53,8 +49,6 @@ final class BackgroundCommandStopped: ChatStoryline {
     static func found(_ story: StoryContext) -> String? { (try? story.activeChat().storyBackground)?.joined(separator: " | ") }
 }
 
-/// A command that outlives the agent that started it: the agent ends, the command doesn't, and
-/// the one line at the tree's foot says so; it opens the Still running pane with that row.
 final class CommandOutlivesItsAgent: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
 
@@ -87,9 +81,6 @@ final class CommandOutlivesItsAgent: ChatStoryline {
     }
 }
 
-/// A chat read back after Kore restarted: its history's commands, rebuilt by each CLI's own
-/// translator, are all finished (one with no recorded end reads "ended"), so nothing is live:
-/// no Agents button, no mark, no foot line.
 final class ReplayedCommandsEnded: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     static let folder = URL(fileURLWithPath: "/tmp")
@@ -98,7 +89,6 @@ final class ReplayedCommandsEnded: ChatStoryline {
 
     static var codexScript: CLIScript { CLIScript(start: [.controls(), .event(.replayed(codexHistory()))]) }
 
-    /// Two background commands: one finished as its notification says, one with no end recorded.
     static func claudeHistory() -> [ChatEvent] {
         let lines = [
             #"{"type":"user","uuid":"u1","timestamp":"2026-10-21T10:00:00.000Z","message":{"role":"user","content":"Start them."}}"#,
@@ -111,7 +101,6 @@ final class ReplayedCommandsEnded: ChatStoryline {
         return ClaudeTranslator(folder: folder, sessionId: "replayed").replay(messages)
     }
 
-    /// A turn whose command ran on after it, as a thread records it once ended.
     static func codexHistory() -> [ChatEvent] {
         let turn =
             #"{"id":"t1","status":"completed","startedAt":1792874894,"durationMs":2000,"items":[{"type":"userMessage","id":"u","content":[{"type":"text","text":"Start it"}]},{"type":"commandExecution","id":"long","command":"/bin/zsh -lc 'sleep 7; echo finished'","cwd":"/tmp","status":"completed","processId":"2","exitCode":0,"durationMs":6933}]}"#
@@ -132,8 +121,6 @@ final class ReplayedCommandsEnded: ChatStoryline {
     }
 }
 
-/// The account changes while a command the chat left runs (a dev server): the CLI isn't started
-/// again under it, so it keeps running; once it ends, the CLI starts again as the new account.
 final class AccountChangeWaitsForCommands: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
 

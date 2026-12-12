@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Which Mac runs a copy the phone asks for, and the ends it names. */
 class ChatCopyTest {
     private val mac = Dev("m", "MacBook", true, emptyList())
     private val other = Dev("m2", "Studio", true, emptyList())
@@ -25,7 +24,6 @@ class ChatCopyTest {
     @Test fun boxToBoxGoesThroughTheirMac() {
         assertEquals(Route.Via("m"), ChatCopy.route(box, box2))
         assertEquals(Route.Via("m"), ChatCopy.route(box, box))
-        // Told of by different Macs: the source's, and that Mac says if it doesn't know the other.
         assertEquals(Route.Via("m"), ChatCopy.route(box, strange))
     }
 
@@ -51,7 +49,6 @@ class ChatCopyTest {
         assertEquals("Copied “Repos” to kore", line(true))
         for (code in listOf("offline", "expired", "busy")) assertEquals("Not copied · MacBook is out of reach", line(false, code))
         assertEquals("No word from MacBook · look there before copying again", line(false, "timeout"))
-        // The Mac's own words, as it says them.
         assertEquals("Can't reach mybox · nothing changed", line(false, "busy", "Can't reach mybox · nothing changed"))
         assertEquals("Lost mybox partway · nothing changed", line(false, "busy", "Lost mybox partway · nothing changed"))
         assertEquals("That's no longer there.", line(false, "gone.window"))

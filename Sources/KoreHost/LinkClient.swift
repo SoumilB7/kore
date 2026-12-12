@@ -3,31 +3,23 @@ import KoreTrust
 import LinkProtocol
 import src
 
-/// One client of the box: on the box's socket (`attach`), the challenge and a hello proven with
-/// its grant's secret; over KoreNet (`HostNet`), a device whose identity proof already held. Then
-/// the snapshot, followed transcripts and commands. Nothing of it runs between messages.
 @MainActor
 final class LinkClient {
     private let socket: any LinkWire
     unowned let host: HostDaemon
     private let nonce = LinkProof.random(32)
     private(set) var grant: Grant?
-    /// Phase 18: the device as its record says now (a KoreNet session's), and its proof.
     private(set) var device: DeviceRecord?
-    /// An upgraded grant's control as its device's record last read it.
     private var upgraded: GrantControl?
     private(set) var peer: VerifiedPeer?
-    /// How it came: KoreNet over the tailnet, or SSH (`attach`, either link).
     let route: Binding.Route
     private(set) var proven = false
-    private var rev = 0
-    /// Followed chats: the window (entries from the end) and the transcript's revision.
+    private(set) var sentRev = 0
+    private var helloAt: LinkMessage.Cursor?
     private var following: [String: (last: Int, txRev: Int)] = [:]
     private var helloWait: DispatchWorkItem?
-    /// Chats whose events this full grant follows (link 1.5), and its uploads.
     private var streaming: Set<String> = []
     private var uploads = LinkUploads()
-    /// Catch-ups still to send, a part at a time as the socket drains (a log can be megabytes).
     private var catchUps: [CatchUp] = []
 
     private struct CatchUp {
@@ -35,42 +27,28 @@ final class LinkClient {
         var log: String
         var reset: Bool
         var items: ArraySlice<StreamItem>
-        /// Its start is still being read off the main thread: live items wait behind it.
         var loading = false
-        /// A follow's: its last frame says the client is live from there (`ChatEvents.live`).
         var follow = false
     }
-    /// The explorer's open folders, watched for this client (`fs.watch`).
     private var watches: FolderWatches?
-    /// The search running for this client, stopped by the next or by the link ending.
     private var searching: SearchRun?
-    /// Running `fs.copy`s by their command's id (`fs.cancel` stops one).
     private var copies: [String: CopyRun] = [:]
-    /// Folder Info counts under way (`fs.usage`), by command id.
     private var usages: [String: UsageRun] = [:]
-    /// `sync.watch`es, by folder; they end with the link.
     private var syncs: [String: SyncWatch] = [:]
-    /// 1.12 `presence`: whether the client's user is looking at it, and at which chat. Off screen,
-    /// it's sent attention only; what it missed comes as a snapshot (and its followed chats' pages)
-    /// once it's back. A client that never says is on screen.
     private(set) var onScreen = true
     private(set) var lookingAt: String?
-    /// 0.3.13: the hash of the CLIs the client said in its hello it holds (`Client.clisHash`).
     private var clisHeld: String?
-    /// 0.3.13: the "/" lists the client holds by hash: those its hello named, and each sent since.
-    /// Nil: a client that named none (an older one), sent every meta with its list as before.
     private var listsHeld: Set<String>?
+    private(set) var shownTabs: [String: String] = [:]
+    private(set) var shownAt = 0
     private var missed = false
-    /// Phase 18: a phone's raises on this session (over its binding B), made at its first ask.
+    private var owedTx: [String: OwedTx] = [:]
     private var raises: LinkRaiseGate?
-
-    /// A phone at a box no owner Mac has vouched for lately (`HostDevices.stale`): it only reads,
-    /// and its one raise is removing a lost Mac (N3-1). Set at the welcome; a change ends the link
-    /// with `stale`, and the phone dials back to the other welcome. Nil before the welcome.
-    private var stale: Bool?
-
-    /// Why a stale box's phone only reads, on what it's refused.
-    static let staleLine = "This box hasn't heard from your Mac for 3 days, so it only shows chats until it does."
+    private(set) var caps: Set<String> = []
+    private(set) var proto: LinkVersion?
+    private(set) var clientInfo: (name: String, build: String)?
+    private var sentControl: GrantControl?
+    private var raiseRevs: [Data: (chatId: String, rev: Int)] = [:]
 
     init(socket: any LinkWire, host: HostDaemon) {
         self.socket = socket
@@ -78,7 +56,6 @@ final class LinkClient {
         route = .ssh
     }
 
-    /// A KoreNet session's device: proven before the link starts.
     init(wire: any LinkWire, host: HostDaemon, device: DeviceRecord, peer: VerifiedPeer, route: Binding.Route) {
         socket = wire
         self.host = host
@@ -87,54 +64,34 @@ final class LinkClient {
         self.route = route
     }
 
-    // MARK: Who
-
-    /// The device this link counts as: its session's, or the one its grant's Mac enrolled as.
     var deviceId: UUID? { device?.id ?? grant?.device }
 
-    /// Who holds what this link does (a chat's owner, a shell, a call's answer): the device's id,
-    /// else the grant's name.
     var holder: String? { deviceId.map { $0.uuidString.lowercased() } ?? grant?.name }
 
-    /// Answers kept per device (a resend over another route reads the same one), per grant
-    /// before a Mac has enrolled.
     var callKey: String? {
         if let deviceId { return "device|" + deviceId.uuidString.lowercased() }
         return grant.map { "grant|" + $0.name }
     }
 
-    /// The mark on the rows its calls send (`StreamItem.by`), which it skips live: the grant's
-    /// name on the SSH link a 1.x Mac reads, the device's id over KoreNet.
     var rowMark: String? { device != nil ? holder : grant?.name }
 
-    /// What it may do, as last read.
     var control: GrantControl? {
-        if let device { return GrantControl(device.allowed).map { Self.clamped($0, device, stale: stale == true) } }
+        if let device { return GrantControl(device.allowed).map { Self.clamped($0, device) } }
         return grant?.control
     }
 
-    /// What a record's abilities come to here: a Mac that isn't an owner never runs (LS3-10: no
-    /// terminals, updates, jobs or Full access; it reads and asks), and a stale box's phone only
-    /// reads.
-    static func clamped(_ control: GrantControl, _ record: DeviceRecord, stale: Bool) -> GrantControl {
+    static func clamped(_ control: GrantControl, _ record: DeviceRecord) -> GrantControl {
         var control = control
         if record.kind == .mac, !record.owner { control = min(control, .act) }
-        if stale { control = min(control, .watch) }
         return control
     }
 
-    /// A Mac with full control: it may put the box's chats in Full access (owner, 2026-11-22).
-    /// A phone never does, whatever its grant.
     var mayFullAccess: Bool { control == .full && device?.kind != .phone }
 
-    /// A phone: whatever its grant, never a box's terminal, pipe, raw chat call, update or jobs
-    /// (KoreNet's hardening, owner 0.3.10b: one device's compromise mustn't reach the others').
     var isPhone: Bool { device?.kind == .phone }
 
-    /// An owner Mac proven over KoreNet: may set the box's devices.
     var ownerMac: Bool { peer != nil && device?.kind == .mac && device?.owner == true }
 
-    /// The journal's names for it.
     var said: KeyValuePairs<String, String?> {
         ["device": deviceId.map { $0.uuidString.lowercased() }, "grant": grant?.name, "route": device != nil ? route.rawValue : nil]
     }
@@ -150,12 +107,12 @@ final class LinkClient {
             proven = true
             clisHeld = (socket as? NetLinkWire)?.clisHash
             listsHeld = (socket as? NetLinkWire)?.commandLists.map(Set.init)
-            host.replace(self)
+            caps = Set((socket as? NetLinkWire)?.linkCaps ?? [])
+            if host.offersDeflate, (socket as? NetLinkWire)?.linkCaps.contains(LinkZip.cap) == true { zipOut = true }
+            standby = host.offersStandby && (socket as? NetLinkWire)?.linkCaps.contains(LinkStandby.hint) == true
+            if !standby { host.replace(self) }
             HostJournal.audit("connect", ["device": device.id.uuidString.lowercased(), "name": device.name, "route": route.rawValue, "control": control?.rawValue])
             if let wire = socket as? NetLinkWire, wire.resumed, wire.awaitingCursors {
-                // A resume: its cursors come first, then the welcome answers them. A client
-                // with none sends something else first; at most a second goes by. Until then
-                // nothing goes ahead of the welcome (`held`).
                 held = []
                 wire.cursorsSettled = { [weak self] in self?.welcomed() }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak wire] in
@@ -172,7 +129,6 @@ final class LinkClient {
             return
         }
         send(.challenge(nonce: nonce))
-        // A client that hasn't proven itself in 10 s is closed: the one wait while it connects.
         let wait = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard self?.proven == false else { return }
@@ -184,14 +140,30 @@ final class LinkClient {
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: wait)
     }
 
-    func send(_ message: LinkMessage) {
-        guard held == nil else { return hold(.message(message)) }
-        socket.send(message)
+    let linkBytes = LinkBytes()
+    private(set) var zipOut = false
+
+    private(set) var standby = false
+    var retired = false
+    var routes: Bool { !standby && !retired }
+
+    @discardableResult
+    private func put(_ payload: Data) -> Bool {
+        let out = zipOut ? LinkZip.pack(payload) : payload
+        linkBytes.sent(payload, wire: out.count)
+        return socket.send(out)
     }
 
-    /// What's sent to a resume before its welcome: it can't place anything ahead of it, so it
-    /// waits and goes after it. A state change (`delta`) is dropped: the welcome's snapshot is
-    /// newer. Its leaving goes at once.
+    private func put(_ message: LinkMessage) {
+        guard let data = try? message.encoded() else { return }
+        put(data)
+    }
+
+    func send(_ message: LinkMessage) {
+        guard held == nil else { return hold(.message(message)) }
+        put(message)
+    }
+
     private var held: [Held]?
     private enum Held {
         case message(LinkMessage)
@@ -201,7 +173,7 @@ final class LinkClient {
     private func hold(_ item: Held) {
         switch item {
         case .message(.bye):
-            if case .message(let message) = item { socket.send(message) }
+            if case .message(let message) = item { put(message) }
         case .message(.delta):
             break
         default:
@@ -209,7 +181,6 @@ final class LinkClient {
         }
     }
 
-    /// The device book couldn't be read: nothing is let through on a guess (LS3-6).
     private func unreadable(_ error: any Error) -> GrantControl? {
         HostJournal.note("device list unreadable", ["device": deviceId.map { $0.uuidString.lowercased() }, "grant": grant?.name, "reason": "\(error)"])
         end(.unreadable)
@@ -226,13 +197,14 @@ final class LinkClient {
 
     private func gone() {
         helloWait?.cancel()
-        for watch in syncs.values { watch.stop() }
+        for watch in syncs.values {
+            if let client = syncClient, watch.keeps, watch.resumable { host.park(watch, client: client) } else { watch.stop() }
+        }
         syncs = [:]
         watches?.stop()
         watches = nil
         searching?.cancel()
         searching = nil
-        // A copy whose asker has gone stops, its partial copy removed.
         for copy in copies.values { copy.cancel() }
         copies = [:]
         for usage in usages.values { usage.cancel() }
@@ -245,8 +217,6 @@ final class LinkClient {
         for chatId in following.keys { host.txFollowersChanged(chatId) }
     }
 
-    /// A device's finished uploads not yet sent (a full grant's aren't counted): at most
-    /// `heldMax`, each kept `heldFor`, as a Mac keeps a phone's.
     private var unsent: [String: Date] = [:]
     static let heldMax = LinkPolicy.maxBlobs * 2
     static let heldFor: TimeInterval = 600
@@ -267,18 +237,18 @@ final class LinkClient {
 
     func sendRaw(_ data: Data) {
         guard held == nil else { return hold(.raw(data)) }
-        socket.send(data)
+        put(data)
     }
 
-    /// Bytes waiting for this client: a terminal reads on only below `HostSocket.lowWater`.
     var backlog: Int { socket.backlog }
 
-    /// A chat's items, in frames; this client's own rows are marked `by` it. Live items go at once
-    /// (a part at most); a catch-up goes a part at a time, each once the socket has drained, and
-    /// live items for that chat wait behind it.
+    private(set) var roundTrip: Duration?
+    private(set) var flaky = false
+    var backlogSeen: Int?
+    var pace: LinkPace { LinkPace.of(roundTrip: roundTrip, flaky: flaky, backlog: backlogSeen ?? backlog) }
+
     func events(_ hc: HostChat, _ items: [StreamItem], reset: Bool) {
         guard reset || !items.isEmpty else { return }
-        // A follow's catch-up given way to a reset still ends with its mark.
         let follow = reset && catchUps.contains { $0.chatId == hc.id && !$0.loading && $0.follow }
         if reset { catchUps.removeAll { $0.chatId == hc.id && !$0.loading } }
         if let at = catchUps.firstIndex(where: { $0.chatId == hc.id }) {
@@ -290,13 +260,11 @@ final class LinkClient {
         sendCatchUps()
     }
 
-    /// A follow's catch-up is being read: live items for the chat wait until it's in.
     func catchUpStarts(_ chatId: String, log: String) {
         catchUps.removeAll { $0.chatId == chatId }
         catchUps.append(CatchUp(chatId: chatId, log: log, reset: false, items: [], loading: true, follow: true))
     }
 
-    /// The catch-up read: it goes first, then what came live meanwhile that it doesn't hold.
     func catchUpRead(_ hc: HostChat, _ items: [StreamItem], reset: Bool) {
         guard let at = catchUps.firstIndex(where: { $0.chatId == hc.id && $0.loading }) else { return events(hc, items, reset: reset) }
         let last = items.last?.s ?? Int.min
@@ -307,8 +275,6 @@ final class LinkClient {
         sendCatchUps()
     }
 
-    /// Sends waiting catch-ups a frame at a time, while the socket's queue is short: each frame
-    /// filled to `StreamWire.frameBudget` by its items' real sizes.
     private func sendCatchUps() {
         while let at = catchUps.firstIndex(where: { !$0.loading }), socket.backlog < HostSocket.lowWater {
             var next = catchUps.remove(at: at)
@@ -321,7 +287,7 @@ final class LinkClient {
                 size += data.count + 1
                 next.items = next.items.dropFirst()
             }
-            socket.send(StreamWire.frame(chatId: next.chatId, log: next.log, reset: next.reset, live: next.follow && next.items.isEmpty, encoded: part))
+            put(StreamWire.frame(chatId: next.chatId, log: next.log, reset: next.reset, live: next.follow && next.items.isEmpty, encoded: part))
             if !next.items.isEmpty {
                 next.reset = false
                 catchUps.insert(next, at: at)
@@ -329,10 +295,6 @@ final class LinkClient {
         }
     }
 
-    /// What the link may do as its grant's file or its device's record says now (read on every
-    /// command), within its kind's cap whoever issued the record (a box only reads, a phone reads
-    /// and asks): a revoked or changed one ends the connection, a lowered one takes effect at once.
-    /// A read that fails ends the link too (LS3-6): it says so, and the device dials again.
     func current() -> GrantControl? {
         if let device {
             let read: DeviceRecord?
@@ -341,8 +303,6 @@ final class LinkClient {
             } catch {
                 return unreadable(error)
             }
-            // Its key changed (a handover on another link, the owner's console): this link proved
-            // the old one, so it ends, said as a rekey, and the device dials again with its key.
             if let now = read, now.identityKey != device.identityKey {
                 HostJournal.audit("rekeyed", ["device": device.id.uuidString.lowercased()])
                 end(.rekeyed)
@@ -358,15 +318,8 @@ final class LinkClient {
                 end(.paused)
                 return nil
             }
-            // A phone at a box no owner Mac has vouched for lately (0.3.12) only reads; one that
-            // turned stale or vouched again since its welcome dials back to the other welcome.
-            if now.kind == .phone, let was = stale, host.devices.stale(at: host.now()) != was {
-                HostJournal.audit("stale", ["device": device.id.uuidString.lowercased(), "now": was ? "0" : "1"])
-                end(.stale)
-                return nil
-            }
             self.device = now
-            return Self.clamped(control, now, stale: stale == true)
+            return Self.clamped(control, now)
         }
         guard let grant else { return nil }
         guard let now = GrantStore(host.paths.grants).current(grant.name, secret: grant.secret, at: host.now()) else {
@@ -374,7 +327,6 @@ final class LinkClient {
             end(.auth)
             return nil
         }
-        // An upgraded grant is its device's: removing the device ends it as well.
         if let id = now.device {
             let read: DeviceRecord?
             do {
@@ -392,26 +344,23 @@ final class LinkClient {
                 return nil
             }
             self.grant = now
-            upgraded = min(Self.clamped(control, record, stale: false), now.control)
+            upgraded = min(Self.clamped(control, record), now.control)
             return upgraded
         }
         self.grant = now
         return now.control
     }
 
-    /// A command refused for what the link may do: the journal says the command's kind, never
-    /// what it carried.
     func denied(_ kind: String) {
         HostJournal.audit("denied", ["device": deviceId.map { $0.uuidString.lowercased() }, "grant": grant?.name, "kind": kind])
     }
 
-    /// A call's id alone, read off one that isn't run.
     private struct CallID: Decodable { let id: String }
 
-    /// 1.5's messages, read by their type: full grants only.
     private func stream(_ type: String, _ data: Data) {
         if type == DevicesWire.set { return host.devicesSet(data, from: self) }
         if type == RekeyWire.ask { return host.deviceRekey(data, from: self) }
+        if type == Reallow.ask { return host.devicesReallow(data, from: self) }
         if type == ServiceWire.answer { return host.serviceAnswered(data, from: self) }
         if type == NetSwitchWire.set { return host.netSet(data, from: self) }
         if type == UsageWire.since { return host.usageSince(data, from: self) }
@@ -424,7 +373,6 @@ final class LinkClient {
         guard control == .full, !(isPhone && type == "chat.call") else {
             denied(type)
             if type == "chat.call" {
-                // Answered by the call's own id, as any refusal is: a caller waits on it.
                 let id = (try? JSONDecoder().decode(CallID.self, from: data))?.id ?? ""
                 sendRaw(StreamWire.encode(ChatCallResult(id: id, ok: false, code: .deniedControl, message: "Driving a chat needs a grant with full control.")))
             }
@@ -448,9 +396,24 @@ final class LinkClient {
         }
     }
 
-    // MARK: In
-
-    private func received(_ data: Data) {
+    private func received(_ frame: Data) {
+        guard let data = try? LinkZip.unpack(frame, max: LinkFrame.inboundMax) else { return end(.invalid) }
+        linkBytes.received(data, wire: frame.count)
+        let type = proven ? LinkBytes.type(data) : ""
+        if type == LinkZip.capsType {
+            if LinkZip.saysCaps(data), host.offersDeflate { zipOut = true }
+            return
+        }
+        if type == LinkStandby.takeType {
+            standby = false
+            host.took(self)
+            return
+        }
+        if type == LinkPace.type {
+            guard let said = LinkPace.read(data) else { return }
+            (roundTrip, flaky) = (said.roundTrip, said.flaky)
+            return
+        }
         guard let message = try? LinkMessage.decode(data) else { return end(.invalid) }
         guard proven else { return hello(message) }
         if let control, control != .full, let holder {
@@ -463,7 +426,6 @@ final class LinkClient {
                 return end(.rateLimited)
             }
         }
-        // Phase 18: a phone's raises, read before the link's own messages.
         if device != nil, let incoming = LinkRaiseWire.incoming(data) { return raise(incoming) }
         switch message {
         case .bye:
@@ -477,8 +439,6 @@ final class LinkClient {
             following[chatId] = (min(max(last ?? 60, 1), 2000), 0)
             hc.txFollowed = true
             page(hc, last: nil)
-            // A session the box never logged (opened before it read history in, or run in a
-            // terminal here): its history is read in, and the page sent again once it is.
             host.readInPast(hc, watch: control != .act && control != .full)
         case .txMore(let chatId, let count):
             guard let hc = host.chat(chatId), let follow = following[chatId] else { return }
@@ -486,6 +446,7 @@ final class LinkClient {
             page(hc, last: nil)
         case .txClose(let chatId):
             following[chatId] = nil
+            owedTx[chatId] = nil
             host.txFollowersChanged(chatId)
         case .entryMore(let id, let chatId, let entryId, let field, let offset):
             entryMore(id: id, chatId: chatId, entryId: entryId, field: field, offset: offset)
@@ -496,14 +457,12 @@ final class LinkClient {
         case .presence(let onScreen, let chatId):
             presence(onScreen, chatId: chatId)
         case .logsChunk:
-            // A box never asks a phone for its log (0.3.12): it goes to the phone's Mac only.
             break
         case .unknown(let type) where BoxAsk.types.contains(type):
             boxAsk(type, data)
         case .unknown(let type):
             stream(type, data)
         case .blobPutBegin(let uploadId, let name, let mime, let size, let sha256):
-            // A full grant, or a device that acts (a phone), within the Mac's limits for phones.
             guard let control = current() else { return }
             guard control != .watch else {
                 denied("blob.put")
@@ -532,7 +491,6 @@ final class LinkClient {
         case .blobGet(let id, let chatId, let ref, let variant, let offset):
             blobGet(id: id, chatId: chatId, ref: ref, variant: variant, offset: offset)
         case .diffGet(let id, let chatId, let turnId, let path):
-            // A turn's change to a file, as a Mac answers it (act and full grants).
             guard let control = current() else { return }
             guard control != .watch else {
                 denied("diff.get")
@@ -547,7 +505,6 @@ final class LinkClient {
         case .txEarlier(let chatId):
             earlier(chatId)
         case .historyList(let id, let windowId, let query, let archived, let offset):
-            // A folder's closed chats and its CLIs' past sessions (1.9: act and full grants).
             guard let control = current() else { return }
             guard control != .watch else {
                 denied("history.list")
@@ -559,40 +516,77 @@ final class LinkClient {
                 let page = Array(all.dropFirst(max(offset, 0)).prefix(50))
                 send(.historyPage(id: id, windowId: windowId, sessions: page, more: all.count > max(offset, 0) + page.count))
             }
-        case .cmd(let id, .control(let kind, let args)) where kind == .syncWatch || kind == .syncUnwatch:
-            send(.result(sync(kind, folder: args.folder, id: id)))
-            if kind == .syncWatch, let folder = args.folder.map(HostDaemon.standard) { syncs[folder]?.start() }
-        case .cmd(let id, .control(let kind, let args)) where [.chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy].contains(kind):
-            moves(kind, args, id: id)
-        case .cmd(let id, .control(let kind, let args)) where [.accountImport, .accountExport, .accountFingerprints].contains(kind):
-            logins(kind, args, id: id)
-        case .cmd(let id, .control(let kind, let args)) where kind.onFiles:
-            files(kind, args, id: id)
+        case .cmd(let id, .control(let kind, let args)):
+            switch kind.route {
+            case .sync(.syncWatch), .sync(.syncUnwatch):
+                if kind == .syncWatch, let watch = args.watch, !watch.isEmpty {
+                    return resumeSync(folder: args.folder, watch: watch, seen: args.seen, id: id)
+                }
+                if let client = syncClient, let folder = args.folder.map(HostDaemon.standard) { _ = host.unpark(client: client, folder: folder, id: nil) }
+                send(.result(sync(kind, folder: args.folder, id: id)))
+                if kind == .syncWatch, let folder = args.folder.map(HostDaemon.standard), let watch = syncs[folder] {
+                    watch.keeps = args.watch != nil
+                    if args.tree == true { watch.hashes = host.hashes(folder) }
+                    watch.start()
+                }
+            case .sync(.syncTree):
+                syncTree(args, id: id)
+            case .layout(let op):
+                layout(op, args, id: id)
+            case .move(let op):
+                moves(kind, op, args, id: id)
+            case .login(let op):
+                logins(kind, op, args, id: id)
+            case .files, .pipe:
+                files(kind, args, id: id)
+            case .window(.windowShown):
+                send(.result(shown(args, id: id)))
+            case .folders(.folderTrust) where !caps.contains(LinkMessage.Client.deviceIds):
+                HostJournal.note("folder trust refused", ["grant": grant?.name, "reason": "no device-ids"])
+                send(.result(.init(id: id, ok: false, code: .conflict, message: HostDaemon.trustOwnedLine)))
+            case .window(let op) where Self.layoutOps.contains(op) && host.layoutActive && !caps.contains(LayoutExport.authorityCap):
+                send(.result(.init(id: id, ok: false, code: .invalid, message: LayoutResult.updateKore)))
+            case .chat, .window, .history, .account, .folders, .arsenalStopAll, .arsenalSwitch, .macStayAwake, .authGh, .chatCopyVia:
+                general(id, .control(kind, args))
+            }
         case .cmd(let id, let command):
-            guard let control = current() else { return }
-            // A device's files are its own uploads, not yet sent and not expired (as on a Mac).
-            if control != .full, case .send(_, _, let blobs) = command, !blobs.isEmpty {
-                sweepHeld()
-                guard blobs.allSatisfy({ unsent[$0] != nil }) else {
-                    return send(.result(.init(id: id, ok: false, code: .goneBlob, message: "A file wasn't uploaded, or expired. Attach it again.")))
-                }
-            }
-            let result = host.apply(command, id: id, control: control, phone: device?.kind == .phone) { [weak self] result in self?.send(.result(result)) }
-            if var result {
-                if stale == true, result.code == .deniedControl { result.message = Self.staleLine }
-                if result.ok, case .send(_, _, let blobs) = command { for blob in blobs { unsent[blob] = nil } }
-                if result.code == .deniedControl { denied(command.type) }
-                // A folder served from now on, by whom (a phone's Open here, or the Mac's add).
-                if case .control(.folderAdd, let args) = command {
-                    HostJournal.audit("folder add", [
-                        "device": device?.id.uuidString.lowercased() ?? grant?.name, "control": control.rawValue, "path": args.path,
-                        "ok": result.ok ? "1" : "0",
-                    ])
-                }
-                send(.result(result))
-            }
+            general(id, command)
         default:
             break
+        }
+    }
+
+    private func general(_ id: String, _ command: LinkCommand) {
+        var command = command
+        guard let control = current() else { return }
+        if control != .full, case .send(let chatId, _, let blobs) = command, !blobs.isEmpty {
+            sweepHeld()
+            guard blobs.allSatisfy({ unsent[$0] != nil || host.chat(chatId)?.draftFile($0) != nil }) else {
+                return send(.result(.init(id: id, ok: false, code: .goneBlob, message: "A file wasn't uploaded, or expired. Attach it again.")))
+            }
+        }
+        var taken: [String] = []
+        if control != .full, case .control(.chatSetDraft, var args) = command, let files = args.files {
+            sweepHeld()
+            args.files = files.map { file in
+                var file = file
+                if let blob = file.blob, unsent[blob] != nil { taken.append(blob) } else { file.blob = nil }
+                return file
+            }
+            command = .control(.chatSetDraft, args)
+        }
+        let result = host.apply(command, id: id, control: control, phone: device?.kind == .phone) { [weak self] result in self?.send(.result(result)) }
+        if let result {
+            if result.ok, case .send(_, _, let blobs) = command { for blob in blobs { unsent[blob] = nil } }
+            if result.ok { for blob in taken { unsent[blob] = nil } }
+            if result.code == .deniedControl { denied(command.type) }
+            if case .control(.folderAdd, let args) = command {
+                HostJournal.audit("folder add", [
+                    "device": device?.id.uuidString.lowercased() ?? grant?.name, "control": control.rawValue, "path": args.path,
+                    "ok": result.ok ? "1" : "0",
+                ])
+            }
+            send(.result(result))
         }
     }
 
@@ -611,10 +605,12 @@ final class LinkClient {
         self.grant = grant
         clisHeld = client.clisHash
         listsHeld = client.commandLists.map(Set.init)
-        // An upgraded grant's device must still be allowed.
+        caps = Set(client.caps ?? [])
+        helloAt = client.at
+        self.proto = proto
+        clientInfo = (client.name, client.build)
+        if host.offersDeflate, caps.contains(LinkZip.cap) { zipOut = true }
         guard current() != nil else { return }
-        // The newest proven connection of a device (or grant) wins: the older one (a link that
-        // died while the Mac slept) is told it was replaced.
         host.replace(self)
         helloWait?.cancel()
         proven = true
@@ -622,48 +618,67 @@ final class LinkClient {
         welcomed()
     }
 
-    /// The link's welcome, snapshot and attention, once it's proven.
     private func welcomed() {
         let waited = held ?? []
         held = nil
         defer {
             for item in waited {
                 switch item {
-                case .message(let message): socket.send(message)
-                case .raw(let data): socket.send(data)
+                case .message(let message): put(message)
+                case .raw(let data): put(data)
                 }
             }
         }
-        // A phone at a box no owner Mac has vouched for lately only reads, and is told why.
-        let stale = isPhone && host.devices.stale(at: host.now())
-        self.stale = stale
-        if stale { HostJournal.audit("stale", ["device": deviceId.map { $0.uuidString.lowercased() }]) }
         let control = control ?? .watch
-        send(.welcome(host.welcome(control: control, stale: stale)))
-        rev += 1
-        let full = control == .full
-        // The CLIs' models go to an ask grant too (a phone picks a model), and their logins' usage;
-        // they carry no account.
-        let carried = host.linkClis
-        let clis = control >= .act && !carried.isEmpty ? carried : nil
-        // The CLIs the client already holds (its hello said their hash) aren't sent again on a
-        // reconnect (a flaky network has many). An older client, or a phone, gets them all.
-        let hash = clis.map(LinkExtras.hash)
-        let held = hash != nil && hash == clisHeld
-        send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }),
-                       extras: LinkExtras(clis: held ? nil : clis, ghSignedIn: host.ghSignedIn, clisHash: hash)))
+        send(.welcome(host.welcome(control: control)))
+        sendState(control, from: resumeFrom(control))
         send(host.attention.ledger.state(after: attentionAfter()))
         if control == .full, let node = host.netNode(enrolled: deviceId) { sendRaw(StreamWire.encode(node)) }
     }
 
-    /// A resume's attention cursor (`{"attn":{"aid":N}}`): the turn ends after it are told again,
-    /// unless it's from before this daemon started (an id past the ledger's), then all of them.
+    private func sendState(_ control: GrantControl, from: Int?) {
+        let full = control == .full
+        let carried = host.linkClis
+        let clis = control >= .act && !carried.isEmpty ? carried : nil
+        let hash = clis.map(LinkExtras.hash)
+        let held = hash != nil && hash == clisHeld
+        var extras = host.snapshotExtras(clis: held ? nil : clis)
+        extras.clisHash = hash
+        let rev = sent(host.revs.rev)
+        sentControl = control
+        if let holder { host.linkedControl[holder] = control }
+        if let from, let changes = host.revs.since(from) {
+            var metas: [ChatMeta] = []
+            var removed = changes.removed
+            for id in changes.chats.sorted() {
+                if let hc = host.chat(id) { metas.append(HostMeta.meta(hc, raise: full)) } else { removed.insert(id) }
+            }
+            HostJournal.note("caught up", ["device": holder, "from": "\(from)", "to": "\(rev)", "chats": "\(metas.count)", "removed": "\(removed.count)"])
+            return send(
+                .delta(
+                    rev: rev, windows: changes.windows ? host.windows : nil, chats: metas.isEmpty ? nil : named(metas),
+                    removed: removed.isEmpty ? nil : removed.sorted(), extras: changes.extras ? extras : nil, since: from))
+        }
+        send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }), extras: extras))
+    }
+
+    private func resumeFrom(_ control: GrantControl) -> Int? {
+        let from: Int?
+        if let at = helloAt ?? (socket as? NetLinkWire)?.linkAt {
+            from = at.epoch == host.epoch ? at.rev : nil
+        } else if let wire = socket as? NetLinkWire, wire.resumed {
+            from = LinkResume.rev(wire.cursors)
+        } else {
+            from = nil
+        }
+        guard let from, let holder, host.linkedControl[holder] == control else { return nil }
+        return from
+    }
+
     private func attentionAfter() -> Int {
         guard let wire = socket as? NetLinkWire, let aid = LinkResume.aid(wire.cursors), aid <= host.attention.ledger.aid else { return 0 }
         return aid
     }
-
-    // MARK: Raises (phase 18)
 
     private func gate() -> LinkRaiseGate? {
         if let raises { return raises }
@@ -673,16 +688,20 @@ final class LinkClient {
         return made
     }
 
-    /// `raise.chal`, `raise` and `raise.key` from a phone: a nonce, a signed mode or Arsenal tier
-    /// (up to Auto, never Bypass or Full access), and a new key (taken on the Mac only).
     private func raise(_ incoming: LinkRaiseWire.Incoming) {
         guard current() != nil else { return }
         let who = deviceId.map { $0.uuidString.lowercased() }
         switch incoming {
         case .challenge(let ask):
             guard let gate = gate() else { return send(.result(.init(id: "raise.chal:" + ask.id, ok: false, code: .raiseMode))) }
-            sendRaw(gate.challenge(ask))
+            let (reply, nonce) = gate.challenged(ask)
+            if LinkRaiseGate.arsenalTier(ask.modeId) != nil, let hc = host.chat(ask.chatId) {
+                if raiseRevs.count >= Self.raiseRevsMost { raiseRevs.removeAll() }
+                raiseRevs[nonce] = (hc.id, hc.record.arsenalRev ?? 0)
+            }
+            sendRaw(reply)
         case .raise(let id, let signed):
+            let bound = raiseRevs.removeValue(forKey: signed.nonce)
             guard let gate = gate() else { return send(.result(.init(id: id, ok: false, code: .raiseMode))) }
             if case .refused(let code, let message) = gate.verify(signed, raiseKey: device?.raiseKey) {
                 HostJournal.audit("raise", ["device": who, "mode": signed.modeId, "ok": "0"])
@@ -692,14 +711,15 @@ final class LinkClient {
             if signed.modeId == LinkRaiseWire.revokeMac, let phone = device {
                 return host.revokeMac(id, mac: signed.chatId, by: phone) { send(.result($0)) }
             }
-            if stale == true { return send(.result(.init(id: id, ok: false, code: .deniedControl, message: Self.staleLine))) }
+            let tier = LinkRaiseGate.arsenalTier(signed.modeId)
+            if tier == "device" { return send(.result(.init(id: id, ok: false, code: .raiseMode, message: LinkPolicy.deviceAtMacLine))) }
             let command: LinkCommand =
-                if let tier = LinkRaiseGate.arsenalTier(signed.modeId) {
-                    .control(.chatSetArsenal, ControlArgs(chatId: signed.chatId, tier: tier))
+                if let tier {
+                    .control(.chatSetArsenal, Self.phoneTier(signed.chatId, tier, rev: bound.flatMap { host.chat(signed.chatId)?.id == $0.chatId ? $0.rev : nil }))
                 } else {
                     .setMode(chatId: signed.chatId, modeId: signed.modeId)
                 }
-            if let result = host.apply(command, id: id, control: .full, phone: true, reply: { [weak self] result in self?.send(.result(result)) }) {
+            if let result = host.apply(command, id: id, control: .full, phone: true, fingerprint: tier == nil, reply: { [weak self] result in self?.send(.result(result)) }) {
                 send(.result(result))
             }
         case .key(let id, _):
@@ -709,10 +729,14 @@ final class LinkClient {
         }
     }
 
-    // MARK: Presence (1.12)
+    static let raiseRevsMost = 32
 
-    /// Whether this client takes deltas now: off screen it doesn't, and what it missed is sent
-    /// whole once it's back.
+    static func phoneTier(_ chatId: String, _ tier: String, rev: Int?) -> ControlArgs {
+        var args = ControlArgs(chatId: chatId, tier: tier)
+        args.rev = rev
+        return args
+    }
+
     func takesPushes() -> Bool {
         if !onScreen { missed = true }
         return onScreen
@@ -722,22 +746,74 @@ final class LinkClient {
         lookingAt = chatId
         let back = onScreen && !self.onScreen
         self.onScreen = onScreen
-        guard back, missed, let control = current() else { return }
-        missed = false
-        rev += 1
-        let full = control == .full
-        // The CLIs' models go to an ask grant too (a phone picks a model), and their logins' usage;
-        // they carry no account.
-        let carried = host.linkClis
-        let clis = control >= .act && !carried.isEmpty ? carried : nil
-        send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }), extras: LinkExtras(clis: clis, ghSignedIn: host.ghSignedIn)))
-        for chatId in following.keys.sorted() { if let hc = host.chat(chatId) { page(hc, last: nil) } }
+        guard onScreen else { return }
+        if back, missed, let control = current() {
+            missed = false
+            sendState(control, from: sentControl == control ? sentRev : nil)
+            if let chatId, owedTx[chatId] != nil, let hc = host.chat(chatId) { page(hc, last: nil) }
+            return
+        }
+        if let chatId { catchUp(chatId) }
     }
 
-    // MARK: Files (1.7)
+    struct OwedTx {
+        var upserts = Set<String>()
+        var removed = Set<String>()
+        var turns = Set<String>()
+        var order = false
+        var whole = false
+        static let most = 200
 
-    /// `fs.list`, `fs.read`, `fs.mkdir`: full grants only, each checked by the box's rules, then
-    /// done off the main thread; the answer is a `FilesResult`.
+        mutating func add(upserts: [LinkEntry], removed: [String], order: Bool, turns: [LinkTurn]) {
+            guard !whole else { return }
+            self.upserts.formUnion(upserts.map(\.id))
+            self.removed.formUnion(removed)
+            self.turns.formUnion(turns.map(\.id))
+            self.order = self.order || order
+            if self.upserts.count > Self.most { self = OwedTx(whole: true) }
+        }
+    }
+
+    private func catchUp(_ chatId: String) {
+        guard let owed = owedTx[chatId], let hc = host.chat(chatId), var follow = following[chatId] else { return }
+        if owed.whole {
+            send(.txReset(chatId: chatId))
+            return page(hc, last: nil)
+        }
+        owedTx[chatId] = nil
+        let entries = hc.entries
+        let present = Set(entries.map(\.id))
+        let turns = owed.turns.sorted().compactMap { hc.turns[$0] }
+        follow.txRev += 1
+        following[chatId] = follow
+        send(.txDelta(.init(
+            chatId: chatId, txRev: follow.txRev, upserts: entries.filter { owed.upserts.contains($0.id) }, removed: owed.removed.subtracting(present).sorted(),
+            order: owed.order ? entries.map(\.id) : nil, turns: turns.isEmpty ? nil : turns)))
+    }
+
+    private func shown(_ args: ControlArgs, id: String) -> LinkMessage.Result {
+        guard let control = current() else { return .init(id: id, ok: false, code: .deniedControl, message: LinkPolicy.watchOnly) }
+        if case .deny(let code, let message) = LinkPolicy.checkBox(.windowShown, args, nil, control: control == .full ? .full : .standard) {
+            if code == .deniedControl { denied(ControlKind.windowShown.rawValue) }
+            return .init(id: id, ok: false, code: code, message: message)
+        }
+        guard let windowId = args.windowId else { return .init(id: id, ok: false, code: .invalid, message: "Name the window.") }
+        let chatId = args.chatId.flatMap { host.chat($0) }.flatMap { HostDaemon.windowID($0.record.folder) == windowId ? $0.id : nil }
+        guard shownTabs[windowId] != chatId else { return .init(id: id, ok: true) }
+        if let chatId {
+            shownTabs[windowId] = chatId
+            shownAt = host.nextShown()
+        } else {
+            shownTabs[windowId] = nil
+        }
+        host.shownChanged()
+        return .init(id: id, ok: true)
+    }
+
+    var shownName: String { device?.name ?? grant?.name ?? "the Mac" }
+
+    func select(windowId: String, chatId: String) { sendRaw(StreamWire.encode(WindowShown.Select(windowId: windowId, chatId: chatId))) }
+
     private func files(_ kind: ControlKind, _ args: ControlArgs, id: String) {
         guard let control = current() else { return }
         if control == .act, kind == .fsList || kind == .fsMkdir { return homeFolders(kind, args, id: id) }
@@ -748,7 +824,12 @@ final class LinkClient {
         let home = HostPaths.home(host.sessionEnv).path
         let files = HostFiles(home: home, served: host.config.folders)
         if kind == .fsWatch { return sendRaw(StreamWire.encode(watch(args.folders ?? [], files: files, id: id))) }
-        if kind == .pipeOpen || kind == .pipeExpect || kind == .pipeSend { return pipe(kind, args, id: id) }
+        let op: FileControl
+        switch kind.route {
+        case .files(let file): op = file
+        case .pipe(let pipeOp): return pipe(kind, pipeOp, args, id: id)
+        default: return sendRaw(StreamWire.encode(FilesResult.refused(id, .invalid, LinkPolicy.notTaken)))
+        }
         if kind == .fsCancel {
             let copy = args.copyId.flatMap { copies[$0] }
             copy?.cancel()
@@ -756,25 +837,21 @@ final class LinkClient {
             usage?.cancel()
             return sendRaw(StreamWire.encode(copy == nil && usage == nil ? FilesResult.refused(id, .goneFile, "That copy isn't running.") : FilesResult(id: id, ok: true)))
         }
-        // A folder's Info: its totals go as they're counted; `fs.cancel` stops it.
         let counting = UsageRun(progress: { [weak self] usage in
             let frame = StreamWire.encode(FilesUsage(id: id, usage: usage))
             Task { @MainActor in self?.sendRaw(frame) }
         })
         if kind == .fsUsage { usages[id] = counting }
-        // A copy's progress goes as it's made; `fs.cancel` stops it.
         let copying = CopyRun { [weak self] bytes, total in
             let frame = StreamWire.encode(FilesProgress(id: id, bytes: bytes, total: total))
             Task { @MainActor in self?.sendRaw(frame) }
         }
         if kind == .fsCopy { copies[id] = copying }
-        // An upload's bytes, written in place (`fs.write` with `blob`).
         let upload: URL? = kind == .fsWrite ? args.blob.flatMap { host.blobs[$0] } : nil
         if kind == .fsWrite, args.blob != nil, upload == nil {
             return sendRaw(StreamWire.encode(FilesResult.refused(id, .goneBlob, "That upload isn't on the box any more.")))
         }
         let trash = host.filesTrash ?? HostFiles.Trash.standard(home: home)
-        // A new search stops the one before it; its pages go as they're found.
         let run = SearchRun { [weak self] hits in
             let page = StreamWire.encode(FilesHits(id: id, hits: hits))
             Task { @MainActor in self?.sendRaw(page) }
@@ -783,13 +860,12 @@ final class LinkClient {
             searching?.cancel()
             searching = run
         }
-        // A folder's last work: one lookup in the box's book, its chat's title as it is now.
         if kind == .fsWork {
             return sendRaw(StreamWire.encode(files.work(id: id, path: args.path ?? "", look: { [host] in host.lastWorkSeen($0) })))
         }
         Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { () -> FilesResult in
-                switch kind {
+                switch op {
                 case .fsList: return files.list(id: id, path: args.path, hidden: args.hidden == true)
                 case .fsRead:
                     if let offset = args.offset { return files.bytes(id: id, path: args.path ?? "", offset: offset, max: args.max, base: args.base) }
@@ -812,7 +888,7 @@ final class LinkClient {
                 case .fsUsage: return files.usage(id: id, path: args.path ?? "", run: counting)
                 case .fsSearch:
                     return files.search(id: id, root: args.root ?? "", query: args.query ?? "", text: args.mode == "text", max: args.max, run: run)
-                default: return .refused(id, .invalid, LinkPolicy.notTaken)
+                case .fsWatch, .fsCancel, .fsWork: return .refused(id, .invalid, LinkPolicy.notTaken)
                 }
             }.value
             if kind == .fsCopy { self?.copies[id] = nil }
@@ -826,24 +902,19 @@ final class LinkClient {
             } else if kind == .fsDelete, args.landing == true {
                 HostJournal.note("landing trashed", ["ok": result.ok ? "1" : "0", "code": result.code?.rawValue])
             }
-            // A file changed over the link: git's states there may have too (1.8).
             if result.ok, let self {
-                switch kind {
+                switch op {
                 case .fsWrite, .fsCreate, .fsDelete: if let path = args.path { self.host.git.touched(path) }
                 case .syncApply: if let root = args.root { self.host.git.touched(root) }
                 case .fsRename: for path in [args.from, args.to].compactMap({ $0 }) { self.host.git.touched(path) }
                 case .fsCopy: if let path = args.to { self.host.git.touched(path) }
-                default: break
+                case .fsList, .fsRead, .fsMkdir, .fsSearch, .fsWatch, .fsCount, .fsCancel, .fsStat, .fsFind, .fsUsage, .fsWork: break
                 }
             }
         }
     }
 
-    // MARK: Pipes (1.16)
-
-    /// `pipe.open`: a device's own pipe session will bring the ticket (`HostPipes`). `pipe.expect`
-    /// and `pipe.send`, box to box, from an owner Mac only.
-    private func pipe(_ kind: ControlKind, _ args: ControlArgs, id: String) {
+    private func pipe(_ kind: ControlKind, _ op: PipeControl, _ args: ControlArgs, id: String) {
         func answer(_ result: Result<Data?, HostPipes.Refusal>) {
             switch result {
             case .success(let ticket):
@@ -862,7 +933,7 @@ final class LinkClient {
             return answer(.failure(HostPipes.Refusal(code: .deniedControl, message: "Copies go from a Mac with full control.")))
         }
         let who = device.uuidString.lowercased()
-        switch kind {
+        switch op {
         case .pipeOpen:
             let opened = host.pipes.open(argv: args.argv ?? [], device: device, served: host.config.folders)
             if case .failure(let refusal) = opened { HostJournal.audit("pipe", ["device": who, "refused": refusal.message]) }
@@ -876,13 +947,9 @@ final class LinkClient {
         case .pipeSend:
             guard ownerMac else { return answer(.failure(HostPipes.Refusal(code: .deniedControl, message: "Only an owner Mac sets up a copy between boxes."))) }
             host.pipeSend(args, id: id, from: self)
-        default:
-            break
         }
     }
 
-    /// A phone's folder browser (an act grant): `fs.list` (subfolders only) and `fs.mkdir`, inside
-    /// the home only, no hidden names (`LinkPolicy.checkHomeFolders`); a folder made is audited.
     private func homeFolders(_ kind: ControlKind, _ args: ControlArgs, id: String) {
         let home = HostPaths.home(host.sessionEnv).path
         if case .deny(let code, let message) = LinkPolicy.checkHomeFolders(kind, args, home: home) {
@@ -899,8 +966,6 @@ final class LinkClient {
         }
     }
 
-    /// `fs.watch`: these folders (inside served folders, links checked) watched for this client
-    /// from now on, the ones before dropped; an empty list ends them.
     private func watch(_ asked: [String], files: HostFiles, id: String) -> FilesResult {
         var wanted: [(path: String, real: String)] = []
         for folder in asked {
@@ -914,18 +979,13 @@ final class LinkClient {
         }
         let watches = self.watches ?? FolderWatches { [weak self] changed in
             self?.sendRaw(StreamWire.encode(changed))
-            // An open folder's entries changed (any process's doing): git may say so too.
             for folder in changed.folders { self?.host.git.touched(folder) }
         }
         self.watches = watches
         return FilesResult(id: id, ok: true, watching: watches.set(wanted))
     }
 
-    // MARK: Logins (1.14)
-
-    /// `account.import`, `account.export`, `account.fingerprints`: the owner's Mac over KoreNet
-    /// with the run ability only, each checked by the box's rules; the answer is a `LoginMoveResult`.
-    private func logins(_ kind: ControlKind, _ args: ControlArgs, id: String) {
+    private func logins(_ kind: ControlKind, _ op: LoginControl, _ args: ControlArgs, id: String) {
         guard let control = current() else { return }
         guard ownerMac else {
             denied(kind.rawValue)
@@ -937,7 +997,7 @@ final class LinkClient {
         }
         let moves = host.loginMoves
         let phase = args.phase.flatMap(MovePhase.init(rawValue:))
-        switch (kind, phase) {
+        switch (op, phase) {
         case (.accountImport, .prepare?): sendRaw(StreamWire.encode(moves.importPrepare(args, id: id)))
         case (.accountImport, .commit?):
             Task { [weak self] in
@@ -948,33 +1008,26 @@ final class LinkClient {
         case (.accountExport, .prepare?): sendRaw(StreamWire.encode(moves.exportPrepare(args, id: id)))
         case (.accountExport, .commit?): sendRaw(StreamWire.encode(moves.exportCommit(args, id: id)))
         case (.accountExport, .abort?): sendRaw(StreamWire.encode(moves.exportAbort(args, id: id)))
-        default: sendRaw(StreamWire.encode(moves.fingerprints(args, id: id)))
+        case (.accountFingerprints, _), (.accountImport, nil), (.accountExport, nil): sendRaw(StreamWire.encode(moves.fingerprints(args, id: id)))
         }
     }
 
-    // MARK: Moves (1.10)
-
-    /// `chat.release`, `chat.adopt`, `chat.mirror`, `sync.flush` (and 1.11's `chat.copy`,
-    /// `chat.adoptCopy`): full grants only, each checked by the box's rules; the answer is a `MoveResult`.
-    private func moves(_ kind: ControlKind, _ args: ControlArgs, id: String) {
+    private func moves(_ kind: ControlKind, _ op: MoveControl, _ args: ControlArgs, id: String) {
         guard let control = current() else { return }
         if case .deny(let code, let message) = LinkPolicy.checkBox(kind, args, nil, control: control == .full ? .full : .standard) {
             if code == .deniedControl { denied(kind.rawValue) }
             return sendRaw(StreamWire.encode(MoveResult.refused(id, code, message)))
         }
-        switch kind {
+        switch op {
         case .chatRelease: sendRaw(StreamWire.encode(host.release(args, id: id, from: self)))
         case .chatAdopt: sendRaw(StreamWire.encode(host.adopt(args, id: id, from: self)))
         case .chatMirror: sendRaw(StreamWire.encode(host.mirror(args, id: id, from: self)))
         case .chatCopy: sendRaw(StreamWire.encode(host.copyOut(args, id: id, from: self)))
         case .chatAdoptCopy: sendRaw(StreamWire.encode(host.adoptCopy(args, id: id, from: self)))
-        default: flushSync(args.folder.map(HostDaemon.standard) ?? "", id: id)
+        case .syncFlush: flushSync(args.folder.map(HostDaemon.standard) ?? "", id: id)
         }
     }
 
-    /// `sync.flush`: this link's watch of the folder says what it has gathered now, and the answer
-    /// goes once it has nothing left (its changes went before it), or after `flushWait` with how
-    /// much is left. A folder this link doesn't watch is settled, `watching: false`.
     private func flushSync(_ folder: String, id: String) {
         guard let watch = syncs[folder] else { return sendRaw(StreamWire.encode(MoveResult(id: id, ok: true, settled: true, watching: false))) }
         Task { [weak self] in
@@ -990,10 +1043,6 @@ final class LinkClient {
 
     static let flushWait: TimeInterval = 10
 
-    // MARK: Sync
-
-    /// `sync.watch` / `sync.unwatch` for a folder the box serves (or one inside it). A watch
-    /// starts after its result goes, so the list follows the result.
     private func sync(_ kind: ControlKind, folder: String?, id: String) -> LinkMessage.Result {
         guard let control = current() else { return .init(id: id, ok: false, code: .deniedControl, message: "This link has ended.") }
         guard control != .watch else {
@@ -1015,11 +1064,72 @@ final class LinkClient {
         return .init(id: id, ok: true)
     }
 
-    /// `sync.watch`es one connection may hold at once.
     static let maxWatches = 4
 
-    /// `sync.changed` pieces waiting: a big folder's list goes a piece at a time, each once the
-    /// socket has drained, so it never passes the socket's cap.
+    private func layout(_ op: LayoutControl, _ args: ControlArgs, id: String) {
+        if op == .chatReminder || op == .attnAck { return general(id, .control(op == .attnAck ? .attnAck : .chatReminder, args)) }
+        guard let control = current() else { return send(.result(.init(id: id, ok: false, code: .deniedControl, message: "This link has ended."))) }
+        let kind: ControlKind = op == .layoutImport ? .layoutImport : .layoutRollback
+        if case .deny(let code, let message) = LinkPolicy.checkBox(kind, args, nil, control: control == .full ? .full : .standard) {
+            denied(kind.rawValue)
+            return send(.result(.init(id: id, ok: false, code: code, message: message)))
+        }
+        if op == .layoutRollback { return sendRaw(StreamWire.encode(host.layoutRollback(id: id, from: self))) }
+        guard let export = args.layout else { return }
+        sendRaw(StreamWire.encode(host.layoutImport(export, id: id, from: self)))
+    }
+
+    static let layoutOps: Set<WindowControl> = [.tabMove, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach, .boardSection, .boardClose]
+
+    private func syncTree(_ args: ControlArgs, id: String) {
+        guard let control = current() else { return send(.result(.init(id: id, ok: false, code: .deniedControl, message: "This link has ended."))) }
+        guard control != .watch else {
+            denied(ControlKind.syncTree.rawValue)
+            return send(.result(.init(id: id, ok: false, code: .deniedControl, message: LinkPolicy.watchOnly)))
+        }
+        if case .deny(let code, let message) = LinkPolicy.checkBox(.syncTree, args, nil, control: control == .full ? .full : .standard) {
+            return send(.result(.init(id: id, ok: false, code: code, message: message)))
+        }
+        guard let folder = args.folder.map(HostDaemon.standard), let watch = syncs[folder], args.watch == nil || args.watch == watch.id else {
+            return send(.result(.init(id: id, ok: false, code: .goneWatch, message: "That watch isn't kept any more.")))
+        }
+        guard let listing = watch.treeListing(args.folders ?? []) else {
+            return send(.result(.init(id: id, ok: false, code: .busy, message: "That folder's tree isn't ready.")))
+        }
+        let reply: [String: Any] = ["t": "result", "id": id, "ok": true, "tree": listing]
+        sendRaw((try? JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data())
+    }
+
+    private var syncClient: String? { deviceId.map { $0.uuidString.lowercased() } ?? grant.map { "grant:" + $0.name } }
+
+    func handOver(folder: String, id: String, client: String) -> SyncWatch? {
+        guard syncClient == client, let watch = syncs[folder], watch.id == id else { return nil }
+        syncs[folder] = nil
+        return watch
+    }
+
+    private func resumeSync(folder: String?, watch id: String, seen: Int?, id command: String) {
+        let gone = LinkMessage.Result(id: command, ok: false, code: .goneWatch, message: "That watch isn't kept any more.")
+        guard let client = syncClient, let folder = folder.map(HostDaemon.standard), let control = current(), control != .watch, host.serves(folder),
+              syncs[folder]?.id != id, syncs.count < Self.maxWatches
+        else { return send(.result(gone)) }
+        let watch = host.unpark(client: client, folder: folder, id: id)
+            ?? host.connections.lazy.compactMap { [self] in $0 === self ? nil : $0.handOver(folder: folder, id: id, client: client) }.first
+        guard let watch else { return send(.result(gone)) }
+        guard watch.resumable, let seen, let missed = watch.since(seen) else {
+            watch.stop()
+            return send(.result(gone))
+        }
+        syncs.removeValue(forKey: folder)?.stop()
+        syncs[folder] = watch
+        send(.result(.init(id: command, ok: true)))
+        let said = (try? JSONSerialization.data(
+            withJSONObject: ["t": "sync.changed", "folder": folder, "paths": [Any](), "resumed": true, "watch": id], options: [.sortedKeys])) ?? Data()
+        sendSync(said)
+        for frame in missed { sendSync(frame) }
+        watch.push = { [weak self] data in self?.sendSync(data) }
+    }
+
     private var syncPieces: [Data] = []
 
     private func sendSync(_ data: Data) {
@@ -1028,28 +1138,21 @@ final class LinkClient {
     }
 
     private func sendSyncPieces() {
-        while !syncPieces.isEmpty, socket.backlog < HostSocket.lowWater { socket.send(syncPieces.removeFirst()) }
+        while !syncPieces.isEmpty, socket.backlog < HostSocket.lowWater { put(syncPieces.removeFirst()) }
     }
 
-    // MARK: Out
-
-    func nextRev() -> Int {
-        rev += 1
+    func sent(_ rev: Int) -> Int {
+        sentRev = rev
         return rev
     }
 
     func delta(windows: [LinkWindow]?, chats: [ChatMeta]) {
         guard takesPushes() else { return }
-        rev += 1
-        // A delta held for the welcome is dropped (`hold`): no list is counted as sent with it.
+        let rev = sent(host.revs.rev)
         let chats = held == nil ? named(chats) : chats
         send(.delta(rev: rev, windows: windows, chats: chats.isEmpty ? nil : chats, removed: nil))
     }
 
-    /// 0.3.13: each meta's "/" list by its hash, the list itself only the first time this link
-    /// carries it (or never, when the client's hello said it holds it). A box has a handful of
-    /// distinct lists (a CLI's, by folder) under many chats: they were most of a snapshot (mybox,
-    /// 2026-12-09: 118 KB of 137). A client that named no lists gets every one, as before.
     private func named(_ metas: [ChatMeta]) -> [ChatMeta] {
         guard var lists = listsHeld else { return metas }
         let out = metas.map { meta -> ChatMeta in
@@ -1064,12 +1167,11 @@ final class LinkClient {
         return out
     }
 
-    /// The followed window of a chat: its last entries, and their turns.
     func page(_ hc: HostChat, last: Int?) {
         guard var follow = following[hc.id] else { return }
+        owedTx[hc.id] = nil
         follow.txRev += 1
         following[hc.id] = follow
-        // A page stays under the client's frame limit: fewer of the newest entries when they don't fit.
         var count = min(last ?? follow.last, hc.entries.count)
         while true {
             let shown = Array(hc.entries.suffix(count))
@@ -1083,23 +1185,30 @@ final class LinkClient {
         }
     }
 
-    /// The most a page's frame carries, under `LinkFrame.outboundMax`.
     static let pageBudget = 900 * 1024
 
     func txDelta(_ hc: HostChat, upserts: [LinkEntry], removed: [String], order: [String]?, turns: [LinkTurn]) {
-        guard takesPushes(), var follow = following[hc.id] else { return }
+        guard var follow = following[hc.id] else { return }
+        guard takesPushes(), owedTx[hc.id] == nil else {
+            return owedTx[hc.id, default: OwedTx()].add(upserts: upserts, removed: removed, order: order != nil, turns: turns)
+        }
         follow.txRev += 1
         following[hc.id] = follow
         send(.txDelta(.init(chatId: hc.id, txRev: follow.txRev, upserts: upserts, removed: removed, order: order, turns: turns.isEmpty ? nil : turns)))
     }
 
-    // MARK: A phone's reads (as a Mac answers them)
+    func txReset(_ hc: HostChat) {
+        guard following[hc.id] != nil else { return }
+        guard takesPushes(), owedTx[hc.id] == nil else { return owedTx[hc.id] = OwedTx(whole: true) }
+        send(.txReset(chatId: hc.id))
+        page(hc, last: nil)
+    }
 
-    /// `blob.get`: an attachment of a message in the chat, by its ref only, a piece at a time.
     private func blobGet(id: String, chatId: String, ref: String, variant: LinkMessage.Variant, offset: Int) {
         guard current() != nil else { return }
         guard let hc = host.chat(chatId) else { return send(.result(.init(id: id, ok: false, code: .goneChat, message: "That chat isn't on the box any more."))) }
-        guard let file = hc.attachment(ref) else { return send(.result(.init(id: id, ok: false, code: .deniedRef, message: "That isn't an attachment in this chat."))) }
+        let draft = hc.draftFile(ref).map { (name: $0.name, kind: LinkAttachment.Kind.image, path: Optional(host.draftURL($0.sha256).path), bytes: Data?.none) }
+        guard let file = draft ?? hc.attachment(ref) else { return send(.result(.init(id: id, ok: false, code: .deniedRef, message: "That isn't an attachment in this chat."))) }
         Task { [weak self] in
             let read = await Task.detached(priority: .userInitiated) { HostBlobs.read(path: file.path, bytes: file.bytes, kind: file.kind, variant: variant) }.value
             guard let self else { return }
@@ -1113,8 +1222,6 @@ final class LinkClient {
         }
     }
 
-    /// `tx.earlier`: the CLI's history from before what the box's log holds, read in (its CLI
-    /// started for it) and put in at the start; the followed window grows to show it.
     private func earlier(_ chatId: String) {
         guard let control = current() else { return }
         guard control != .watch else {
@@ -1138,7 +1245,6 @@ final class LinkClient {
         }
     }
 
-    /// The rest of a long field, from the live chat's log (a chat asleep has only what was sent).
     private func entryMore(id: String, chatId: String, entryId: String, field: LinkMessage.Field, offset: Int) {
         let entry = host.chat(chatId)?.chat?.transcriptView.entries.first { $0.id.uuidString == entryId }
         let text: String? =

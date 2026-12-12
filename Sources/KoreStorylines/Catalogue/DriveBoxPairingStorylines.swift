@@ -4,13 +4,6 @@ import HostClient
 import KoreUI
 import LinkProtocol
 
-// Pairing a box folder with a Mac folder, driven once (`--tag drive`): the Sync button's card in
-// each of its states, and a move sheet's Sync with a Mac folder… and its Merge question. The
-// folder picker is answered by `StoryHost.pickedFolder` (a folder inside the storyline's own),
-// and the box answers `fs.stat` over the link (`fsOps2`), so nothing runs ssh.
-
-/// Asked: both folders empty, the card asks the level. Cancel leaves them unpaired; Files pairs
-/// them at Files; unpaired again, Files + chats pairs them with their chats.
 final class DriveBoxPairingAsk: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -48,8 +41,6 @@ final class DriveBoxPairingAsk: Storyline {
     }
 }
 
-/// While the box's folder is being looked at, the card says so with Cancel, which closes it; the
-/// answer coming after changes nothing.
 final class DriveBoxPairingChecking: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -74,8 +65,6 @@ final class DriveBoxPairingChecking: Storyline {
     }
 }
 
-/// A picked folder that isn't there: the card says why with Close, which closes it; again, and
-/// Pick another… asks the picker again, a real folder this time, and the card asks the level.
 final class DriveBoxPairingFailed: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -106,8 +95,6 @@ final class DriveBoxPairingFailed: Storyline {
     }
 }
 
-/// The picked folder already syncs with another box folder: Unpair that first takes that pair off
-/// and the card asks the level; blocked again, Pick another… with nothing picked closes the card.
 final class DriveBoxPairingBlocked: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -143,8 +130,6 @@ final class DriveBoxPairingBlocked: Storyline {
     }
 }
 
-/// Bring to this Mac with no synced folder: Sync with a Mac folder… asks the picker; both folders
-/// have files, so the sheet asks Merge; Merge pairs them and the sheet goes on to the sync check.
 final class DriveBoxMoveSheetPair: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -183,8 +168,6 @@ final class DriveBoxMoveSheetPair: Storyline {
     }
 }
 
-/// A folder made inside the storyline's own (with a file, when named), given to the next folder
-/// picker; no sync runs for the box's pairs, and they go after the storyline.
 struct DrivePickFolder: Step {
     let alias: String
     let name: String

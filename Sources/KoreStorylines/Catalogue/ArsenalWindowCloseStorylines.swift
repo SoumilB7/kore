@@ -4,29 +4,20 @@ import KoreLink
 import KoreUI
 import src
 
-/// Arsenal closes windows (the owner via Kore-main, for 0.3.12). A chat at Device opens a helper
-/// in another folder's window; the helper does its work; at Workspace the chat closes it by its
-/// short id, and the window, all the chat's own, goes with its last tab. A window the owner opened
-/// stays theirs below Device: its last tab's close and `kore window close` are refused, and it
-/// stays open.
 final class ArsenalWindowClose: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
 
-    /// A folder of this run's for a window (its own per variant: a closed window's workspace can
-    /// stay in `Workspace.all`).
     static func folder(_ story: StoryContext, _ name: String) throws -> URL {
         let folder = story.outputs.appendingPathComponent("\(name)-\(story.folder.lastPathComponent)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }
 
-    /// The open window on `path`, if one is.
     @MainActor static func window(_ path: String) -> Workspace? {
         Workspace.all.allObjects.first { $0.window != nil && !$0.isClosed && $0.folder.standardizedFileURL.path == path }
     }
 
-    /// The helper `kore new --folder` opened: its window's one chat, opened by a.
     private struct Helper: Step {
         var label: String { "the helper's window, its one tab a's" }
         var timeout: Duration? { .seconds(20) }
@@ -41,7 +32,6 @@ final class ArsenalWindowClose: ChatStoryline {
         }
     }
 
-    /// A chat's turn ended with its answer shown.
     private struct Answered: Step {
         let role: String
         var label: String { "“\(role)” did its work" }
@@ -53,7 +43,6 @@ final class ArsenalWindowClose: ChatStoryline {
         }
     }
 
-    /// The owner's own window on another folder, a chat in it they started, its Arsenal at Read.
     private struct OwnersWindow: Step {
         var label: String { "the owner's window, a chat of theirs in it" }
         var timeout: Duration? { .seconds(20) }
@@ -67,7 +56,6 @@ final class ArsenalWindowClose: ChatStoryline {
             guard workspace.start(provider: story.variant?.provider ?? "claude", model: nil) else { throw StoryFailure.modelMissing("the provider") }
             let cast = AgentCast.of(story)
             let users = try await story.wait("its chat") { workspace.activeTab.chat }
-            // Its Arsenal at Read (Codex's in Full access first): another folder's chat sees it only so.
             if users.provider == .codex { users.storySetMode("fullAccess") }
             Arsenal.shared.choose(.watch, users)
             guard users.arsenal == .watch else { throw StoryFailure.expectation("the owner's chat's Arsenal isn't on") }
@@ -103,7 +91,6 @@ final class ArsenalWindowClose: ChatStoryline {
             KoreAs(["send", "{h}", "do the work"], a, "the helper's work") { status, _, _ in status == 0 },
             Answered(role: "h"),
 
-            // Its work done: closed at Workspace, and the window, all a's, goes with its last tab.
             Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             KoreAs(["close", "{h}"], a, "the helper closed, its window with it") { status, out, _ in
                 status == 0 && out.contains("its window's last tab") && out.contains("window.")
@@ -112,7 +99,6 @@ final class ArsenalWindowClose: ChatStoryline {
                 AgentCast.of(story).otherFolder.map { Self.window($0) == nil } ?? false
             },
 
-            // The owner's window: theirs below Device.
             OwnersWindow(),
             KoreAs(["close", "{u}"], a, "the owner's last tab: refused", status: 1, says: "in a window this chat didn't open all of"),
             KoreAs(["window", "close", "{d.folder}"], a, "the owner's window: refused", status: 5, says: "tabs this chat didn't open"),
@@ -128,7 +114,6 @@ final class ArsenalWindowClose: ChatStoryline {
     }
 }
 
-/// `value`, or a failure naming `what`.
 private func require2<T>(_ value: T?, _ what: String) throws -> T {
     guard let value else { throw StoryFailure.modelMissing(what) }
     return value

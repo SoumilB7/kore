@@ -1,10 +1,6 @@
 import Foundation
 import KoreUI
 
-/// The owner's answers to devices asking this Mac (phase 18 §1 "Allow flow"): a phone joining
-/// from the Add device window, and a phone's new fingerprint key. One card at a time, the rest in
-/// line; each is answered Allow, Deny, or after `wait` unanswered, timed out (as Deny). A device
-/// that gives up takes its card away.
 @MainActor
 package final class DeviceAsks {
     package enum Answer: Equatable, Sendable { case allow, deny, timeout, gone }
@@ -21,16 +17,12 @@ package final class DeviceAsks {
         }
     }
 
-    /// How long a card waits for the owner (the phone waits 120 s for its welcome).
     package static var wait: TimeInterval = 100
 
-    /// Shows a card (Kore: `LinkPanel.showDeviceCard`; tests: their own).
     package var present: @MainActor (DeviceCardInfo, @escaping @MainActor (Bool) -> Void) -> Void = { info, answer in
         LinkPanel.showDeviceCard(info) { allow in MainActor.assumeIsolated { answer(allow) } }
     }
-    /// The device went, or the owner didn't answer in time: the card says it stopped waiting.
     package var dismiss: @MainActor () -> Void = { LinkPanel.deviceStoppedWaiting() }
-    /// Runs `work` after `seconds`; the closure it gives back cancels it (tests: a hand clock).
     package var schedule: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> () -> Void = { seconds, work in
         let item = DispatchWorkItem { MainActor.assumeIsolated { work() } }
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
@@ -42,7 +34,6 @@ package final class DeviceAsks {
 
     package init() {}
 
-    /// Asks the owner; `done` is called once.
     @discardableResult
     package func ask(_ info: DeviceCardInfo, done: @escaping @MainActor (Answer) -> Void) -> Ask {
         let ask = Ask(info: info, done: done)
@@ -55,16 +46,13 @@ package final class DeviceAsks {
         return ask
     }
 
-    /// The device went before the owner answered.
     package func cancel(_ ask: Ask) { finish(ask, .gone) }
 
-    /// The owner's answer to the card showing (the card's buttons; tests).
     package func answer(_ allow: Bool) {
         guard let showing else { return }
         finish(showing, allow ? .allow : .deny, fromCard: true)
     }
 
-    /// Cards waiting, the one showing first.
     package var waiting: Int { line.count }
 
     private func showNext() {

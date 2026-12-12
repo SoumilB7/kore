@@ -14,13 +14,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Byte ranges of one URL (HTTP `Range`); a fake in tests. Blocking: called on [RangedDownload]'s dispatcher. */
 interface RangeFetcher {
-    /** Bytes [from]..[to] (inclusive) of [url], handed to [sink] as they arrive; throws when the range doesn't come whole. */
     fun fetch(url: String, from: Long, to: Long, sink: (ByteArray, Int) -> Unit)
 }
 
-/** HTTPS ranges with `HttpURLConnection`: redirects followed (GitHub's assets live on another host), https only. */
 class HttpRangeFetcher(private val timeoutMs: Int = 30_000) : RangeFetcher {
     override fun fetch(url: String, from: Long, to: Long, sink: (ByteArray, Int) -> Unit) {
         var target = URL(url)
@@ -59,13 +56,6 @@ class HttpRangeFetcher(private val timeoutMs: Int = 30_000) : RangeFetcher {
     }
 }
 
-/**
- * An update download that survives slow and dropped links: the file is cut into [chunk]-byte
- * pieces fetched [parallel] at a time with HTTP ranges, each written in place; a piece that
- * finished is noted in `<dest>.parts`, so a new run (after the app was killed, or the network
- * dropped) fetches only what's missing. A piece that fails is tried again, up to [tries] times;
- * the whole file is kept only if its SHA-256 is the signed one.
- */
 class RangedDownload(
     private val url: String,
     private val size: Long,
@@ -81,7 +71,6 @@ class RangedDownload(
     private val parts = File(dest.path + ".parts")
     val pieces: Int get() = ((size + chunk - 1) / chunk).toInt()
 
-    /** The pieces already on disk from an earlier run (only if that run was for the same file). */
     fun done(): Set<Int> {
         if (!part.exists() || !parts.exists() || part.length() != size) return emptySet()
         val lines = parts.readLines()
@@ -89,7 +78,6 @@ class RangedDownload(
         return lines.drop(1).mapNotNull { it.toIntOrNull() }.filter { it in 0 until pieces }.toSet()
     }
 
-    /** Fetches what's missing and checks the whole; the verified file, or throws. [progress] gets bytes on disk. */
     suspend fun run(progress: (Long) -> Unit = {}): File = withContext(io) {
         require(size > 0) { "size unknown" }
         val have = done().toMutableSet()

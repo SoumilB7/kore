@@ -6,9 +6,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A box's shell keys and clicks as Terminal.app's (0.3.10), the bytes it sends checked: Option
-/// types the layout's characters but stays Meta on ⌫ and the arrows; ⌘←/→/⌫/K; ⌥-click on the
-/// prompt's line only; a steady block caret, as the terminal reports it.
 @MainActor @Suite("Terminal keys on a box")
 struct TerminalKeysTests {
     private func box() -> (BoxTerminalShell, NSWindow, () -> String) {
@@ -55,7 +52,6 @@ struct TerminalKeysTests {
         #expect(ShellKeys.press(key(124, "\u{F703}", "\u{F703}", [.command, .function, .numericPad], in: window), in: shell.view))
         #expect(ShellKeys.press(key(51, "\u{7f}", "\u{7f}", .command, in: window), in: shell.view))
         #expect(typed() == "\u{01}\u{05}\u{15}")
-        // Only the focused shell's, with ⌘ alone: ⌘⌥K is the app's.
         #expect(ShellKeys.handle(key(40, "k", "k", .command, in: window)))
         #expect(!ShellKeys.handle(key(40, "k", "k", [.command, .option], in: window)))
         #expect(!ShellKeys.press(key(0, "a", "a", .command, in: window), in: shell.view))
@@ -70,7 +66,6 @@ struct TerminalKeysTests {
         let text = String(decoding: shell.view.getBufferAsData(), as: UTF8.self)
         #expect(!text.contains("old-"))
         #expect(typed() == "\u{0C}")
-        // A program running (bracketed paste off): cleared, nothing sent to it.
         shell.received(Data("\u{1B}[?2004l\r\nrunning\r\n".utf8))
         _ = ShellKeys.press(key(40, "k", "k", .command, in: window), in: shell.view)
         #expect(typed() == "")

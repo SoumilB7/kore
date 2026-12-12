@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreLink
 
-/// The protocol's fixtures (`Tests/Fixtures/link/v1`): every message decodes and encodes back to
-/// the same bytes, the manifest covers every type, and the card digest follows its canonical rule.
 @Suite("link protocol fixtures")
 struct LinkFixtureTests {
     static let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -23,7 +21,6 @@ struct LinkFixtureTests {
         let cardDigest: Fixture.File
         let ringProof: Fixture.File
 
-        /// The message fixtures' names, without ".json".
         var messages: [String] { fixtures.map { String($0.file.dropLast(5)) } }
     }
 
@@ -54,7 +51,6 @@ struct LinkFixtureTests {
         let manifest = try Self.manifest()
         let types = try Set(manifest.messages.map { try LinkMessage.decode(Self.bytes($0)).type })
         #expect(types == LinkMessage.types)
-        // Each entry's `type` is its message's.
         for fixture in manifest.fixtures {
             #expect(try LinkMessage.decode(Self.bytes(String(fixture.file.dropLast(5)))).type == fixture.type)
         }
@@ -80,7 +76,6 @@ struct LinkFixtureTests {
         let digest = LinkCardDigest(kind: i.kind, title: i.title, detail: i.detail, body: i.body, plan: i.plan, questions: i.questions, actions: i.actions)
         #expect(String(decoding: digest.canonical, as: UTF8.self) == fixture.canonical)
         #expect(digest.digest == fixture.digest)
-        // The snapshot's card carries the same digest.
         guard case .snapshot(_, _, let chats, _) = try LinkMessage.decode(Self.bytes("snapshot")) else {
             Issue.record("not a snapshot")
             return
@@ -205,8 +200,6 @@ struct LinkPolicyTests {
         #expect(LinkPolicy.allowedModes(Self.manual) == ["default", "plan"])
     }
 
-    /// Owner, 2026-11-10: a full-control client may raise a chat's mode, Auto included; standard
-    /// stays lower-only, and Always allow and `!` lines stay refused either way.
     @Test func fullControlMayRaiseTheModeAndStandardMayNot() {
         #expect(LinkPolicy.check(.setMode(chatId: "x", modeId: "auto"), Self.manual, control: .full) == .allow)
         #expect(LinkPolicy.check(.setMode(chatId: "x", modeId: "auto"), Self.manual, control: .standard) == .deny(.raiseMode, "The link can only lower a chat's mode."))
@@ -216,7 +209,6 @@ struct LinkPolicyTests {
         autoPlan.planOn = true
         #expect(LinkPolicy.check(.setPlan(chatId: "x", on: false), autoPlan, control: .full) == .allow)
         #expect(LinkPolicy.allowedModes(Self.manual, control: .full) == Set(Self.manual.modes.keys))
-        // Up to Auto only: Bypass and Full access stay refused to every link client.
         var withDanger = Self.manual
         withDanger.modes["bypassPermissions"] = .danger
         #expect(LinkPolicy.check(.setMode(chatId: "x", modeId: "bypassPermissions"), withDanger, control: .full) == .deny(.raiseMode, "The link can raise a chat's mode up to Auto."))
@@ -278,7 +270,6 @@ struct LinkPolicyTests {
     }
 }
 
-/// Link 1.1's "/" commands: any the chat offers, never Kore's own, never "!".
 @Suite("link commands")
 struct LinkCommandPolicyTests {
     static let chat = LinkPolicy.ChatFacts(
@@ -304,7 +295,6 @@ struct LinkCommandPolicyTests {
     }
 }
 
-/// Link 1.1's uploads: checked whole, bounded, and dropped when unfinished.
 @Suite("link uploads")
 struct LinkUploadTests {
     static let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
@@ -355,13 +345,10 @@ struct LinkUploadTests {
     }
 }
 
-/// Link 1.2: every new command needs full control granted on the Mac this run, and the grant
-/// never lets a `!` line through.
 @Suite("link full control")
 struct LinkControlTests {
     static let chat = LinkPolicy.ChatFacts(level: .manual, modes: ["default": .manual])
 
-    /// Every field any 1.2 command reads, filled in.
     static let args: ControlArgs = {
         var args = ControlArgs(
             chatId: "x", windowId: "w", title: "A name", on: true, text: "hi", provider: "claude", login: "main", serial: 1,
@@ -380,8 +367,6 @@ struct LinkControlTests {
         #expect(LinkPolicy.check(.control(kind, Self.args), Self.chat, control: .full) == .allow)
     }
 
-    /// No command takes a key: `account.useKey` isn't one, so it decodes as unknown and is refused,
-    /// even with the grant.
     @Test func noKeyCommandEvenWithTheGrant() throws {
         #expect(!ControlKind.allCases.contains { $0.rawValue.lowercased().contains("key") })
         let json = #"{"cmd":{"key":"sk-ant-api03-secret","provider":"claude","type":"account.useKey"},"id":"k1","t":"cmd"}"#
@@ -392,7 +377,6 @@ struct LinkControlTests {
         #expect(LinkPolicy.check(command, Self.chat, control: .full) == .deny(.invalid, "Kore doesn't know that command."))
     }
 
-    /// Account commands carry what they name, and a sign-in code is one line.
     @Test func accountCommandsAreChecked() {
         let check = { (kind: ControlKind, args: ControlArgs) in LinkPolicy.check(.control(kind, args), nil, control: .full) }
         #expect(check(.accountSignIn, ControlArgs(provider: "codex", method: "device", aim: "active")) == .allow)
@@ -404,7 +388,6 @@ struct LinkControlTests {
         #expect(check(.accountPrivacy, ControlArgs()) != .allow)
     }
 
-    /// No fixture carries a key or a token: what crosses for a sign-in is a page and a code.
     @Test func noFixtureCarriesAKeyOrToken() throws {
         let folder = LinkFixtureTests.folder
         for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where name.hasSuffix(".json") {

@@ -1,17 +1,11 @@
 import KoreCore
 import SwiftUI
 
-/// One file's change as a unified diff (look.md §4): hunk strips, old and new line numbers, a
-/// sign column, added lines on green and removed on red. Lines don't wrap; long ones scroll
-/// sideways inside the panel. Inline it stops at `Size.diffInlineMax` and scrolls; in the
-/// changes modal (`maxHeight` nil) it's uncapped. Rows are fixed height and built lazily.
 struct DiffView: View {
     let change: FileChange
     var folder: URL?
-    /// The tool body box in the timeline, `.well` in an approval card, `.panel` in the modal.
     var style = PanelStyle.toolBody
     var maxHeight: CGFloat? = Size.diffInlineMax
-    /// The layout and the change it was worked out for: a body with the same change reuses it.
     @StateObject private var cached = Held<(change: FileChange, layout: DiffLayout)?>(nil)
 
     var body: some View {
@@ -24,7 +18,6 @@ struct DiffView: View {
         }
     }
 
-    /// Once per change. (Comparing an unchanged change is quick: its arrays share storage.)
     private var layout: DiffLayout {
         if let cached = cached.value, cached.change == change { return cached.layout }
         let layout = DiffLayout(change.hunks)
@@ -42,8 +35,6 @@ struct DiffView: View {
                     DiffRowView(row: row, numberWidth: layout.numberWidth, height: row.kind == .hunk ? hunkHeight : rowHeight)
                 }
             }
-            // Rows as wide as the widest line, or the box when that's wider: sized by layout,
-            // so a resize doesn't run this body again.
             .containerRelativeFrame(.horizontal, alignment: .leading) { length, _ in max(length, layout.width) }
         }
         .scrollIndicators(.automatic)
@@ -65,8 +56,6 @@ struct DiffView: View {
     }
 }
 
-/// A diff's rows and column widths, worked out once per change. Menlo is fixed-width, so the
-/// widths come from character counts instead of measuring text.
 @MainActor
 struct DiffLayout {
     struct Row: Identifiable {
@@ -80,9 +69,7 @@ struct DiffLayout {
 
     let rows: [Row]
     let hunkCount: Int
-    /// One line-number column, padding included.
     let numberWidth: CGFloat
-    /// The widest row.
     let width: CGFloat
 
     init(_ hunks: [FileChange.Hunk]) {
@@ -139,7 +126,6 @@ private struct DiffRowView: View {
         }
         .font(TextStyle.codeSmall)
         .lineLimit(1)
-        // Row by row: the whole diff at once would build every line's selection under the pointer.
         .selectableOnHover()
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
         .background(fill)
@@ -172,7 +158,6 @@ private struct DiffRowView: View {
     }
 }
 
-/// "+24 −7": small code, tabular digits, green then red; a zero count is left out.
 struct ChangeCounts: View {
     let added: Int
     let removed: Int
@@ -189,9 +174,6 @@ struct ChangeCounts: View {
     }
 }
 
-/// "Open in editor": an accent text button that opens a path (absolute, or relative to the
-/// chat's folder) through the openURL around it: in a Kore tab from a chat, else the user's
-/// default app for it.
 struct OpenInEditor: View {
     let path: String
     var folder: URL?
@@ -210,7 +192,6 @@ struct OpenInEditor: View {
     }
 }
 
-/// An accent text button, underlined on hover ("View changes", "Show all", "Open in editor").
 struct TextButton: View {
     let title: String
     var font: Font = TextStyle.labelMedium
@@ -240,6 +221,5 @@ struct TextButton: View {
 }
 
 extension StoryID.Changes {
-    /// A diff too large to show, or binary: its "Open in editor", by the file's name.
     package static func openInEditor(_ name: String) -> StoryID { StoryID(.changes, "openineditor", key: name) }
 }

@@ -51,7 +51,6 @@ struct OutputFollowerTests {
         try append(Array("10%\r20%\rdone\r\nnext\n\nlast\r".utf8), to: url)
         var follower = OutputFollower()
         #expect(follower.read(url) == .reset("10%\r20%\rdone\r\nnext\r\n\r\nlast\r", cut: false))
-        // The CR of a CRLF split across reads stays one line end.
         try append(Array("\n".utf8), to: url)
         #expect(follower.read(url) == .append("\n"))
     }
@@ -62,7 +61,7 @@ struct OutputFollowerTests {
         try append(Array("one\ntwo\n".utf8), to: url)
         var follower = OutputFollower()
         _ = follower.read(url)
-        try Data("x\n".utf8).write(to: url, options: .atomic)  // a new file in its place
+        try Data("x\n".utf8).write(to: url, options: .atomic)
         #expect(follower.read(url) == .reset("x\r\n", cut: false))
         let handle = try FileHandle(forWritingTo: url)
         try handle.truncate(atOffset: 0)
@@ -102,7 +101,6 @@ struct OutputFollowerTests {
         bytes += Array(lines(5..<7).utf8)
         #expect(follower.read(stream: bytes[...], base: 0) == .append(lines(5..<7).replacingOccurrences(of: "\n", with: "\r\n")))
         #expect(follower.read(stream: bytes[...], base: 0) == .none)
-        // Trimmed past what was read: read whole again, cut.
         let trimmed = bytes.count + 10
         guard case .reset(_, let cut) = follower.read(stream: Array(lines(20..<22).utf8)[...], base: UInt64(trimmed)) else { Issue.record("not a reset"); return }
         #expect(cut)

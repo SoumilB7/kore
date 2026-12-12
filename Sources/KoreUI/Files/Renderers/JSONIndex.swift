@@ -1,9 +1,5 @@
 import Foundation
 
-/// A JSON (or JSONL) file as one flat array of nodes in document order, each pointing back into
-/// the file's bytes: a container's children follow it, and `end` is where its subtree stops. No
-/// value is decoded until it's drawn or copied, so a 10 MB file costs its bytes plus 32 bytes a
-/// value.
 final class JSONIndex: Sendable {
     enum Kind: UInt8, Sendable {
         case object, array, string, number, bool, null
@@ -11,18 +7,12 @@ final class JSONIndex: Sendable {
 
     struct Node: Sendable {
         let kind: Kind
-        /// The key's bytes without quotes (objects' members); length 0 and start 0 otherwise.
         let keyStart: UInt32
         let keyLength: UInt32
-        /// The value's bytes: a string without its quotes; a container from its bracket to its
-        /// closing bracket.
         let valueStart: UInt32
         let valueLength: UInt32
-        /// Children (containers).
         let count: UInt32
-        /// The index past this node's subtree.
         let end: UInt32
-        /// The parent's index; `UInt32.max` for a root.
         let parent: UInt32
 
         var isContainer: Bool { kind == .object || kind == .array }
@@ -31,15 +21,12 @@ final class JSONIndex: Sendable {
 
     struct Failure: Error, Sendable {
         let message: String
-        /// 1-based.
         let line: Int
     }
 
     let data: Data
     let nodes: [Node]
-    /// The roots' indexes: one for JSON, one a line for JSONL.
     let roots: [UInt32]
-    /// JSONL: each root's 1-based line.
     let rootLines: [Int32]
 
     private init(data: Data, nodes: [Node], roots: [UInt32], rootLines: [Int32]) {
@@ -49,24 +36,18 @@ final class JSONIndex: Sendable {
         self.rootLines = rootLines
     }
 
-    // MARK: - Reading values
-
     func key(_ node: Node) -> String { string(start: node.keyStart, length: node.keyLength, limit: .max) }
 
-    /// A scalar's text as written (strings without quotes, escapes kept), cut at `limit`
-    /// characters for drawing.
     func value(_ node: Node, limit: Int = 300) -> String {
         string(start: node.valueStart, length: node.valueLength, limit: limit)
     }
 
-    /// The node's JSON as written in the file.
     func source(_ node: Node) -> String {
         let start = node.kind == .string ? node.valueStart - 1 : node.valueStart
         let length = node.kind == .string ? node.valueLength + 2 : node.valueLength
         return string(start: start, length: length, limit: .max)
     }
 
-    /// A string's value with its escapes decoded (for Copy Value).
     func decodedString(_ node: Node) -> String {
         let raw = "\"" + value(node, limit: .max) + "\""
         return (try? JSONDecoder().decode(String.self, from: Data(raw.utf8))) ?? value(node, limit: .max)
@@ -79,7 +60,6 @@ final class JSONIndex: Sendable {
         return text.count > limit ? String(text.prefix(limit)) : text
     }
 
-    /// The children of a container, by index.
     func children(_ index: Int) -> [Int] {
         let node = nodes[index]
         guard node.isContainer else { return [] }
@@ -93,7 +73,6 @@ final class JSONIndex: Sendable {
         return result
     }
 
-    /// Nodes whose key or scalar value holds `query` (case-insensitive), off the main actor.
     func matches(_ query: String) -> Set<Int> {
         let needle = Array(query.lowercased().utf8)
         guard !needle.isEmpty else { return [] }
@@ -129,9 +108,6 @@ final class JSONIndex: Sendable {
         return found
     }
 
-    // MARK: - Parsing
-
-    /// JSON, or JSONL when `lines` (a value per line, blank lines skipped).
     static func parse(_ data: Data, lines: Bool) throws -> JSONIndex {
         var nodes: [Node] = []
         var roots: [UInt32] = []
@@ -169,8 +145,6 @@ final class JSONIndex: Sendable {
             }
         }
 
-        /// Lines counted so far, up to `counted`: each call counts only what's new, so a JSONL
-        /// file's root lines cost one pass in all.
         private var lines = 1
         private var counted = 0
 
@@ -192,10 +166,7 @@ final class JSONIndex: Sendable {
 
         mutating func failure(_ message: String) -> Failure { Failure(message: message, line: line()) }
 
-        /// One value at `position`, with its subtree, iteratively (no recursion, so deep files
-        /// can't overflow the stack).
         mutating func value(into nodes: inout [Node], key: (UInt32, UInt32), parent: UInt32) throws {
-            // Open containers: their node index, kind, start byte, children so far, key.
             var stack: [(index: Int, kind: Kind, start: Int, count: UInt32, key: (UInt32, UInt32), parent: UInt32)] = []
             var nextKey = key
             var nextParent = parent
@@ -204,7 +175,6 @@ final class JSONIndex: Sendable {
                 guard position < bytes.count else { throw failure("The JSON ends too early") }
                 let byte = bytes[position]
                 if byte == 0x7B || byte == 0x5B {
-                    // Placeholder until the container closes.
                     nodes.append(Node(kind: .null, keyStart: 0, keyLength: 0, valueStart: 0, valueLength: 0, count: 0, end: 0, parent: 0))
                     stack.append((nodes.count - 1, byte == 0x7B ? .object : .array, position, 0, nextKey, nextParent))
                     position += 1
@@ -221,7 +191,6 @@ final class JSONIndex: Sendable {
                 } else {
                     try scalar(into: &nodes, key: nextKey, parent: nextParent)
                 }
-                // After a value: a comma, or the open container's closing bracket.
                 while let top = stack.last {
                     skipSpace()
                     guard position < bytes.count else { throw failure("The JSON ends too early") }
@@ -254,7 +223,6 @@ final class JSONIndex: Sendable {
                 valueLength: UInt32(position - top.start), count: top.count, end: UInt32(nodes.count), parent: top.parent)
         }
 
-        /// `"key":`, leaving `position` at the value.
         private mutating func memberKey() throws -> (UInt32, UInt32) {
             skipSpace()
             guard position < bytes.count, bytes[position] == 0x22 else { throw failure("Expected a key in quotes") }
@@ -262,7 +230,6 @@ final class JSONIndex: Sendable {
             skipSpace()
             guard position < bytes.count, bytes[position] == 0x3A else { throw failure("Expected : after a key") }
             position += 1
-            // A key of "" still counts as a key: start is never 0 inside an object.
             return (UInt32(start), UInt32(length))
         }
 
@@ -304,7 +271,6 @@ final class JSONIndex: Sendable {
             position += count
         }
 
-        /// A string at `position` (on its opening quote): its contents' start and length.
         private mutating func string() throws -> (Int, Int) {
             position += 1
             let start = position

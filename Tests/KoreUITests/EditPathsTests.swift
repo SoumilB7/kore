@@ -5,9 +5,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// What counts as a chat's edit for a folder's last work (the owner, 2026-12-04: "edits only"):
-/// Claude's Edit, Write, MultiEdit and NotebookEdit and Codex's file changes, each once its call
-/// ends well; never a command, a read, a failed or declined or stopped call, or a replay.
 @Suite("last work: what counts")
 struct EditPathsTests {
     static func started(_ id: String, _ name: String, _ path: String?) -> ChatEvent {
@@ -43,7 +40,6 @@ struct EditPathsTests {
     }
 
     @Test func claudesChangeAfterItsEndStillNamesTheFile() {
-        // Claude reports the change after the call's end: the same file, said again (harmless).
         let events = [Self.started("t", "Write", "/w/a.md"), Self.finished("t"), Self.changed("t", [Self.file("/w/a.md", .add)])]
         #expect(Self.run(events) == ["/w/a.md", "/w/a.md"])
     }
@@ -56,7 +52,6 @@ struct EditPathsTests {
     @Test func callsThatNeverEndDontPileUp() {
         var watch = EditPaths()
         for index in 0..<(EditPaths.most + 10) { _ = watch.edited(Self.started("t\(index)", "Edit", "/w/\(index)")) }
-        // Past the limit what was waiting goes; the newest still counts.
         let last = EditPaths.most + 9
         #expect(watch.edited(Self.finished("t\(last)")) == ["/w/\(last)"] && watch.edited(Self.finished("t0")).isEmpty)
     }

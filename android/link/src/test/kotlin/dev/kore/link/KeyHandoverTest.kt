@@ -17,7 +17,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** rekey.json on the phone (RC1): the same bytes as KoreTrust, and what its book takes or refuses. */
 class KeyHandoverTest {
     private val fixture = Fixtures.json("rekey.json")
     private val bind = Fixtures.json("bind.json")
@@ -62,14 +61,11 @@ class KeyHandoverTest {
         assertEquals("This Mac's clock is off by 60 min behind; set it right and try again.", Rekey.Refusal.ClockOff(-3600).line)
     }
 
-    /** R1-N1: a pin marked an enclave key (the Mac said so, or after its one handover) never moves this way. */
     @Test fun anEnclaveMarkedPinTakesNoHandover() {
         val marked = listOf(mac(device).copy(identityKey = oldKey, enclaveKey = true), box())
         assertEquals(Rekey.Verdict.Refused(Rekey.Refusal.OwnerNeeded), Rekey.check(ask, device, marked, at))
-        // A pin from before 0.3.12, or one the Mac said was a file key: once.
         assertEquals(Rekey.Verdict.Swap, Rekey.check(ask, device, listOf(mac(device).copy(identityKey = oldKey, enclaveKey = false)), at))
         assertEquals(Rekey.Verdict.Swap, Rekey.check(ask, device, book(), at))
-        // The mark and this phone's own note survive the book on disk; the note never goes on the wire.
         val kept = mac(device).copy(enclaveKey = true, keyChangedAt = 42L)
         assertEquals(true, Device.fromJson(kept.toJson())?.enclaveKey)
         assertEquals(null, Device.fromJson(kept.toJson())?.keyChangedAt)

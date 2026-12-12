@@ -6,8 +6,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// Link 1.12's file verbs on the box (`HostFilesOps`): what the Mac ran as `sh -c` over SSH.
-/// A temp folder per test, the verbs called directly.
 @Suite("kore-host 1.12 file verbs", .serialized)
 @MainActor
 struct FileVerbTests {
@@ -37,8 +35,6 @@ struct FileVerbTests {
         func finish() { try? FileManager.default.removeItem(atPath: root) }
     }
 
-    // MARK: sync.apply
-
     @Test func applyDeletesFilesAndTheFoldersTheyLeaveEmpty() throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -61,7 +57,6 @@ struct FileVerbTests {
         let rig = try Rig()
         defer { rig.finish() }
         let result = rig.files.apply(id: "1", root: rig.work, deletes: ["src", "escape"], mkdirs: [])
-        // `escape` is a link: a link to a folder is left too, as the shell's `[ ! -d ]` left it.
         #expect(result.ok && result.deleted == 0 && result.skipped == 2)
         #expect(rig.there(rig.work + "/src/b.txt") && rig.there(rig.work + "/escape"))
     }
@@ -81,7 +76,6 @@ struct FileVerbTests {
         defer { rig.finish() }
         #expect(rig.files.apply(id: "1", root: rig.outside, deletes: ["key.txt"], mkdirs: []).code == .deniedPath)
         #expect(rig.files.apply(id: "2", root: rig.home + "/notes", deletes: ["x"], mkdirs: []).code == .deniedPath)
-        // Through a link out of the served folder.
         #expect(rig.files.apply(id: "3", root: rig.work + "/escape", deletes: ["key.txt"], mkdirs: []).code == .deniedPath)
         #expect(rig.there(rig.outside + "/key.txt"))
     }
@@ -102,8 +96,6 @@ struct FileVerbTests {
         #expect(result.ok && result.made == 2 && result.skipped == 0)
         #expect(HostFiles.look(rig.work + "/new/inner")?.kind == .dir)
     }
-
-    // MARK: fs.stat, fs.find
 
     @Test func statCountsCarriedFilesAndTheRoomLeft() throws {
         let rig = try Rig()
@@ -137,8 +129,6 @@ struct FileVerbTests {
         #expect(rig.files.find(id: "2", path: rig.home + "/notes").code == .deniedPath)
     }
 
-    // MARK: fs.delete {landing}
-
     @Test func aLandingGoesToTheTrash() throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -158,8 +148,6 @@ struct FileVerbTests {
         }
         #expect(rig.there(rig.work + "/src") && rig.there(rig.work + "/a.txt"))
     }
-
-    // MARK: Policy
 
     @Test(arguments: [ControlKind.syncApply, .fsStat, .fsFind, .fsDelete])
     func theVerbsNeedAFullGrant(_ kind: ControlKind) {
@@ -184,13 +172,11 @@ struct FileVerbTests {
         #expect(host.welcome(control: .full).caps.contains(LinkFsOps.cap) == true)
         #expect(host.welcome(control: .act).caps.contains(LinkFsOps.cap) == false)
         #expect(host.welcome(control: .watch).caps.contains(LinkFsOps.cap) == false)
-        // 1.15: a file's bytes, to a full grant only.
         #expect(host.welcome(control: .full).caps.contains(LinkFiles.bytesCap) == true)
         #expect(host.welcome(control: .act).caps.contains(LinkFiles.bytesCap) == false)
     }
 }
 
-/// Link 1.12's limits on a watch or act grant (`HostLimits`), on a clock the test turns.
 @Suite("kore-host 1.12 rate limits")
 struct RateLimitTests {
     let start = Date(timeIntervalSince1970: 1_800_000_000)
@@ -201,7 +187,6 @@ struct RateLimitTests {
         var limits = HostLimits()
         for _ in 0..<40 { #expect(limits.admit(note, at: start) == .ok) }
         #expect(limits.admit(note, at: start) == .drop)
-        // A second later, 20 more.
         #expect(limits.admit(note, at: start + 1) == .ok)
     }
 
@@ -256,8 +241,6 @@ struct RateLimitTests {
     }
 }
 
-/// The limits on the wire: an act grant past them is told `bye rateLimited`; a full grant isn't
-/// limited. The daemon's clock stands still, so nothing refills.
 @Suite("kore-host 1.12 rate limits on the link", .serialized)
 @MainActor
 struct RateLimitLinkTests {
@@ -291,7 +274,6 @@ struct RateLimitLinkTests {
     }
 }
 
-/// Link 1.12's attention on the box and `presence`: Claude and Codex chats alike.
 @Suite("kore-host 1.12 attention and presence", .serialized)
 @MainActor
 struct AttentionTests {
@@ -313,7 +295,6 @@ struct AttentionTests {
         return Setup(rig: rig, backend: backend, hc: hc, grant: grant)
     }
 
-    /// `grant`: another than the setup's, for a second client (a grant's newer link replaces its older).
     func connect(_ s: Setup, grant: Grant? = nil) async throws -> Client {
         let client = try Client(s.rig.paths.socket)
         try await until { !client.got.isEmpty }
@@ -322,7 +303,6 @@ struct AttentionTests {
         return client
     }
 
-    /// A command answered: everything the box sent before it has come.
     func roundTrip(_ client: Client, _ id: String) async throws {
         client.socket.send(.cmd(id: id, .control(.foldersList, ControlArgs())))
         try await until { client.got.contains { if case .result(let r) = $0 { r.id == id } else { false } } }
@@ -356,7 +336,6 @@ struct AttentionTests {
         try await said("clear", s, client) { events(client).contains { $0.0 == .clear } }
     }
 
-    /// `until`, and on a timeout what the client heard and what the chat holds.
     func said(_ what: String, _ s: Setup, _ client: Client, _ check: () -> Bool) async throws {
         do {
             try await until(check)
@@ -424,7 +403,9 @@ struct AttentionTests {
         try await until { events(client).contains { $0.0 == .open } }
         let mark = client.got.count
         client.socket.send(.presence(onScreen: true, chatId: s.hc.id))
-        try await until { client.got[mark...].contains { if case .snapshot = $0 { true } else { false } } }
+        try await until {
+            client.got[mark...].contains { if case .delta(_, _, let chats?, _, _, _?) = $0 { chats.contains { $0.id == s.hc.id } } else { false } }
+        }
     }
 
     @Test func aClientThatNeverSaysIsOnScreen() async throws {

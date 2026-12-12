@@ -6,9 +6,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// The file guard in a chat an Arsenal chat opened: Kore's hook rides its CLI in any mode while
-/// it's a helper (and goes once the owner takes it over); the hook's ask is a card that says in
-/// one line what goes; only the owner allows it, never an agent, the one that opened it included.
 @MainActor
 @Suite("Helper file guard: the card and who allows it", .serialized)
 struct HelperFileGuardChatTests {
@@ -41,7 +38,6 @@ struct HelperFileGuardChatTests {
         func close() async { sink.finish() }
     }
 
-    /// Kore's hook asking about `command` with `reason`, as claude sends it, and its card.
     static func card(_ command: String, reason: String) throws -> Approval {
         let request: JSONValue = .object([
             "subtype": "can_use_tool", "tool_name": "Bash", "input": .object(["command": .string(command)]), "tool_use_id": "toolu_d",
@@ -56,10 +52,8 @@ struct HelperFileGuardChatTests {
         let card = try Self.card("rm -rf old/ old-backup/ old-notes.md", reason: HelperFileGuard.reason(["old/", "old-backup/", "old-notes.md"]))
         #expect(card.title == "Deletes old/, old-backup/ and old-notes.md")
         #expect(card.fileGuard && card.autoStop && !card.canAlwaysAllow && card.alwaysRule == nil)
-        // Another hook's ask stays as it was.
         let other = try Self.card("sudo reboot", reason: "Kore asks you first.")
         #expect(!other.fileGuard && other.title.hasPrefix("Auto asks: sudo reboot"))
-        // On the wire (a phone, a box) it keeps saying so.
         let again = try JSONDecoder().decode(Approval.self, from: JSONEncoder().encode(card))
         #expect(again.fileGuard && again.title == card.title)
     }
@@ -76,7 +70,6 @@ struct HelperFileGuardChatTests {
         parent.setMode("auto", remember: false)
         helper.opener = ArsenalOpener(by: parent.arsenalKey, turn: nil)
         helper.approvals.apply(.approvalRequested(card))
-        // Its opener, at an Act tier, allows it as the owner's Run once would (the owner, 2026-12-08).
         let said = helper.arsenalAnswer("r-del", [], deny: false, allow: true, by: parent, tier: .own)
         #expect((try? said.get()) == "Ran once.", "\(said)")
         for _ in 0..<200 where backend.answered.isEmpty { await Task.yield() }

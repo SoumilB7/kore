@@ -2,16 +2,11 @@ import Foundation
 import KoreUI
 import src
 
-/// A chat's link of another scheme asks once, naming the exact link and the app it goes to (the
-/// file audit's H3; the owner via Kore-main, 2026-12-03): Cancel hands nothing over, Open hands
-/// it to the system (noted, never opened, under storylines). A link to a script in the folder
-/// opens it in a Kore tab, as text: never run.
 final class LinkAsksFirst: ChatStoryline {
     static let share = "smb://files.example/share"
     static let tool = "tools/run.command"
     static let shown = "Mount the share, or run the tool."
 
-    /// The links noted before: a run's earlier storylines noted theirs.
     @MainActor private static var notedBefore = 0
     override class var tags: Set<Tag> { [.chat] }
 
@@ -63,10 +58,6 @@ final class LinkAsksFirst: ChatStoryline {
     }
 }
 
-/// An HTML page a chat links to shows with its scripts off (the file audit's H1, as VS Code shows
-/// one), and one quiet line offers to run them for this file. Off, a script's own click on a link
-/// opens nothing; only a real click does. On, the page's script runs, and its click on a link of
-/// its own still opens nothing.
 final class HTMLScriptsOff: ChatStoryline {
     static let page = "site/page.html"
     static let docs = "https://example.com/docs"
@@ -120,8 +111,6 @@ final class HTMLScriptsOff: ChatStoryline {
     }
 }
 
-/// A link in the active HTML tab's page clicked: by the owner (`real`, as the pointer's click
-/// in the page is), or by a script of the page's.
 private struct PageClick: Step {
     let selector: String
     let real: Bool

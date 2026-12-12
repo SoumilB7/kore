@@ -1,14 +1,9 @@
 import AppKit
+import KoreModel
 import KoreUI
 import src
 import SwiftUI
 
-// The board's controls that no other storyline uses as a person does: a click on a tile, a
-// chip's handle (double-click, drag), a header's double-click, a section's name double-clicked,
-// a gutter's double-click, a section header dragged onto another, a card's Deny, its one-line
-// composer and its Stop, and an empty section's New Claude / New Codex.
-
-/// A card that isn't focused: a click on it focuses it.
 final class DriveNetBoardTileClick: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive] }
     override class var variants: [Variant] { [.claude] }
@@ -24,8 +19,6 @@ final class DriveNetBoardTileClick: BoardStoryline {
     }
 }
 
-/// A chip: a double-click on its handle makes it a card; dragged by its handle onto another
-/// tile's right edge, it lands there.
 final class DriveNetBoardChip: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive] }
     override class var variants: [Variant] { [.codex] }
@@ -64,7 +57,6 @@ final class DriveNetBoardChip: BoardStoryline {
     }
 }
 
-/// A full tile's header double-clicked makes it a card; again, full.
 final class DriveNetBoardHeaderToggle: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive] }
     override class var variants: [Variant] { [.claude] }
@@ -84,8 +76,6 @@ final class DriveNetBoardHeaderToggle: BoardStoryline {
     }
 }
 
-/// A section's name double-clicked turns into its field, with the keys; a new name and Return
-/// rename it.
 final class DriveNetBoardSectionRename: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive] }
     override class var variants: [Variant] { [.codex] }
@@ -112,8 +102,6 @@ final class DriveNetBoardSectionRename: BoardStoryline {
     }
 }
 
-/// Two sections at seven tenths and three: a double-click on the line between them makes them
-/// even.
 final class DriveNetBoardGutterEqualise: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive] }
     override class var variants: [Variant] { [.claude] }
@@ -135,7 +123,6 @@ final class DriveNetBoardGutterEqualise: BoardStoryline {
     }
 }
 
-/// Reviews' header dragged onto Backend merges it there: one section of three.
 final class DriveNetBoardSectionMerge: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive] }
     override class var variants: [Variant] { [.codex] }
@@ -163,7 +150,6 @@ final class DriveNetBoardSectionMerge: BoardStoryline {
     }
 }
 
-/// A turn asks for Bash; Deny on the card answers it: nothing runs, the chat says so.
 final class DriveNetBoardCardDeny: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive, .approvals] }
     override class var script: CLIScript {
@@ -196,8 +182,6 @@ final class DriveNetBoardCardDeny: BoardStoryline {
     }
 }
 
-/// A card's one-line composer: a click puts the caret there, the message and Return send it,
-/// and the answer comes.
 final class DriveNetBoardCardComposer: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive] }
 
@@ -222,7 +206,6 @@ final class DriveNetBoardCardComposer: BoardStoryline {
     }
 }
 
-/// A card's Stop while its turn runs a long command: the turn ends, interrupted.
 final class DriveNetBoardCardStop: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive] }
     override class var script: CLIScript {
@@ -236,7 +219,6 @@ final class DriveNetBoardCardStop: BoardStoryline {
             Expect("its turn running, Stop on the card") { story in
                 let tile = try DriveNetBoardTiles.picked(story)
                 let chat = try DriveNetBoardTiles.chat(story)
-                // Sent isn't begun: the second turn's start has come.
                 let begun = story.events.filter { event in
                     if event.chat == chat.id, case .turnStarted = event.event { true } else { false }
                 }.count >= 2
@@ -257,7 +239,6 @@ final class DriveNetBoardCardStop: BoardStoryline {
     }
 }
 
-/// An empty section's New Claude / New Codex starts that chat there.
 final class DriveNetBoardSlotProvider: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive] }
     override class var chats: Int { 2 }
@@ -283,8 +264,6 @@ final class DriveNetBoardSlotProvider: BoardStoryline {
     }
 }
 
-// MARK: - Helpers
-
 @MainActor
 enum DriveNetBoardTiles {
     final class Kept {
@@ -304,7 +283,6 @@ enum DriveNetBoardTiles {
         return chat
     }
 
-    /// The smallest tile and the largest, by area (the smallest kept).
     static func pick(_ story: StoryContext) throws -> (small: UUID, large: UUID) {
         let tiles = try BoardProbe.frames(story).tiles.sorted { $0.value.width * $0.value.height < $1.value.width * $1.value.height }
         guard let small = tiles.first?.key, let large = tiles.last?.key, small != large else { throw StoryFailure.modelMissing("two tiles") }
@@ -314,8 +292,6 @@ enum DriveNetBoardTiles {
         return (small, large)
     }
 
-    /// The smallest tile made a card (as its ⋯ would); optionally another focused, or a message
-    /// sent from its chat.
     static func cardSmallest(focusOther: Bool = false, send: String? = nil) -> [any Step] {
         [
             Do("Make the smallest tile a card") { story in
@@ -329,7 +305,6 @@ enum DriveNetBoardTiles {
         ]
     }
 
-    /// The smallest tile, or the one picked before, made a chip.
     static func chipSmallest() -> [any Step] {
         [
             Do("Make the smallest tile a chip") { story in
@@ -347,7 +322,6 @@ enum DriveNetBoardTiles {
         }
     }
 
-    /// A Reviews section right of Backend, with the strip's last chat or empty.
     static func reviews(withChat: Bool) -> Do {
         Do("A Reviews section" + (withChat ? " with the third chat" : ", empty")) { story in
             let model = try BoardProbe.model(story), tab = try BoardProbe.tab(story)
@@ -360,7 +334,6 @@ enum DriveNetBoardTiles {
         }
     }
 
-    /// Backend's share of the two sections' width.
     static func share(_ what: String, _ share: CGFloat) -> Expect {
         Expect(what, found: { story in
             guard let model = try? BoardProbe.model(story), let frames = try? BoardProbe.frames(story) else { return nil }
@@ -374,8 +347,6 @@ enum DriveNetBoardTiles {
     }
 }
 
-/// Clicks an element whose id the board gives at the time, as a person's mouse does: the point
-/// checked to be the element's.
 struct DriveNetBoardPointer: Step {
     let what: String
     let count: Int
@@ -393,7 +364,6 @@ struct DriveNetBoardPointer: Step {
     }
 }
 
-/// A click at an element whose id the board gives at the time (a field's caret, a button).
 struct DriveNetBoardClick: Step {
     let what: String
     let id: @MainActor @Sendable (StoryContext) throws -> StoryID
@@ -406,7 +376,6 @@ struct DriveNetBoardClick: Step {
     @MainActor func run(_ story: StoryContext) async throws { try await Click(.id(try id(story))).run(story) }
 }
 
-/// Waits for the keys in an element whose id the board gives at the time.
 struct DriveNetBoardWaitForFocus: Step {
     let id: @MainActor @Sendable (StoryContext) throws -> StoryID
     var label: String { "Wait for the keys there" }

@@ -7,9 +7,6 @@ import Testing
 
 @testable import KoreLink
 
-/// The phones' listener follows KoreNet's switch (step 5a): on and its tailnet chosen, it looks
-/// (and opens with the Add device window); off, everything goes. Waits are for the switch's and
-/// the listener's own events.
 @MainActor
 @Suite("mac net switch", .serialized, .timeLimit(.minutes(1)))
 struct MacNetSwitchTests {
@@ -33,11 +30,9 @@ struct MacNetSwitchTests {
         let changes = Feed<String>()
         mac.changed = { changes.send($0) }
         defer { mac.stop() }
-        // Off: nothing read, nothing bound, even with the window open.
         mac.openAddWindow()
         #expect(!mac.listening && tailnet.listens == 0)
         mac.closeAddWindow()
-        // On: the tailnet is chosen and the listener looks; the window opens the port.
         net.set(true)
         await settled.next { $0 == "chose" }
         await drainMain()
@@ -45,7 +40,6 @@ struct MacNetSwitchTests {
         mac.openAddWindow()
         await changes.next { $0 == "listening" }
         #expect(mac.bound == ["100.64.0.1", "fd7a:115c:a1e0::1"])
-        // Off again: the port closes.
         net.set(false)
         await changes.next { $0 == "closed" }
         #expect(!mac.listening && !mac.addOpen)

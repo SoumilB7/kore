@@ -3,19 +3,13 @@ import KoreCore
 import SwiftUI
 import WebKit
 
-/// An SVG drawn by WebKit as an image on a page of its own, fitted to the view: vectors stay
-/// vectors at every zoom, and SMIL or CSS animation plays. The page runs no script (an SVG shown
-/// as an image runs none of its own), reads nothing but its own bytes, and goes nowhere. Its web
-/// view exists only while it's shown; the page keeps the bytes to show it again.
 @MainActor final class VectorPage {
     let url: URL
-    /// The SVG's own size in points, once read.
     private(set) var size: CGSize?
     private var data: Data?
     fileprivate weak var view: VectorWebView?
     private let delegate = VectorDelegate()
     private let id = String(UUID().uuidString.prefix(8))
-    /// The zoom shown changed (a pinch, a resize, the bytes read).
     var zoomChanged: (CGFloat) -> Void = { _ in }
 
     private static let minimum: CGFloat = 0.02
@@ -23,19 +17,14 @@ import WebKit
 
     nonisolated static func handles(_ url: URL) -> Bool { url.pathExtension.lowercased() == "svg" }
 
-    /// `data` and `size` when they're read already (the Files tab reads them to decide).
     init(url: URL, data: Data? = nil, size: CGSize? = nil) {
         self.url = url
         self.data = data
         self.size = size
     }
 
-    /// Its window, while shown.
     var window: NSWindow? { view?.window }
 
-    // MARK: Zoom: 100% is the SVG's own size; the page itself fits it.
-
-    /// Shown size over own size with the page unmagnified.
     private var fitScale: CGFloat {
         guard let view, let size, size.width > 0, size.height > 0, view.bounds.width > 0, view.bounds.height > 0 else { return 1 }
         return min(view.bounds.width / size.width, view.bounds.height / size.height)
@@ -47,7 +36,6 @@ import WebKit
     func zoom(by factor: CGFloat) { magnify(to: (view?.magnification ?? 1) * factor) }
     func fit() { magnify(to: 1) }
 
-    /// Double-click: fit, or the SVG's own size.
     fileprivate func toggleFit() {
         if abs(zoom - 1) < 0.01 { fit() } else { setZoom(1) }
     }
@@ -59,7 +47,6 @@ import WebKit
         zoomChanged(zoom)
     }
 
-    /// After a pinch or a resize, once WebKit has applied it.
     fileprivate func reportZoom() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -67,23 +54,17 @@ import WebKit
         }
     }
 
-    // MARK: The web view
-
     fileprivate func make() -> VectorWebView {
         let configuration = WKWebViewConfiguration()
-        // A private store and no script: nothing outlives the view, nothing runs in it.
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.mediaTypesRequiringUserActionForPlayback = .all
-        // The offline rules before anything loads: waited for below when not compiled yet.
         if let rules = OfflineRules.compiled { configuration.userContentController.add(rules) }
         let view = VectorWebView(frame: .zero, configuration: configuration)
         view.page = self
         view.navigationDelegate = delegate
-        // Transparent: the viewer's ground shows, with no white box while it loads.
         view.setValue(false, forKey: "drawsBackground")
         view.allowsMagnification = true
-        // A file dropped on it would be loaded in its place.
         view.unregisterDraggedTypes()
         view.setStoryID(StoryID.Viewer.svg)
         self.view = view
@@ -111,7 +92,6 @@ import WebKit
         }
     }
 
-    /// Lets the web view go (its content process ends with it); the bytes stay.
     fileprivate func release(_ view: VectorWebView) {
         view.stopLoading()
         view.navigationDelegate = nil
@@ -121,7 +101,6 @@ import WebKit
         }
     }
 
-    /// The page: the SVG as an image, from its own bytes, contained in the view.
     private nonisolated static func page(url: URL, data: Data?) -> (data: Data, size: CGSize?, html: String)? {
         guard let data = data ?? FileBytes.read(url, cap: Limit.renderBytes) else { return nil }
         let size = SVGFile.ownSize(data)
@@ -133,14 +112,12 @@ import WebKit
         return (data, size, html)
     }
 
-    /// The page as WebKit drew it, while shown, for storylines.
     func storySnapshot() async -> NSImage? {
         guard let view, view.window != nil else { return nil }
         return try? await view.takeSnapshot(configuration: nil)
     }
 }
 
-/// The SVG's web view, in the viewer or a file tab.
 struct VectorCanvas: NSViewRepresentable {
     let page: VectorPage
 
@@ -182,7 +159,6 @@ final class VectorWebView: WKWebView {
     }
 }
 
-/// The page that was asked for loads; nothing else does (no links, no drops, no redirects).
 private final class VectorDelegate: NSObject, WKNavigationDelegate {
     func webView(
         _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,

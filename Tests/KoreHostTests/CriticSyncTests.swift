@@ -11,7 +11,6 @@ import Testing
 struct CriticSyncTests {
     let box = BoxStateTests()
 
-    /// A rename kept while the CLI slept; the CLI says its old custom title at start.
     @Test func pendingRenameSurvivesCLIStartTitle() async throws {
         StateCLI.startTitle = "Old"
         defer { StateCLI.startTitle = nil }
@@ -22,13 +21,11 @@ struct CriticSyncTests {
         let chat = try #require(rig.host.live(hc))
         await chat.startOnce()
         try await until { hc.record.renamePending == nil && made.last.calls.contains { $0.hasPrefix("rename") } }
-        // The rename's answer lands a few hops later: no clock, only turns of the main actor.
         for _ in 0..<100 where chat.title != "Release notes" { await Task.yield() }
         #expect(made.last.calls.contains("rename Release notes"))
         #expect(hc.record.title == "Release notes" && chat.title == "Release notes")
     }
 
-    /// A phone's rollback (the box chat's own) holds a Mac's message: its id should survive.
     @Test func macSendHeldByPhoneRollbackKeepsItsId() async throws {
         let (rig, hc, made) = try box.rig()
         defer { rig.finish() }
@@ -53,7 +50,6 @@ struct CriticSyncTests {
         #expect(hc.stream.holds(message: "mac-1"))
     }
 
-    /// A Mac's rollback (a call) while a phone's message arrives: the phone's row should stay.
     @Test func phoneSendDuringMacRollbackKeepsItsRow() async throws {
         let (rig, hc, made) = try box.rig()
         defer { rig.finish() }
@@ -70,8 +66,6 @@ struct CriticSyncTests {
         defer { client.close() }
         let rolling = Task { try await client.call(hc.id, .rollback(message: nil, text: "first")) }
         try await until { made.last.calls.contains("rollback") && release != nil }
-        // The phone sends meanwhile: held until the rollback is done (main sent it at once, and
-        // the rollback's history then replaced its row).
         #expect(chat.sendFromLink("from the phone"))
         release?.resume()
         #expect(try await rolling.value.ok)

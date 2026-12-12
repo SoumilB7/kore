@@ -12,7 +12,8 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// A CLI that answers nothing on its own: Mac chats sent a message here start no real CLI.
+private let arsenalParityBoxMemoryDomain = testDomain("arsenal-parity-box-memory")
+
 @MainActor
 final class ParityStandIn: ChatBackend {
     let events: AsyncStream<ChatEvent>
@@ -39,17 +40,10 @@ final class ParityStandIn: ChatBackend {
     func close() async { sink.finish() }
 }
 
-/// Arsenal 1:1 (the owner, 2026-11-18): a chat on a box has the same tools as a chat on the Mac,
-/// at the same tiers, with the same answers, refusals and limits. Every tool is called at every
-/// tier from a Mac chat (through the agent socket, as `kore mcp` calls it) and from a box chat
-/// (as kore-host's `agent.call` reaches the Mac), each on a chat in its own window, and what each
-/// agent reads is compared, its own ids and names aside. Inside the agent channel's suite: one
-/// channel, one set of grants, so its tests take turns with these.
 extension AgentChannelTests {
     @MainActor
     @Suite("Arsenal 1:1, Mac and box", .serialized)
     struct ArsenalParityTests {
-        /// A Mac window and a box window, each with a caller and a chat it acts on.
         @MainActor
         final class Rig {
             let windows: [NSWindow]
@@ -62,7 +56,6 @@ extension AgentChannelTests {
             let connection: HostConnection
             let binding: BoxBinding
             let socket: String
-            /// Every chat's reminders, on a clock that moves by hand.
             let clock = RemindClock()
             lazy var reminders = Reminders(clock: clock)
 
@@ -73,7 +66,6 @@ extension AgentChannelTests {
                 connection = HostConnection(alias: alias, cache: HostCache(alias: alias, root: URL(fileURLWithPath: "/tmp/\(alias)")))
                 HostConnection.adopt(connection)
                 binding = BoxBinding(alias: alias, folder: "/home/me/app")
-                // Both folders are "app": a refusal naming one reads the same.
                 let macFolder = URL(fileURLWithPath: "/tmp/\(alias)/app")
                 try FileManager.default.createDirectory(at: macFolder, withIntermediateDirectories: true)
                 mac = Workspace(folder: macFolder, restore: false)
@@ -103,12 +95,9 @@ extension AgentChannelTests {
                     return window
                 }
                 AgentPasses.shared.register(macCaller.agentPass, pid: getppid())
-                // A reminder's line says its time: one clock for both sides.
                 for chat in [macCaller, macTarget, boxCaller, boxTarget] { chat.reminders = reminders }
             }
 
-            /// The channel opened afresh (its limits new), the callers at `tier`, the chats they act on
-            /// readable and idle (a tier's `kore_send` leaves them working: the stand-in never ends a turn).
             func open(_ tier: AgentTier) {
                 for chat in [macTarget, boxTarget] { chat.status.setRunning(false) }
                 AgentGrants.stopAll()
@@ -129,20 +118,17 @@ extension AgentChannelTests {
             }
         }
 
-        /// What the agent reads: ok, and its text with each side's own ids and names put as tokens.
         struct Said: Equatable, CustomStringConvertible {
             let ok: Bool
             let text: String
             var description: String { "\(ok ? "ok" : "refused") \(text)" }
         }
 
-        /// One call, its arguments with tokens each side fills in.
         struct Call: @unchecked Sendable {
             let tool: String
             let args: [String: Any]
         }
 
-        /// Every tool, the destructive ones last; each side acts on the chat in its own window.
         static let calls: [Call] = [
             Call(tool: "kore_whoami", args: [:]), Call(tool: "kore_caps", args: [:]), Call(tool: "kore_list_chats", args: [:]),
             Call(tool: "kore_show_chat", args: ["chat": "{target}"]), Call(tool: "kore_read_chat", args: ["chat": "{target}", "last": 5]),
@@ -163,11 +149,9 @@ extension AgentChannelTests {
             Call(tool: "kore_remind", args: ["chat": "{target}", "after": "2h"]), Call(tool: "kore_remind_clear", args: ["chat": "{target}"]),
             Call(tool: "kore_remind_clear", args: [:]),
             Call(tool: "kore_close_window", args: ["window": "no-such-window"]),
-            // Last: what's past the minute's limit at the top tiers reads the same on both sides.
             Call(tool: "kore_archive", args: ["chat": "zzzzzzzz"]), Call(tool: "kore_unarchive", args: ["chat": "zzzzzzzz"]),
         ]
 
-        /// Fills in a side's tokens.
         static func filled(_ args: [String: Any], _ tokens: [String: String]) -> [String: Any] {
             args.mapValues { value in
                 guard var text = value as? String else { return value }
@@ -176,15 +160,11 @@ extension AgentChannelTests {
             }
         }
 
-        /// A side's own ids, names and folder put as tokens, and either off line as one: a Codex chat on
-        /// the Mac needs Full access to reach Kore, one on a box doesn't (its server runs outside the
-        /// sandbox), so only the Mac's says so.
         static func said(_ ok: Bool, _ text: String, _ names: [(String, String)]) -> Said {
             var text = text
             for off in [AgentTools.offLine(box: false), AgentTools.offLine(box: true)] { text = text.replacingOccurrences(of: off, with: "{off}") }
             for (name, token) in names where !name.isEmpty { text = text.replacingOccurrences(of: name, with: token) }
             guard ok, let data = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return Said(ok: ok, text: text) }
-            // A result's shape and its words; ids and lists are each side's own.
             return Said(ok: true, text: data.keys.sorted().joined(separator: ",") + " · " + (data["message"] as? String ?? ""))
         }
 
@@ -205,8 +185,6 @@ extension AgentChannelTests {
             ]
         }
 
-        /// The Mac chat's calls on one connection, each as `kore mcp` makes it: its arguments, the tier
-        /// check against what the welcome allows, and the answer as the agent reads it.
         func macCalls(_ rig: Rig, _ tier: AgentTier) async -> [Said] {
             let calls = Self.calls.map { Call(tool: $0.tool, args: Self.filled($0.args, tokens(rig, mac: true, tier: tier))) }
             let (path, pass) = (rig.socket, rig.macCaller.agentPass)
@@ -234,7 +212,6 @@ extension AgentChannelTests {
             return raw.map { Self.said($0.0, $0.1, names) }
         }
 
-        /// The box chat's calls, as kore-host passes each to the Mac.
         func boxCalls(_ rig: Rig, _ tier: AgentTier) async -> [Said] {
             let tokens = tokens(rig, mac: false, tier: tier)
             let names = names(rig, mac: false)
@@ -248,8 +225,6 @@ extension AgentChannelTests {
             return out
         }
 
-        /// kore-host on its own, no Mac connected: a box with a caller and a chat it acts on, in a
-        /// folder named as the Mac's are.
         @MainActor
         final class BoxAlone {
             let root: URL
@@ -268,7 +243,6 @@ extension AgentChannelTests {
                 ])
                 try HostConfig(folders: [folder.path]).save(paths.config)
                 host = HostDaemon.forTest(paths: paths)
-                // Before anything reads the box's accounts: the scratch home.
                 host.sessionEnv["HOME"] = root.path
                 host.pastSessions = { _, _ in [] }
                 host.services.backend = { _, _ in ParityStandIn() }
@@ -276,7 +250,6 @@ extension AgentChannelTests {
                 target = try #require(host.newChat(folder: folder.path, provider: "claude", modelId: nil))
             }
 
-            /// Limits new, the caller at `tier` (off: never given one), the chat it acts on readable and idle.
             func open(_ tier: AgentTier) {
                 for hc in host.chats where hc !== caller { host.sleep(hc) }
                 (host.boxArsenal.commands, host.boxArsenal.sends, host.boxArsenal.news, host.boxArsenal.made) = ([:], [:], [:], [:])
@@ -284,7 +257,6 @@ extension AgentChannelTests {
                 host.arsenalSaid("watch", target)
             }
 
-            /// Each call as the box answers it with no Mac: here, or that the Mac isn't connected.
             func calls(_ tier: AgentTier) async -> [(here: Bool, said: Said)] {
                 let names: [(String, String)] = [
                     (caller.id, "{caller}"), (target.id, "{target}"), (AgentRefs.short(caller.id), "{caller}"), (AgentRefs.short(target.id), "{target}"),
@@ -296,10 +268,9 @@ extension AgentChannelTests {
                 var out: [(Bool, Said)] = []
                 for call in ArsenalParityTests.calls {
                     let args = ArsenalParityTests.filled(call.args, tokens)
-                    guard host.answersHere(caller, call.tool, args, mac: false) else {
-                        // Counted as kore-host counts it (`HostAgent.ask`), as the Mac counts every call.
+                    guard host.owner(caller, call.tool, args) != .mac else {
                         _ = host.boxArsenal.commands[caller.id, default: RateLimiter(limit: ArsenalRules.perMinute, per: 60)].take()
-                        out.append((false, Said(ok: false, text: HostDaemon.notConnected)))
+                        out.append((false, Said(ok: false, text: host.unlinked(caller, call.tool, args).text)))
                         continue
                     }
                     let result = ArsenalRules.result(await host.arsenalCall(caller, call.tool, args), id: "")
@@ -314,9 +285,6 @@ extension AgentChannelTests {
             }
         }
 
-        /// The "box alone" column: every call kore-host answers itself reads as the Mac's answer for
-        /// a box chat, at every tier; the rest (forks, opens, asks, files, tabs, chats it hasn't)
-        /// say the Mac isn't connected. Its own calls are most of the table.
         @Test(arguments: ["claude", "codex"])
         func theBoxAloneAnswersAsTheMac(_ cli: String) async throws {
             let rig = try Rig(cli)
@@ -333,7 +301,7 @@ extension AgentChannelTests {
                     if boxAlone[n].here {
                         #expect(onMac[n] == boxAlone[n].said, "\(cli) \(tier.rawValue) \(call.tool) \(call.args)")
                     } else {
-                        #expect(boxAlone[n].said.text == HostDaemon.notConnected)
+                        #expect(!boxAlone[n].said.ok, "\(cli) \(tier.rawValue) \(call.tool): the Mac's, refused with why")
                     }
                 }
                 let here = boxAlone.filter(\.here).count
@@ -341,13 +309,11 @@ extension AgentChannelTests {
             }
         }
 
-        /// The Mac keeps a box chat's tier as it keeps its own chats', by its box and its id there, and
-        /// brings it back when the tab comes back (Kore restarted), to say to the box with its first look.
         @Test func theMacKeepsABoxChatsTierByItsBoxAndId() throws {
             let rig = try Rig("claude")
             defer { rig.finish() }
             let kept = ArsenalMemory.defaults
-            ArsenalMemory.defaults = UserDefaults(suiteName: "arsenal-parity-box-memory")!
+            ArsenalMemory.defaults = UserDefaults(suiteName: arsenalParityBoxMemoryDomain)!
             ArsenalMemory.clear()
             let allowed = Arsenal.shared.allowed
             defer {
@@ -361,11 +327,11 @@ extension AgentChannelTests {
             Arsenal.shared.setAllowed(true)
             Arsenal.shared.choose(.drive, rig.boxCaller)
             #expect(ArsenalMemory.tier(key: key) == .drive)
-            // As after a restart: the tab's chat has none until it's restored.
             rig.boxCaller.arsenal = nil
             Arsenal.shared.restore(rig.boxCaller)
+            #expect(rig.boxCaller.arsenal == nil)
+            Arsenal.shared.restore(rig.boxCaller, kept: true)
             #expect(rig.boxCaller.arsenal == .drive)
-            // Off is kept off.
             Arsenal.shared.turnOff(rig.boxCaller)
             #expect(ArsenalMemory.tier(key: key) == nil)
         }
@@ -375,8 +341,6 @@ extension AgentChannelTests {
             #expect(Set(Self.calls.map(\.tool)) == Set(AgentTools.tools().map(\.name)))
         }
 
-        /// kore_set_compact moves the chat's point as its context wheel does: its own at Window
-        /// , on the Mac and for a box chat alike; a point the wheel hasn't is refused.
         @Test(arguments: ["claude", "codex"])
         func setCompactMovesThePoint(_ cli: String) async throws {
             let rig = try Rig(cli)
@@ -414,11 +378,9 @@ extension AgentChannelTests {
                 #expect(onMac.count == Self.calls.count && onBox.count == Self.calls.count, "\(cli) \(tier)")
                 for (n, call) in Self.calls.enumerated() where n < min(onMac.count, onBox.count) {
                     #expect(onMac[n] == onBox[n], "\(cli) \(tier.rawValue) \(call.tool) \(call.args)")
-                    // Refused for the tier exactly when the tool needs more than this one.
                     let command = try #require(AgentTools.tool(call.tool)).command
                     let needed = try #require(AgentTier(rawValue: AgentTools.tierNeeded(command)))
                     let byTier = onBox[n].text.hasPrefix("This needs Arsenal's")
-                    // At Off, all but a chat's own reminder (`AgentCommand.atOff`).
                     let ownAtOff = AgentCommand.atOff.contains { $0.name == command } && ArsenalRules.namesOwn(call.args)
                     #expect(tier == .off ? (onBox[n].text == "{off}") != ownAtOff : byTier == (tier < needed), "\(cli) \(tier.rawValue) \(call.tool): \(onBox[n])")
                 }
@@ -429,10 +391,8 @@ extension AgentChannelTests {
             for tool in AgentTools.tools(box: true) {
                 #expect(HostToolServer.wait(tool.name, nil) == TimeInterval(AgentTools.answerWait(tool.command) + AgentTools.linkMargin), "\(tool.name)")
             }
-            // A wait's own timeout counts on both, capped alike.
             #expect(HostToolServer.wait("kore_wait", .object(["timeout": .number(30)])) == TimeInterval(30 + 15 + AgentTools.linkMargin))
             #expect(AgentTools.answerWait("chat.wait", ["timeout": 9999]) == 315)
-            // A file from a box, a fork, an open over the link: longer than a read.
             #expect(AgentTools.answerWait("file.fetch") > AgentTools.answerWait("chat.show"))
             #expect(AgentTools.answerWait("chat.reply") == AgentTools.answerWait("file.fetch"))
             #expect(AgentTools.answerWait("chat.fork") > AgentTools.answerWait("chat.new"))
@@ -448,7 +408,6 @@ extension AgentChannelTests {
             let channel = try #require(AgentChannel.current)
             let target = rig.boxTarget.id.uuidString
             let caller = rig.boxCaller.id.uuidString
-            // Waits on a working chat hold their places; one past the Mac's per process is turned away.
             var held: [Task<Data, Never>] = []
             for n in 0..<AgentSlots.perProcess {
                 held.append(Task { await channel.boxCall(chat: caller, "chat.wait", ["chat": target, "timeout": 300 + n]) })
@@ -457,7 +416,6 @@ extension AgentChannelTests {
             let refused = await channel.boxCall(chat: caller, "chat.wait", ["chat": target])
             let said = AgentTools.answer((try JSONSerialization.jsonObject(with: refused)) as? [String: Any] ?? [:], box: true)
             #expect(!said.ok && said.code == "rate_limited" && said.text == AgentTools.tooManyLine)
-            // The turn ends: every wait answers, and the places are free again.
             rig.boxTarget.status.setRunning(false)
             AgentGrants.stopAll()
             for task in held { _ = await task.value }
@@ -467,10 +425,6 @@ extension AgentChannelTests {
             #expect(AgentTools.answer((try JSONSerialization.jsonObject(with: whoami)) as? [String: Any] ?? [:], box: true).ok)
         }
 
-        /// What differs on purpose: a box chat opens chats on its box or the Mac (`place`). Asks go
-        /// both ways alike (the owner, 2026-11-19), at Device only, as everything done to another
-        /// device's chat is (the owner, 2026-12-06); files from another device, both ways, at Device
-        /// only (the owner, 2026-11-20).
         @Test func whatABoxChatDoesDifferently() async throws {
             let rig = try Rig("claude")
             defer { rig.finish() }
@@ -481,7 +435,6 @@ extension AgentChannelTests {
             func call(_ tool: String, _ args: [String: JSONValue]) async -> BoxToolResult {
                 await AgentBoxCalls.answer(rig.connection, BoxToolCall(id: "d", chatId: "bc1", tool: tool, args: .object(args)))
             }
-            // Box to Mac and Mac to box: at Workspace, refused alike, another device's.
             AgentGrants.set(.drive, chat: rig.boxTarget.id.uuidString)
             let channel = try #require(AgentChannel.current)
             let refused = await call("kore_ask", ["chat": .string(AgentReads.short(rig.macTarget.id.uuidString)), "text": .string("q")])
@@ -489,7 +442,6 @@ extension AgentChannelTests {
             let refusedLine = await channel.boxCall(chat: rig.macCaller.id.uuidString, "chat.ask", ["chat": AgentReads.short(rig.boxTarget.id.uuidString), "text": "q"])
             let refusedBack = AgentTools.answer((try JSONSerialization.jsonObject(with: refusedLine)) as? [String: Any] ?? [:], box: false)
             #expect(!refusedBack.ok && refusedBack.text == AgentTools.otherDeviceLine(has: "drive"), "\(refusedBack.text)")
-            // At Device: the same answer, the same rules after it.
             AgentGrants.set(.device, chat: rig.boxCaller.id.uuidString)
             AgentGrants.set(.device, chat: rig.macCaller.id.uuidString)
             let asked = await call("kore_ask", ["chat": .string(AgentReads.short(rig.macTarget.id.uuidString)), "text": .string("q")])
@@ -501,13 +453,11 @@ extension AgentChannelTests {
                 let data = try #require((try JSONSerialization.jsonObject(with: Data(said.utf8))) as? [String: Any])
                 #expect(Set(data.keys) == ["ask", "chat", "message"])
             }
-            // The target chat (another window's) is below Workspace: refused alike.
             AgentGrants.set(.watch, chat: rig.macTarget.id.uuidString)
             let notDrive = await call("kore_ask", ["chat": .string(AgentReads.short(rig.macTarget.id.uuidString)), "text": .string("q")])
             #expect(!notDrive.ok && notDrive.text.hasPrefix("Not asked:") && notDrive.text.hasSuffix("isn't at Workspace or above"), "\(notDrive.text)")
             AgentGrants.set(.drive, chat: rig.boxCaller.id.uuidString)
             AgentGrants.set(.drive, chat: rig.macCaller.id.uuidString)
-            // A file from another device: refused at Workspace, box to Mac and Mac to box.
             let notes = rig.mac.folder.appendingPathComponent("notes.md")
             try Data("notes".utf8).write(to: notes)
             let needs = "Not fetched: " + ArsenalFetch.Refusal.otherDevice.line
@@ -519,8 +469,6 @@ extension AgentChannelTests {
             #expect(!fetched.ok && fetched.text == needs, "\(fetched.text)")
             let down = AgentTools.answer(try await fromBox("/home/me/app/notes.md"), box: false)
             #expect(!down.ok && down.text == needs, "\(down.text)")
-            // At Device both pass the tier to fetch's own rules (each file here fails one before
-            // any copy: this box isn't online to carry it; ArsenalFetchTests carries them).
             AgentGrants.set(.device, chat: rig.boxCaller.id.uuidString)
             AgentGrants.set(.device, chat: rig.macCaller.id.uuidString)
             let missing = rig.mac.folder.appendingPathComponent("none.md").path
@@ -530,16 +478,12 @@ extension AgentChannelTests {
             #expect(!downAtDevice.ok && downAtDevice.text.hasPrefix("Not fetched: /etc/hosts is outside"), "\(downAtDevice.text)")
             AgentGrants.set(.drive, chat: rig.boxCaller.id.uuidString)
             AgentGrants.set(.drive, chat: rig.macCaller.id.uuidString)
-            // Into the other CLI: Import carries a history file on this Mac, so a box's chat forks into its own.
             let across = await call("kore_fork", ["chat": .string("."), "provider": .string("codex")])
             #expect(!across.ok && across.text.contains("forks into its own CLI only"))
-            // Its own folder named as the box names it, or as the chat list shows it; another box
-            // folder by its device.
             for folder in ["/home/me/app", rig.box.boxFolder ?? "-", "."] {
                 let history = await call("kore_history", ["folder": .string(folder)])
                 #expect(history.ok, "\(folder): \(history.text)")
             }
-            // The Mac's folder, as the chat list shows it, with Workspace.
             let macHistory = await call("kore_history", ["folder": .string(LinkSnapshot.homeRelative(rig.mac.folder.path))])
             #expect(macHistory.ok, "\(macHistory.text)")
         }

@@ -6,16 +6,10 @@ import Testing
 @testable import KoreCore
 @testable import KoreUI
 
-/// A chat a phone had copied or forked starts no higher than the phone may give, and its history,
-/// which may end in Full access or Auto, never takes it there by itself: at its first start, when
-/// it's opened again (a restart), or when its CLI starts again (a rest, a relaunch), on either
-/// CLI. The owner's pick raises it to that mode and no further. Each runs the real backend on a
-/// stand-in CLI that plays such a history; without a ceiling the same history does raise it.
 extension HostOverrideTests {
 @MainActor
 @Suite("mode ceilings", .ownCeilings, .serialized)
 struct ModeCeilingTests {
-    /// Claude: each launch's arguments and each mode it's asked for; a message starts a turn.
     private static let claude = #"""
         #!/usr/bin/python3
         import json, os, sys
@@ -31,8 +25,6 @@ struct ModeCeilingTests {
             say({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": {}}})
         """#
 
-    /// Codex's app-server: a thread whose rollout ends in `ROLLOUT`'s last `turn_context`; each
-    /// resume's and turn's sandbox and approval policy.
     private static let codex = #"""
         #!/usr/bin/python3
         import json, os, sys
@@ -62,7 +54,6 @@ struct ModeCeilingTests {
         let ends: String
         var lines: [String] { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
 
-        /// The session as its CLI keeps it, ending in `ends`.
         var past: ClaudeHistory.Page {
             let rows: [[String: JSONValue]] = [
                 ["type": "user", "uuid": "u1", "sessionId": .string(session), "permissionMode": .string(ends), "message": ["role": "user", "content": "go on"]],
@@ -90,7 +81,6 @@ struct ModeCeilingTests {
         return rig
     }
 
-    /// The chat opened on its session, its CLI started and its history in.
     private func open(_ rig: Rig, fork: Bool = false) async throws -> Chat {
         seam(rig)
         defer { StorylineSeams.backend = nil }
@@ -100,7 +90,6 @@ struct ModeCeilingTests {
         return try await started(chat)
     }
 
-    /// Its CLI started and its history in.
     private func started(_ chat: Chat) async throws -> Chat {
         await chat.start()
         let bound = ContinuousClock.now + .seconds(10)
@@ -109,11 +98,9 @@ struct ModeCeilingTests {
         return chat
     }
 
-    /// Backends on the rig's stand-in CLI.
     private func seam(_ rig: Rig) {
         StorylineSeams.backend = { _, options in
             guard rig.provider == .claude else { return CodexBackend(options) }
-            // The history handed over as a fork's is: nothing is written under ~/.claude.
             var made = BackendOptions(folder: options.folder, resume: options.resume, mode: options.mode, fork: ForkPoint(from: rig.session, at: "a1", history: rig.past))
             made.modeCeiling = options.modeCeiling
             return ClaudeBackend(made)
@@ -126,10 +113,8 @@ struct ModeCeilingTests {
         try? FileManager.default.removeItem(at: rig.folder)
     }
 
-    /// What the CLI was told of its mode since `from`: at its launch, and after.
     private func told(_ rig: Rig, _ from: Int = 0) -> [String] { Array(rig.lines.dropFirst(from)) }
 
-    /// Nothing the CLI was told is above `mode`'s launch.
     private func expectHeld(_ rig: Rig, _ chat: Chat, _ from: Int = 0, _ what: String) {
         let manual = rig.provider.modes[0].id
         #expect(chat.controls.mode == manual, "\(what)")
@@ -139,7 +124,6 @@ struct ModeCeilingTests {
         for line in lines { #expect(allowed.contains(line), "\(what): \(line)") }
     }
 
-    /// A turn runs in it too, before anything is picked (Codex says its sandbox with each turn).
     private func turnHeld(_ rig: Rig, _ chat: Chat, _ what: String) async {
         guard rig.provider == .codex else { return }
         let from = rig.lines.count
@@ -153,7 +137,6 @@ struct ModeCeilingTests {
 
     static let cases: [(ProviderDescriptor, String)] = [(.claude, ClaudeModes.fullAccess), (.claude, "auto"), (.codex, CodexModes.fullAccess), (.codex, "approveForMe")]
 
-    /// Without a ceiling the history's last mode is taken up (what the ceiling holds back).
     @Test(arguments: [0, 1, 2, 3])
     func withoutOneTheHistoryRaisesIt(_ index: Int) async throws {
         let (provider, ends) = Self.cases[index]
@@ -174,12 +157,10 @@ struct ModeCeilingTests {
         let chat = try await open(rig)
         expectHeld(rig, chat, 0, "first start")
         await turnHeld(rig, chat, "first start")
-        // As a landing sets the mode it carried, however high: never above.
         chat.setMode(ends, remember: false, raises: false)
         await chat.modeSettled()
         #expect(chat.controls.mode == provider.modes[0].id)
         chat.close()
-        // Opened again, as after a restart; then its fork, as a phone or the Mac makes one.
         for fork in [false, true] {
             let from = rig.lines.count
             let again = try await open(rig, fork: fork)
@@ -188,7 +169,6 @@ struct ModeCeilingTests {
             await turnHeld(rig, again, fork ? "fork" : "restart")
             again.close()
         }
-        // Its CLI started again by itself (a rest's wake, a relaunch).
         let from = rig.lines.count
         let back = try await open(rig)
         await (back.connect() as? ClaudeBackend)?.relaunch(reason: "test")
@@ -200,7 +180,6 @@ struct ModeCeilingTests {
         back.close()
     }
 
-    /// The owner's pick raises it to that mode, for good and no further.
     @Test(arguments: [0, 1])
     func theOwnersPickRaisesItToThatModeAndNoFurther(_ index: Int) async throws {
         let provider: ProviderDescriptor = index == 0 ? .claude : .codex
@@ -212,15 +191,12 @@ struct ModeCeilingTests {
         chat.setMode(auto, remember: false)
         await chat.modeSettled()
         #expect(chat.controls.mode == auto && ModeCeilings.at(rig.session) == 3)
-        // A lower pick keeps what the owner gave.
         chat.setMode(provider.modes[0].id, remember: false)
         await chat.modeSettled()
         #expect(ModeCeilings.at(rig.session) == 3)
         chat.close()
-        // Opened again, its history still ends in Full access: not above Auto.
         let again = try await open(rig)
         #expect(again.controls.mode == provider.modes[0].id)
-        // Full access picked: it's the owner's, and the history's end is taken up again.
         again.setMode(full, remember: false)
         await again.modeSettled()
         #expect(again.controls.mode == full && ModeCeilings.at(rig.session) == 4)
@@ -230,15 +206,12 @@ struct ModeCeilingTests {
         last.close()
     }
 
-    /// Nothing the CLI was told is above `top`, and the chat ends there.
     private func expectAt(_ rig: Rig, _ chat: Chat, _ top: String, _ what: String) {
         #expect(chat.controls.mode == top, "\(what): \(chat.controls.mode)")
         let above = rig.provider == .claude ? [ClaudeModes.fullAccess] : ["never", "danger-full-access"]
         for line in rig.lines { #expect(!above.contains { line.contains($0) }, "\(what): \(line)") }
     }
 
-    /// A box chat brought here comes in the mode it had there (Auto at most), and its history,
-    /// ending in Full access, doesn't take it higher.
     @Test(arguments: [0, 1])
     func aBoxChatLandedHereStaysInTheModeItCameIn(_ index: Int) async throws {
         let provider: ProviderDescriptor = index == 0 ? .claude : .codex
@@ -257,7 +230,6 @@ struct ModeCeilingTests {
         #expect(ModeCeilings.at(rig.session) == 3)
     }
 
-    /// A past chat Arsenal opens is no freer than the chat that asked, its history notwithstanding.
     @Test(arguments: [0, 1])
     func aPastChatArsenalOpensIsNoFreerThanTheCallerAfterItsReplay(_ index: Int) async throws {
         let provider: ProviderDescriptor = index == 0 ? .claude : .codex
@@ -284,7 +256,6 @@ struct ModeCeilingTests {
         expectAt(rig, opened, provider.modes[0].id, "opened by Arsenal")
     }
 
-    /// Arsenal and Plan's allow switch off in a copy stay off when it's opened again.
     @Test func arsenalAndPlanAllowStayOff() async throws {
         let rig = try rig(.claude, ends: ClaudeModes.fullAccess)
         defer { done(rig) }

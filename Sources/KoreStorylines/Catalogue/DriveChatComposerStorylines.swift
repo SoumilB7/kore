@@ -4,13 +4,6 @@ import KoreCore
 import KoreUI
 import src
 
-// Every chat control driven once, its effect checked (`--tag drive`): approval and question
-// cards, the Account popup, and the composer's chips, pickers and cards.
-
-// MARK: - Approval cards
-
-/// A box chat's card offers Always allow dim, set on the box itself: pressing it answers
-/// nothing and the card waits; Allow then answers it.
 final class DriveApprovalBoxNote: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -39,9 +32,6 @@ final class DriveApprovalBoxNote: ChatStoryline {
     }
 }
 
-/// "Ready to code?": each of its three buttons answers the plan, the card goes, and the turn
-/// goes on as the answer says (keep planning is a no; both approvals a yes, Accept edits being
-/// the CLI's own switch once it's told).
 class DrivePlanCard: ChatStoryline {
     override class var isFamily: Bool { self == DrivePlanCard.self }
     override class var tags: Set<Tag> { [.drive] }
@@ -83,7 +73,6 @@ final class DrivePlanAutoAccept: DrivePlanCard {
     override class var button: StoryID.Part { .autoaccept }
 }
 
-/// Codex's "Implement this plan?" after a plan in Plan mode.
 class DriveImplementPlan: ChatStoryline {
     override class var isFamily: Bool { self == DriveImplementPlan.self }
     override class var tags: Set<Tag> { [.drive] }
@@ -105,7 +94,6 @@ class DriveImplementPlan: ChatStoryline {
     }
 }
 
-/// Stay in Plan: the offer goes, Plan stays on, nothing is sent.
 final class DriveImplementPlanStay: DriveImplementPlan {
     override func steps() -> [any Step] {
         opening + [
@@ -119,7 +107,6 @@ final class DriveImplementPlanStay: DriveImplementPlan {
     }
 }
 
-/// Implement: Plan turns off and the chat asks for the plan to be carried out.
 final class DriveImplementPlanImplement: DriveImplementPlan {
     override func steps() -> [any Step] {
         opening + [
@@ -133,8 +120,6 @@ final class DriveImplementPlanImplement: DriveImplementPlan {
     }
 }
 
-// MARK: - Question cards
-
 @MainActor private func driveQuestionScript(_ question: Approval.Question) -> CLIScript {
     let approval = Approval(id: "q1", title: "", detail: nil, body: nil, canAlwaysAllow: false, questions: [question])
     return CLIScript(turns: [[.startTurn, .approval(approval, allow: Beat.answer("Got it."), deny: []), .finishTurn(.completed)]])
@@ -142,7 +127,6 @@ final class DriveImplementPlanImplement: DriveImplementPlan {
 
 @MainActor private func driveShown(_ id: StoryID) -> Bool { StoryRegistry.ids.contains(id.raw) }
 
-/// Other open, picked again: it closes, its field goes; an option then answers.
 final class DriveQuestionOtherRepick: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -174,7 +158,6 @@ final class DriveQuestionOtherRepick: ChatStoryline {
     }
 }
 
-/// A secret question: its answer is typed hidden, and goes back as typed.
 final class DriveQuestionSecret: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -200,8 +183,6 @@ final class DriveQuestionSecret: ChatStoryline {
     }
 }
 
-// MARK: - Account popup
-
 @MainActor private enum DriveAccount {
     static let popup = Locator.id(StoryID.Composer.account)
     static func part(_ part: StoryID.Part) -> Locator { .id(StoryID.Composer.account.part(part)) }
@@ -218,7 +199,6 @@ final class DriveQuestionSecret: ChatStoryline {
     }
 }
 
-/// Codex's device code: Copy code puts the code on the pasteboard.
 final class DriveAccountCopyCode: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -239,7 +219,6 @@ final class DriveAccountCopyCode: Storyline {
     }
 }
 
-/// Codex's own key: Cancel clears the field and closes it, sending nothing; the popup stays.
 final class DriveAccountKeyCancel: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -262,7 +241,6 @@ final class DriveAccountKeyCancel: Storyline {
     }
 }
 
-/// Claude's Amazon Bedrock form: Cancel closes it, writing nothing to Claude's settings.
 final class DriveAccountFormCancel: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -286,7 +264,6 @@ final class DriveAccountFormCancel: Storyline {
     }
 }
 
-/// Moving the only Codex login here to a box asks once in its row, then No or Move answers.
 class DriveAccountMoveOnly: Storyline {
     override class var isFamily: Bool { self == DriveAccountMoveOnly.self }
     override class var tags: Set<Tag> { [.drive] }
@@ -294,7 +271,6 @@ class DriveAccountMoveOnly: Storyline {
     static let credential = Data(#"{"tokens":{"access_token":"a","refresh_token":"drive-r1","account_id":"acct"},"last_refresh":"2026-11-18T10:00:00Z"}"#.utf8)
     static let main = StoryID.Composer.accountLogin("main")
 
-    /// mybox, held in memory: it keeps one Codex login.
     static func box() -> AccountMove.StoryBox {
         let box = AccountMove.StoryBox()
         box.cli = "codex"
@@ -302,7 +278,6 @@ class DriveAccountMoveOnly: Storyline {
         return box
     }
 
-    /// The boxes a move offers, as they were before the storyline.
     typealias Boxes = DriveChatNote<(@MainActor () -> [LoginMoves.Box])?>
 
     static func opening(_ box: AccountMove.StoryBox, _ boxes: Boxes) -> [any Step] {
@@ -321,7 +296,6 @@ class DriveAccountMoveOnly: Storyline {
             },
             OpenFolder(), StartChat(), WaitForFocus(.id(StoryID.Composer.field)),
             Press(.id(StoryID.Composer.slash)), Press(.id(StoryID.Composer.command("account"))), WaitForElement(DriveAccount.popup),
-            // One login is a list of one: its row's ⋯ shows under the pointer.
             DriveChatSettle(), Press(.id(main.part(.hover))), Press(.id(main.part(.method))),
             WaitForElement(.id(StoryID.Composer.accountMethod("Move to mybox"))),
             Press(.id(StoryID.Composer.accountMethod("Move to mybox"))),
@@ -335,7 +309,6 @@ class DriveAccountMoveOnly: Storyline {
     }
 }
 
-/// No: the question goes and the login stays here, nothing sent to the box.
 final class DriveAccountMoveOnlyNo: DriveAccountMoveOnly {
     override func steps() -> [any Step] {
         let (box, boxes) = (Self.box(), Boxes(nil))
@@ -349,7 +322,6 @@ final class DriveAccountMoveOnlyNo: DriveAccountMoveOnly {
     }
 }
 
-/// Move: the question goes and the move begins.
 final class DriveAccountMoveOnlyMove: DriveAccountMoveOnly {
     override func steps() -> [any Step] {
         let (box, boxes) = (Self.box(), Boxes(nil))
@@ -363,9 +335,6 @@ final class DriveAccountMoveOnlyMove: DriveAccountMoveOnly {
     }
 }
 
-// MARK: - Composer
-
-/// Codex's Plan mark beside the mode: a click turns Plan off.
 final class DrivePlanChipOff: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -382,7 +351,6 @@ final class DrivePlanChipOff: ChatStoryline {
     }
 }
 
-/// An attached file's ×: the chip goes and nothing is attached.
 final class DriveAttachmentRemove: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -403,7 +371,6 @@ final class DriveAttachmentRemove: ChatStoryline {
     }
 }
 
-/// A click on the padding under the composer's text gives it the keys, the caret at the end.
 final class DriveComposerPaddingFocus: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -427,12 +394,10 @@ final class DriveComposerPaddingFocus: ChatStoryline {
     }
 }
 
-/// The model picker's effort slider: a drag slides the level, up and down.
 final class DriveEffortDrag: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
 
-    /// From the slider's middle (medium, of low, medium and high) by a column.
     static func column(_ sign: CGFloat) -> @MainActor (StoryContext) throws -> CGVector {
         { _ in
             guard let frame = StoryElement(StoryID.Composer.effort)?.frame else { throw StoryFailure.modelMissing("the effort slider") }
@@ -457,7 +422,6 @@ final class DriveEffortDrag: ChatStoryline {
     }
 }
 
-/// The command chip before the text: a click opens the / menu again, to change it.
 final class DriveCommandChipReopens: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -478,7 +442,6 @@ final class DriveCommandChipReopens: ChatStoryline {
     }
 }
 
-/// The Usage popup's extended card: a click beside the card closes it.
 final class DriveUsageModalOutside: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -505,7 +468,6 @@ final class DriveUsageModalOutside: ChatStoryline {
     }
 }
 
-/// The context card's track, as a person's mouse and keys move its notch.
 class DriveContextTrack: ChatStoryline {
     override class var isFamily: Bool { self == DriveContextTrack.self }
     override class var tags: Set<Tag> { [.drive] }
@@ -529,7 +491,6 @@ class DriveContextTrack: ChatStoryline {
     }
 }
 
-/// A drag along the track sets the auto-compact point at the snap nearest where it ends.
 final class DriveContextTrackDrag: DriveContextTrack {
     override class var variants: [Variant] { [.codex] }
 
@@ -544,7 +505,6 @@ final class DriveContextTrackDrag: DriveContextTrack {
     }
 }
 
-/// The track's keys: → and ← step the point between the snaps, Delete turns it off.
 final class DriveContextTrackKeys: DriveContextTrack {
     override class var variants: [Variant] { [.claude] }
 

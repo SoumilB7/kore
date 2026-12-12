@@ -1,9 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// KORE_GALLERY=markdown: `MarkdownView` over a reply with every block type, then two streaming
-/// states (a half-written fence and a half-written table) beside their raw text. Also logs the
-/// parse time of a 5,000-line reply to stderr (`MARKDOWN …`).
 @MainActor
 enum DevMarkdownGallery {
     static func showIfRequested() -> Bool {
@@ -116,7 +113,6 @@ enum DevMarkdownGallery {
         | b
         """
 
-    /// Parse time for a 5,000-line reply: a full parse, one streamed append, and the settled cut.
     private static func benchmark() {
         let lines = reply.split(separator: "\n", omittingEmptySubsequences: false)
         var big = ""

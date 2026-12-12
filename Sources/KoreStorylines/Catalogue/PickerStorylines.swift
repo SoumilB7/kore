@@ -3,31 +3,19 @@ import Foundation
 import KoreUI
 import src
 
-/// The model chip's picker (model-picker.html, A): one row per family in the CLI's order, its
-/// versions newest first, the current model the accent chip. A chip picks at once and the popup
-/// stays; a family's name picks its newest. Effort follows on a slider: a model without the
-/// current level takes its nearest level below, the keys and clicks skip the levels it lacks, and
-/// a model with none dims it. ↑↓←→ move, Space picks and stays, Return closes; Esc, typing and a
-/// second click on the chip close it too. In a narrow tile the chips that don't fit fold into a
-/// "…" chip, which unfolds the row.
 final class ModelPicker: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
-    /// One CLI's list, with made-up names: a family of seven versions out of order, a family
-    /// whose newer model lacks the middle levels, and a model without efforts.
     struct Cast {
         let models: [ModelOption]
         let effort: String
         let family: String
         let rows: [String]
-        /// The newest, its next version, an older one lacking the top levels; the model lacking
-        /// the middle level, and the one without efforts.
         let newest: String
         let second: String
         let older: String
         let hollow: String
         let none: String
-        /// The oldest version, folded away in a narrow tile; the top level.
         let oldest: String
         let top: String
         let scale: [String]
@@ -82,8 +70,6 @@ final class ModelPicker: ChatStoryline {
         ])
     }
 
-    // MARK: Pieces
-
     static let chip = Locator.id(StoryID.Composer.model)
     static let popup = Locator.id(StoryID.Composer.models)
     static let open: [any Step] = [Press(chip), WaitForElement(popup)]
@@ -108,12 +94,9 @@ final class ModelPicker: ChatStoryline {
 
     static let stillOpen = Expect("the picker still open") { $0.app.chat?.isModelPickerOpen == true }
 
-    /// The stops with the thumb on `level`, the keys on the slider, and the levels `offered` has.
     static func scale(_ cast: Cast, thumb: String?, offered: [String], keys: Bool = false) -> [String] {
         (keys ? ["*"] : []) + cast.scale.map { !offered.contains($0) ? "(\($0))" : $0 == thumb ? "[\($0)]" : $0 }
     }
-
-    // MARK: The story
 
     override func steps() -> [any Step] {
         let codex = variant == .codex
@@ -126,14 +109,12 @@ final class ModelPicker: ChatStoryline {
             UseScript(Self.script(cast), for: codex ? "codex" : "claude"), OpenFolder(), StartChat(),
             WaitForFocus(.id(StoryID.Composer.field)),
         ]
-        // 1 · The chip opens it: the families in the CLI's order, versions newest first.
         steps += Self.open + [
             Self.rows("one row per family, newest first", cast.rows),
             Self.stops("every level, the thumb on the current", Self.scale(cast, thumb: cast.effort, offered: cast.scale)),
             FadesEnd(),
             Snapshot("model-picker"),
         ]
-        // 2 · A version picks at once and stays; a model without the level slides to the one below.
         steps += [
             Press(chip(cast.older)),
             Self.model("the older version, its effort the nearest below", cast.older, effort: "high"),
@@ -141,12 +122,10 @@ final class ModelPicker: ChatStoryline {
             Self.sent("and the effort", .setEffort("high")),
             Self.stillOpen,
             Self.stops("its missing levels hollow", Self.scale(cast, thumb: "high", offered: efforts(cast.older))),
-            // The family's name picks its newest.
             Press(.id(StoryID.Composer.modelFamily(cast.family))),
             Self.model("the newest, by the family's name", cast.newest, effort: "high"),
             Self.stillOpen,
         ]
-        // 3 · The keys: ↓ → ↑ to the next version of the first family; Space picks and stays.
         steps += [
             Key(.down), Key(.right), Key(.up),
             Expect("the keys on the second version", found: { $0.app.chat?.storyModelRows.first }) {
@@ -156,14 +135,12 @@ final class ModelPicker: ChatStoryline {
             Key(KeyChord(.space)),
             Self.model("Space picked it", cast.second, effort: "high"),
             Self.stillOpen,
-            // ↓ past the last family is the slider, where ←→ set the level live.
             Key(.down), Key(.down), Key(.down),
             Self.stops("the keys on the slider", Self.scale(cast, thumb: "high", offered: efforts(cast.second), keys: true)),
             Key(.left),
             Self.model("← a level down", cast.second, effort: "medium"),
             Self.sent("the CLI told", .setEffort("medium")),
         ]
-        // 4 · A model lacking the middle levels: hollow stops the thumb skips, by key and by click.
         steps += [
             Press(chip(cast.hollow)),
             Self.model("no medium: the nearest below", cast.hollow, effort: "low"),
@@ -177,7 +154,6 @@ final class ModelPicker: ChatStoryline {
             Click(level(cast.top)),
             Self.model("a click on a hollow stop: the nearest offered", cast.hollow, effort: "high"),
         ]
-        // 5 · A model without efforts: the track dims, the pill shows the model alone.
         steps += [
             Press(chip(cast.none)),
             Self.stops("every stop hollow", Self.scale(cast, thumb: nil, offered: [], keys: true)),
@@ -189,7 +165,6 @@ final class ModelPicker: ChatStoryline {
             Press(chip(cast.newest)),
             Self.model("back on the newest", cast.newest, effort: "high"),
         ]
-        // 6 · Return closes it; so do Esc, typing, and the chip itself.
         steps += [
             Key(.returnKey),
             ExpectElement(Self.popup, .absent),
@@ -208,7 +183,6 @@ final class ModelPicker: ChatStoryline {
             ExpectElement(Self.popup, .absent),
             Expect("the chip's second click closed it") { $0.app.chat?.isModelPickerOpen == false },
         ]
-        // 7 · Narrow: the versions that don't fit fold into "…", which unfolds the row.
         steps += [SizeWindow(width: 360)] + Self.open + [
             WaitForElement(.id(StoryID.Composer.modelFold(cast.family))),
             ExpectElement(chip(cast.oldest), .absent),
@@ -225,13 +199,8 @@ final class ModelPicker: ChatStoryline {
     }
 }
 
-/// The mode pill's popup: the modes the model offers, as the CLI's own menu lists them (Claude's
-/// Auto where the model supports it), the current one ✓, Codex's Plan as a switch under a rule. ↓ and Return pick and close; a click on a mode picks and closes, the Plan
-/// switch flips and stays; ⇧Tab cycles without opening it. With it open, a press on the model
-/// chip switches to the model picker in one click. Full access reads the same for both CLIs.
 final class ModePicker: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
-    /// A model that offers Claude's Auto.
     override class var script: CLIScript {
         let model = ModelOption(id: "lyra-3", name: "Lyra 3", resolved: "lyra-3", efforts: ["low", "medium"], supportsAutoMode: true)
         return CLIScript(
@@ -253,7 +222,6 @@ final class ModePicker: ChatStoryline {
         }
         let open: [any Step] = [Press(pill), WaitForElement(popup)]
         var steps: [any Step] = super.steps() + [WaitForFocus(.id(StoryID.Composer.field))]
-        // 1 · The modes, the current one checked.
         steps += open + [
             rows(
                 "the modes, Manual checked",
@@ -262,7 +230,6 @@ final class ModePicker: ChatStoryline {
                     : ["✓ Manual", "Edit automatically", "Plan", "Auto", "Full access"]),
             FadesEnd(),
             Snapshot("mode-picker"),
-            // 2 · ↓ and Return pick and close.
             Key(.down),
             Expect("the keys on the next mode", found: { $0.app.chat?.storyModeRows.joined(separator: " | ") }) {
                 $0.app.chat?.storyModeRows.dropFirst().first?.hasPrefix("*") == true
@@ -272,10 +239,8 @@ final class ModePicker: ChatStoryline {
             mode("Return picked it", second),
             Expect("the CLI told") { try $0.scriptedBackend().log.contains(.setMode(second)) },
         ]
-        // 3 · A click on a mode picks it and closes.
         steps += open + [Press(row(first)), ExpectElement(popup, .absent), mode("the click picked it", first)]
         if codex {
-            // Plan is a switch: it flips and the popup stays.
             steps += open + [
                 Press(row("plan")),
                 Expect("plan on") { $0.app.chat?.storyPlanMode == true },
@@ -288,14 +253,12 @@ final class ModePicker: ChatStoryline {
                 ExpectElement(popup, .absent),
             ]
         }
-        // 4 · ⇧Tab cycles without opening it.
         steps += [
             WaitForFocus(.id(StoryID.Composer.field)),
             Key(KeyChord(.tab, .shift)),
             codex ? Expect("⇧Tab: plan on") { $0.app.chat?.storyPlanMode == true } : mode("⇧Tab: the next mode", second),
             ExpectElement(popup, .absent),
         ]
-        // 5 · One click switches to the model picker; the chip's own click closes that.
         steps += open + [
             Press(ModelPicker.chip),
             WaitForElement(ModelPicker.popup),
@@ -305,8 +268,6 @@ final class ModePicker: ChatStoryline {
             Click(ModelPicker.chip),
             ExpectElement(ModelPicker.popup, .absent),
         ]
-        // 6 · Claude's Auto, offered by the model: picked, it's checked in its own tint, and the
-        // pill reads it.
         if !codex {
             steps += open + [
                 Press(row("auto")),
@@ -323,7 +284,6 @@ final class ModePicker: ChatStoryline {
                 ExpectElement(popup, .absent),
             ]
         }
-        // 7 · Full access, each CLI's: the same words and the one red, and down again.
         let full = codex ? CodexModes.fullAccess : ClaudeModes.fullAccess
         steps += open + [
             Press(row(full)),
@@ -338,10 +298,6 @@ final class ModePicker: ChatStoryline {
     }
 }
 
-/// Fast mode's switch, under the model picker's slider: only where the CLI says the account and
-/// the model can have it. A click or Space flips it and the popup stays; a model without it hides
-/// the switch, and the next that has it shows it as it was; an account blocker keeps the
-/// reason visible and disables the switch.
 final class FastModeSwitch: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {
@@ -352,7 +308,6 @@ final class FastModeSwitch: ChatStoryline {
                 .event(.controlsLoaded(ChatControls(models: [fast, plain], model: fast.id, effort: "low", commands: []))),
                 .event(.fastModeChanged(FastModeReport(on: false, offered: nil))),
             ],
-            // The account's extra usage was turned off meanwhile: the turn's result says so.
             turns: [[.startTurn] + Beat.answer("OK") + [.event(.fastModeChanged(FastModeReport(on: false, offered: false, unavailable: "Requires usage credits"))), .finishTurn(.completed)]])
     }
 
@@ -363,7 +318,6 @@ final class FastModeSwitch: ChatStoryline {
             Expect(what, found: { $0.app.chat?.storyFastMode ?? "hidden" }) { $0.app.chat?.storyFastMode == want }
         }
         var steps: [any Step] = super.steps() + [WaitForFocus(.id(StoryID.Composer.field))]
-        // 1 · Offered: off, under the slider. A click flips it; the popup stays.
         steps += ModelPicker.open + [
             reads("the switch, off", "off"),
             Press(row),
@@ -372,7 +326,6 @@ final class FastModeSwitch: ChatStoryline {
             ModelPicker.stillOpen,
             Snapshot("model-picker-fast"),
         ]
-        // 2 · A model without it hides it; back on one with it, it's as it was.
         steps += [
             Press(chip("nova")),
             ExpectElement(row, .absent),
@@ -380,7 +333,6 @@ final class FastModeSwitch: ChatStoryline {
             WaitForElement(row),
             reads("still on", "on"),
         ]
-        // 3 · The keys: ↓ past the families and the slider to it, Space flips it and stays.
         steps += [
             Key(.down), Key(.down), Key(.down),
             reads("the keys on it", "*on"),
@@ -391,7 +343,6 @@ final class FastModeSwitch: ChatStoryline {
             Key(.escape),
             ExpectElement(ModelPicker.popup, .absent),
         ]
-        // 4 · A blocker stays visible, and clicking it sends no setting.
         steps += [Send("hi"), TurnFinished(1)] + ModelPicker.open + [
             WaitForElement(row),
             reads("unavailable", "unavailable"),
@@ -405,9 +356,6 @@ final class FastModeSwitch: ChatStoryline {
     }
 }
 
-/// "Allow commands while planning", a line above the composer only while Plan is the mode: a
-/// click flips it. Planning with it on, a command's permission is answered allow at once, with no card, and its
-/// row still shows what ran; a question still waits for its card.
 final class PlanAllowSwitch: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .approvals] }
     override class var script: CLIScript {
@@ -432,7 +380,6 @@ final class PlanAllowSwitch: ChatStoryline {
         }
         let submit = StoryID.Approval.card("q1").part(.submit)
         var steps: [any Step] = super.steps() + [WaitForFocus(.id(StoryID.Composer.field))]
-        // 1 · No line until Plan is on; then the line above the composer, flipped on.
         steps += [ExpectElement(row, .absent)]
         steps += open + [Press(.id(StoryID.Composer.modeRow("plan")))]
         if codex { steps += [Key(.escape)] }
@@ -446,7 +393,6 @@ final class PlanAllowSwitch: ChatStoryline {
             FadesEnd(),
             Snapshot("plan-allow-line"),
         ]
-        // 2 · A command's permission: allowed at once, no card; its row shows it ran.
         steps += [
             Send("List the files"),
             TurnFinished(1),
@@ -455,12 +401,10 @@ final class PlanAllowSwitch: ChatStoryline {
             ExpectElement(.id(StoryID.Approval.card("p1").part(.allow)), .absent),
             Expect.rows("the command's row, done") { $0.contains { $0.kind == "tool" && $0.tool == "Bash" && $0.result == "a.txt" && $0.done } },
         ]
-        // 3 · A question still waits for its card.
         steps += [
             Send("Ask me"),
             WaitForElement(.id(submit)),
             Expect("the question waits") { try $0.activeChat().pendingApprovals.map(\.id) == ["q1"] },
-            // Its card up, the line's words go secondary: the card's ticks are the only accent ones.
             Snapshot("plan-allow-line-card"),
             Press(.id(StoryID.Approval.option("Which?", "List"))),
             Press(.id(submit)),
@@ -470,7 +414,6 @@ final class PlanAllowSwitch: ChatStoryline {
     }
 }
 
-/// Gives the window back the run's size.
 struct RestoreWindow: Step {
     var label: String { "Size the window back" }
 
@@ -480,7 +423,6 @@ struct RestoreWindow: Step {
     }
 }
 
-/// Waits out the thumb's slide (`Motion.fade`), so a snapshot shows where it ends.
 private struct FadesEnd: Step {
     var label: String { "Wait for the slide to end" }
 
@@ -490,9 +432,6 @@ private struct FadesEnd: Step {
     }
 }
 
-/// The CLI's model list, read again as chats run: a model the CLI adds reaches every open chat of
-/// it after a turn ends, no relaunch, each chat still on its model. Another turn within the ten
-/// minutes asks nothing.
 final class ModelListRefresh: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -522,7 +461,6 @@ final class ModelListRefresh: ChatStoryline {
             focus, Expect("the first chat's controls") { $0.app.chat?.storyModel == "lyra-2" },
             StartChat(), focus,
             every("both chats list what the CLI started with", "lyra-2 lyra-3 @lyra-2"),
-            // The CLI gains a model; ten minutes pass.
             Do("the CLI lists a new model") { _ in
                 ScriptedWorld.shared.modelLists[cli] = [Self.model("lyra-2"), Self.model("lyra-3"), Self.model("lyra-4")]
                 let later = Date().addingTimeInterval(11 * 60)
@@ -531,7 +469,6 @@ final class ModelListRefresh: ChatStoryline {
             Send("hi"), TurnFinished(1),
             every("every chat lists it, each still on its model", "lyra-2 lyra-3 lyra-4 @lyra-2"),
             Expect("one read", found: { "\(reads($0))" }) { reads($0) == 1 },
-            // Within the ten minutes: no read.
             Do("the CLI lists another") { _ in
                 ScriptedWorld.shared.modelLists[cli] = [Self.model("lyra-2"), Self.model("lyra-5")]
             },

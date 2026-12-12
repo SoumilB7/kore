@@ -1,23 +1,13 @@
 import AppKit
 import KoreUI
 
-// The live check's screen tour (scripts/live-check.sh): one storyline per area, each the area's
-// own storyline (its steps, as the gate runs them) and then a look at it as a person would: its
-// frames settled and steady, nothing over text or cut off, the same at two heights where it
-// should be, no work word left over, clicks that settle in time. `live-check.sh` runs the Claude
-// and Codex tellings side by side, each in one app; areas that don't depend on the CLI run once,
-// in one of the two.
-
-/// An area of the tour: the storyline it walks (`wraps`), then `checks`.
 class LiveArea: Storyline {
     override class var isFamily: Bool { self == LiveArea.self }
     override class var tags: Set<Tag> { [.liveCheck] }
     override class var variants: [Variant] { [.claude, .codex] }
-    /// The storyline it walks first.
     class var wraps: Storyline.Type? { nil }
     override class var needs: Needs { wraps?.needs ?? Needs() }
 
-    /// The wrapped storyline's steps, told for this variant.
     func walked() -> [any Step] {
         guard let type = Self.wraps else { return [] }
         let story = type.init()
@@ -25,20 +15,15 @@ class LiveArea: Storyline {
         return story.steps()
     }
 
-    /// What's looked at after the walk.
     func checks() -> [any Step] { [] }
 
     override func steps() -> [any Step] { walked() + checks() }
 
-    /// A chat of the variant's CLI with one answer in it.
     static func chat() -> [any Step] {
         [UseScript(CLIScript(turns: [CLIScript.reply("Hello there. A short answer to look at.")])), OpenFolder(), StartChat(), Send("Say hello"), TurnFinished(1)]
     }
 }
 
-// MARK: - Welcome and boxes
-
-/// Welcome and its recent folders.
 final class LiveWelcome: LiveArea {
     override class var variants: [Variant] { [.claude] }
     override func steps() -> [any Step] {
@@ -46,9 +31,6 @@ final class LiveWelcome: LiveArea {
     }
 }
 
-/// The Welcome's "+" (Add a box), as popup-jitter's WelcomeAddStill sets it going: KoreNet on, a
-/// kore-host box on the tailnet, the SSH config naming a host, and the tailnet's bus saying
-/// something every 20 ms while the popup is looked at. Its choices must hold still, whole in the window.
 final class LiveBoxPlus: LiveArea {
     override class var variants: [Variant] { [.claude] }
     override func steps() -> [any Step] {
@@ -75,7 +57,6 @@ final class LiveBoxPlus: LiveArea {
     }
 }
 
-/// Puts the SSH hosts seam back and closes the popup, pass or fail.
 private final class LiveHostsReset: StoryFinishing {
     func finish() {
         StorylineSeams.sshHosts = nil
@@ -83,9 +64,6 @@ private final class LiveHostsReset: StoryFinishing {
     }
 }
 
-// MARK: - Tabs
-
-/// New tab, switching, ⇧-select, ⌘W and ⇧⌘T.
 final class LiveTabs: LiveArea {
     override class var wraps: Storyline.Type? { TabSelectCloseReopen.self }
     override func checks() -> [any Step] {
@@ -98,9 +76,6 @@ final class LiveTabs: LiveArea {
     }
 }
 
-/// A tab dragged onto another groups them; the chip folds the group; the window closed and
-/// opened again (as a person does it, from what it saved) has the group back. Kore is launched as
-/// install.sh launches it (its variables in the environment): a dev run saves no windows at all.
 final class LiveGroups: LiveArea {
     override class var wraps: Storyline.Type? { TabGroupMake.self }
     override func steps() -> [any Step] {
@@ -123,8 +98,6 @@ final class LiveGroups: LiveArea {
     }
 }
 
-/// Closes the folder's window as a person does, then opens the folder again: what it saved on
-/// the way out is all it has (no hand-off of the saved state).
 struct CloseAndReopen: Step {
     var label: String { "Close the window, open the folder again" }
     var timeout: Duration? { .seconds(20) }
@@ -142,19 +115,15 @@ struct CloseAndReopen: Step {
     }
 }
 
-// MARK: - Chat
-
 final class LiveChat: LiveArea {
     override class var wraps: Storyline.Type? { SendAndStream.self }
     override func checks() -> [any Step] { [Look(name: "chat", frames: 3)] }
 }
 
-/// A long chat: the message rail the same at two heights, nothing under it, jumps that settle.
 final class LiveRail: LiveArea {
     override func steps() -> [any Step] {
         let rail = MessageRailMarks()
         rail.variant = variant
-        // Its opening: the chat, the long session opened, the rail drawn.
         return Array(rail.steps().prefix(5)) + [
             SameAtHeights(what: "the message rail", id: StoryID.Transcript.rail),
             NoOverlap(what: "the rail", over: StoryID.Transcript.rail.raw, under: ["transcript.tool", "transcript.answer", "transcript.user"]),
@@ -167,19 +136,15 @@ final class LiveRail: LiveArea {
     }
 }
 
-/// Copy: a table with a link, part of a row.
 final class LiveCopy: LiveArea {
     override class var wraps: Storyline.Type? { TableCopy.self }
     override func checks() -> [any Step] { [Look(name: "copy", frames: 3)] }
 }
 
-/// Copy across turns: several picked points at once.
 final class LiveCopyTurns: LiveArea {
     override class var wraps: Storyline.Type? { SelectAcrossTurns.self }
     override func checks() -> [any Step] { [Look(name: "copy-turns")] }
 }
-
-// MARK: - Files, terminal, history, board
 
 final class LiveFiles: LiveArea {
     override class var wraps: Storyline.Type? { FileTabState.self }
@@ -192,7 +157,6 @@ final class LiveExplorer: LiveArea {
     override func checks() -> [any Step] { [Look(name: "explorer", frames: 3)] }
 }
 
-/// The terminal: its caret blinks, so one frame.
 final class LiveTerminal: LiveArea {
     override class var variants: [Variant] { [.claude] }
     override class var wraps: Storyline.Type? { WindowTerminal.self }
@@ -210,16 +174,11 @@ final class LiveBoard: LiveArea {
     override func checks() -> [any Step] { [Look(name: "board", frames: 3)] }
 }
 
-// MARK: - Arsenal, devices, pickers, zoom, sizes
-
-/// Arsenal on: the tab's CLI logo in Arsenal's blue and nothing else of the tab, then off: the
-/// logo's own colours. Read off the window's pixels (ArsenalLogoTint).
 final class LiveArsenal: LiveArea {
     override class var wraps: Storyline.Type? { ArsenalLogoTint.self }
     override func checks() -> [any Step] { [Look(name: "arsenal", frames: 3)] }
 }
 
-/// Devices' Add a box, through set up to Ready: the box card's line says Ready, no step left over.
 final class LiveDevices: LiveArea {
     override class var variants: [Variant] { [.codex] }
     override class var wraps: Storyline.Type? { DevicesAddBox.self }
@@ -238,7 +197,6 @@ final class LiveModel: LiveArea {
     override func checks() -> [any Step] { [Look(name: "model", frames: 3)] }
 }
 
-/// ⌘= twice: the window at 120%, nothing cut off; ⌘0 back.
 final class LiveZoom: LiveArea {
     override func steps() -> [any Step] {
         let zoomIn = Key(KeyChord(.character("="), .command))
@@ -252,11 +210,9 @@ final class LiveZoom: LiveArea {
         ]
     }
 
-    /// What sits at the window's edges.
     static let edges = [StoryID.Titlebar.newtab, StoryID.Titlebar.history, StoryID.Composer.send, StoryID.Composer.model, StoryID.Composer.mode]
 }
 
-/// A narrow and a wide window: the edges' controls whole, steady, nothing cut off.
 final class LiveSizes: LiveArea {
     override func steps() -> [any Step] {
         Self.chat() + [

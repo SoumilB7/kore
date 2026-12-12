@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Stay awake's modes, its idle release, timers, the battery floor and the hold's reason, on a
-/// clock moved by hand and a hold that only records; and a limit's continuation at its reset.
 @MainActor
 @Suite("Stay awake")
 struct StayAwakeTests {
@@ -25,8 +23,6 @@ struct StayAwakeTests {
         #expect(awake.line == "Stay awake")
     }
 
-    /// The cup never looks the same in two states: a click in While Agents Work with nothing
-    /// running (off → waiting) shows, and so does the click back.
     @Test func everyStateLooksItsOwn() {
         let looks = [StayAwake.State.off, .waiting, .holding, .paused(12)].map(StayAwakeLook.init)
         for (i, a) in looks.enumerated() {
@@ -35,7 +31,6 @@ struct StayAwakeTests {
         #expect(StayAwakeLook(.off) == StayAwakeLook(symbol: "cup.and.saucer", tone: .tertiary))
         #expect(StayAwakeLook(.waiting) == StayAwakeLook(symbol: "cup.and.saucer.fill", tone: .secondary))
         #expect(StayAwakeLook(.holding).symbol == "cup.and.heat.waves")
-        // The click a person sees change: on with nothing running, then off again.
         let (awake, _, _, _) = awake()
         let before = StayAwakeLook(awake.state)
         awake.toggle()
@@ -44,7 +39,6 @@ struct StayAwakeTests {
         #expect(StayAwakeLook(awake.state) == before)
     }
 
-    /// Why it holds, in a word, for its log line.
     @Test func theHoldsReasonInAWord() {
         let (awake, _, clock, _) = awake()
         #expect(awake.holdKind == "none")
@@ -92,7 +86,6 @@ struct StayAwakeTests {
         clock.advance(by: 60)
         #expect(awake.state == .waiting)
         #expect(hold.current == nil)
-        // The hold was taken and let go, never left behind.
         #expect(hold.reasons.last == .some(nil))
     }
 
@@ -115,7 +108,6 @@ struct StayAwakeTests {
         #expect(awake.state == .holding)
         #expect(hold.current == "Kore: a chat continues when its limit resets")
         #expect(awake.line == "Keeping awake · continues " + StayAwake.time(at, now: clock.now))
-        // Agents win over it.
         awake.update(working: 2, continuesAt: at)
         #expect(awake.line == "Keeping awake · 2 agents")
     }
@@ -129,7 +121,6 @@ struct StayAwakeTests {
         #expect(awake.state == .holding)
         awake.turnOff()
         #expect(hold.current == nil)
-        // A click turns it on again in Always.
         awake.toggle()
         #expect(awake.mode == .always)
     }
@@ -143,7 +134,6 @@ struct StayAwakeTests {
         #expect(awake.timeLeft == "2h 14m left")
         clock.advance(by: 2 * 3600 + 2 * 60)
         #expect(awake.line == "Awake · 12m left")
-        // Picked again, it starts over.
         awake.choose(.hour)
         #expect(awake.line == "Awake · 1h left")
         clock.advance(by: 59 * 60 + 30)
@@ -151,7 +141,6 @@ struct StayAwakeTests {
         clock.advance(by: 31)
         #expect(!awake.isOn)
         #expect(hold.current == nil)
-        // A timer doesn't stay the mode.
         #expect(awake.mode == .whileAgentsWork)
     }
 
@@ -191,7 +180,6 @@ struct StayAwakeTests {
         awake.didWake()
         clock.advance(by: 30)
         #expect(awake.sleptThrough(since: start))
-        // A turn that began after the sleep isn't the sleep's.
         #expect(!awake.sleptThrough(since: clock.now.addingTimeInterval(-5)))
         clock.advance(by: 31)
         #expect(!awake.sleptThrough(since: start))
@@ -206,12 +194,9 @@ struct StayAwakeTests {
         let thursday = calendar.date(from: DateComponents(year: 2026, month: 10, day: 22, hour: 9))!
         let format = { (date: Date) in ContinueText.line(date, now: now, calendar: calendar, locale: us) }
         let utc = { (text: String) in text.replacingOccurrences(of: "\u{202F}", with: " ") }
-        // The formatter's own zone is the system's; only the words are checked here.
         #expect(utc(format(today)).hasPrefix("Continues at "))
         #expect(utc(format(thursday)).hasPrefix("Continues Thu "))
     }
-
-    // MARK: The continuation
 
     private func reading(_ used: Double, resets: Date?) -> PlanReading {
         PlanReading(account: PlanAccount(access: .plan), limits: PlanLimits(bars: [PlanLimit(title: "Session (5hr)", used: used, resetsAt: resets)]))
@@ -328,8 +313,6 @@ struct StayAwakeTests {
         #expect(sent == 1)
     }
 
-    /// The real hold, for a few seconds, when asked (`KORE_REAL_HOLD=1`): `pmset -g assertions`
-    /// lists its reason while it's held and not after. Never part of an ordinary run.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["KORE_REAL_HOLD"] == "1"))
     func theRealHoldShowsInPmset() async throws {
         let hold = ActivityHold()
@@ -344,7 +327,6 @@ struct StayAwakeTests {
         #expect(!after.contains("Kore: 3 agents working"))
     }
 
-    /// `pmset -g assertions`' lines naming Kore.
     private static func pmset() throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
@@ -356,8 +338,6 @@ struct StayAwakeTests {
         process.waitUntilExit()
         return String(decoding: data, as: UTF8.self).split(separator: "\n").filter { $0.contains("Kore") }.joined(separator: "\n")
     }
-
-    // MARK: From each CLI
 
     private func limited(_ events: [ChatEvent]) -> (String, Date?)? {
         events.lazy.compactMap { if case .turnFinished(_, .limited(let said, let at), _) = $0 { (said, at) } else { nil } }.first
@@ -390,8 +370,6 @@ struct StayAwakeTests {
         #expect(hit?.1.map { abs($0.timeIntervalSince(before) - 7200) < 5 } == true)
     }
 
-    // MARK: In the transcript
-
     @Test func aSleptTurnShowsItsNoticeAndALimitItsContinuation() {
         let script = Script()
         script.send("Go on")
@@ -407,7 +385,6 @@ struct StayAwakeTests {
         script.store.continues(turn: nil, at: nil)
         #expect(script.items.map(\.row).contains(.outcome(turn: "t2", text: "You've hit your session limit", retry: true)))
     }
-    /// The Mac sleeping isn't a failure: the turn is cut short as an interrupted one is.
     @Test func aSleptTurnIsCalm() {
         let script = Script()
         script.send("Go on")
@@ -421,7 +398,6 @@ struct StayAwakeTests {
     }
 }
 
-/// A clock moved by hand: due actions run in order as it passes them.
 @MainActor
 final class HandClock: AwakeClock {
     private(set) var now = Date(timeIntervalSince1970: 1_793_000_000)
@@ -470,7 +446,6 @@ final class HandPower: PowerSource {
     }
 }
 
-/// Defaults that stay in memory.
 private final class HandDefaults: UserDefaults, @unchecked Sendable {
     private var values: [String: Any] = [:]
 

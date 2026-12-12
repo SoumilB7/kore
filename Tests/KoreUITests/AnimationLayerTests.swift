@@ -10,7 +10,6 @@ struct AnimationLayerTests {
     private let fade = LayerAnimation(keyPath: "opacity", from: 1, to: 0.35, duration: 0.8,
                                       autoreverses: true, easing: .easeInEaseOut)
 
-    /// No window is ordered in: the test controls only the occlusion value and notifications.
     private func window(visible: Bool) -> VisibilityWindow {
         _ = NSApplication.shared
         let window = VisibilityWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100),
@@ -30,7 +29,6 @@ struct AnimationLayerTests {
         #expect(installed.toValue as? Double == 0.35)
         #expect(installed.autoreverses && installed.repeatCount == .infinity)
 
-        // A marker in the installed copy detects replacement, not just equal configuration.
         let marker = try #require(installed.copy() as? CABasicAnimation)
         marker.beginTime = 123
         layer.add(marker, forKey: "own")
@@ -66,7 +64,6 @@ struct AnimationLayerTests {
         view.setPlaybackPaused(true, at: 100)
         #expect(layer.speed == 0)
         #expect(layer.convertTime(150, from: nil) == 100)
-        // A repeated pause cannot overwrite the saved phase.
         view.setPlaybackPaused(true, at: 175)
         view.setPlaybackPaused(false, at: 200)
         #expect(layer.speed == 1)
@@ -108,8 +105,6 @@ struct AnimationLayerTests {
 
     @Test func wrapperFitsItsContentAndDoesNotInterceptClicksOrHideItsAccessibleChild() {
         let text = NSTextField(labelWithString: "Working")
-        // A label created outside a visible app isn't necessarily an AX element by default.
-        // Establish a real accessible child before testing whether the wrapper preserves it.
         text.setAccessibilityElement(true)
         text.setAccessibilityRole(.staticText)
         let window = window(visible: true)
@@ -158,7 +153,6 @@ struct AnimationLayerTests {
                 .pulse(low: 0.35, period: 0.8)
         }
         .environment(\.hiddenTab, mode == 1)
-        // This SDK exposes the public key as read-only; its underscored fixture key is writable.
         .environment(\._accessibilityReduceMotion, mode == 2)
         let hosted = NSHostingView(rootView: content)
         let window = window(visible: true)

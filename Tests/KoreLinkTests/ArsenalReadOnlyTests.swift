@@ -5,9 +5,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// A Codex chat an agent opens in Read only (a mode Codex has, off the menu) stays in it once its
-/// CLI loads: a new chat's unoffered mode gives way to the first only for modes the CLI lacks,
-/// never to one freer than what was asked.
 extension AgentChannelTests.ArsenalParityTests {
     @Test func aReadOnlyCodexChatStaysReadOnlyOnceItsCLILoads() async throws {
         let rig = try remindRig("claude")

@@ -25,7 +25,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The client half of the handshake against a server played here with the fixture keys (bind.json). */
 class NetSessionTest {
     private val bind = Fixtures.json("bind.json")
     private val tn = bind.o("tailnet")
@@ -51,7 +50,6 @@ class NetSessionTest {
     private fun welcome(sig: ByteArray = b64(tn.s("sigS")), directory: List<JsonObject>? = null) =
         frame(NetControl.Welcome(sig, 1 shl 20, byteArrayOf(9), true, listOf("read", "ask"), 3, directory))
 
-    /** Control messages the session queued, decoded. */
     private fun sent(s: NetClientSession): List<NetControl> {
         val d = NetFrameDecoder(preAuth = false)
         return generateSequence { s.nextFrame() }.flatMap { d.feed(it) }.map { NetControl.decode(it.payload) }.toList()
@@ -70,7 +68,6 @@ class NetSessionTest {
         val peer = (s.state as State.Established).peer
         assertEquals(listOf("read", "ask"), peer.abilities)
         assertEquals(mac, peer.record)
-        // The cursors go after the welcome, never in the hello.
         assertEquals(NetControl.Resume(buildJsonObject { put("attn", buildJsonObject { put("aid", 4) }) }).encoded().decodeToString(),
             sent(s).single().encoded().decodeToString())
     }
@@ -80,7 +77,6 @@ class NetSessionTest {
         s.receive(challenge())
         sent(s)
         s.receive(welcome(sig = b64(tn.s("sigC"))))
-        // Its Mac made a new identity key: this phone pairs again, never trusts it as it is.
         assertEquals(State.Closed("key-changed"), s.state)
         assertEquals(NetControl.Bye("key-changed"), sent(s).single())
     }
@@ -108,7 +104,6 @@ class NetSessionTest {
 
     @Test fun aNewNodeKeyIsKeptOnlyForTheOwnUser() {
         val rotated = session(peerKey = "nodekey:new", sameUser = true).apply { receive(challenge()) }
-        // B is over the node key this side's WhoIs saw: the fixture's sigS no longer fits, so sign it here.
         rotated.receive(welcome(sig = serverKey.sign(rotated.binding!!.digest)))
         assertEquals(listOf(tn.s("nodeKeyS"), "nodekey:new"), (rotated.state as State.Established).peer.record.nodeKeys)
         val stranger = session(peerKey = "nodekey:new", sameUser = false).apply { receive(challenge()) }
@@ -195,7 +190,6 @@ class NetSessionTest {
         assertEquals(State.Closed("protocol"), s.state)
     }
 
-    /** A welcome's directory as the Mac's encoder writes `DeviceRecord`s: sorted keys, ISO dates, the Mac first. */
     @Test fun aSwiftDirectoryPinsTheMacAndListsItsBoxes() {
         val pub = java.util.Base64.getEncoder().encodeToString(serverKey.publicKey)
         val boxKey = java.util.Base64.getEncoder().encodeToString(SoftwareIdentity.fresh().publicKey)

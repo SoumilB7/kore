@@ -2,28 +2,21 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Menu data shared by pointer menus, compact pickers and native text controls.
 @MainActor
 struct OptionItem {
     let title: String
     var enabled = true
     var checked = false
     var destructive = false
-    /// Optional semantic text colour for file-status rows; ordinary menu actions stay neutral.
     var tint: Color?
     var children: [OptionItem] = []
     var action: (() -> Void)?
-    /// A symbol before the title, and the key that does the same, after it (learnt by being seen).
     var glyph: String?
-    /// KoreNet's own glyph before the title instead (the device list's box, phone…).
     var netGlyph: NetGlyph.Kind?
     var key: String?
-    /// A line that says something (a folder's Info), its value where a key goes: in the text's
-    /// colour, never chosen or hovered.
     var fact = false
     var separator: Bool { title.isEmpty && action == nil && children.isEmpty }
 
-    /// A fact line: `title`, then its `value`.
     static func fact(_ title: String, _ value: String = "", glyph: String? = nil, tint: Color? = nil) -> Self {
         var item = Self(title, enabled: false, tint: tint, glyph: glyph, key: value.isEmpty ? nil : value)
         item.fact = true
@@ -48,8 +41,6 @@ struct OptionItem {
 
 @MainActor
 extension Array where Element == OptionItem {
-    /// Rules only between entries: none first or last, and a run of them one (a native menu's
-    /// hidden items leave the rules around them side by side).
     var ruled: [OptionItem] {
         var kept: [OptionItem] = []
         for item in self where !(item.separator && kept.last?.separator ?? true) { kept.append(item) }
@@ -58,20 +49,15 @@ extension Array where Element == OptionItem {
     }
 }
 
-/// One in-window menu at a time. Opening it keeps the editor/transcript's first responder,
-/// so Copy, Paste and selection continue to target the original view.
 @MainActor @Observable
 final class OptionsMenu {
     static let shared = OptionsMenu()
-    /// Storylines: what the popups did last (shown, closed, a secondary click's routing), for a
-    /// failed pick to say.
     static var storyTrail: [String] = []
     static func storyNote(_ line: String) {
         guard StoryHost.installed else { return }
         storyTrail = Array((storyTrail + [line]).suffix(8))
     }
     private(set) var items: [OptionItem] = []
-    /// Storylines: the items of the menu open now, by title (`StoryMenus`).
     static var storyOpen: [String] { shared.items.map(\.title) }
     private(set) var selected: Int?
     private(set) var parents: [[OptionItem]] = []
@@ -81,22 +67,17 @@ final class OptionsMenu {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var nativeMenu: NSMenu?
     @ObservationIgnored private var anchor = CGPoint.zero
-    /// Where the last menu opened, and in which window: a choice that opens a popup of its own
-    /// (a folder's Info) opens it there.
-    package var lastPlace: (point: CGPoint, window: NSWindow)? { lastWindow.map { (anchor, $0) } }
+    var lastPlace: (point: CGPoint, window: NSWindow)? { lastWindow.map { (anchor, $0) } }
     @ObservationIgnored private weak var lastWindow: NSWindow?
-    /// Told once when this menu closes, however it does (a count it shows stops).
     @ObservationIgnored private var closed: (() -> Void)?
     @ObservationIgnored private var width: CGFloat?
     @ObservationIgnored private var source = ""
-    /// Who opened the menu up now (its `source`), observed: a control lit while its own menu shows.
     private(set) var openSource: String?
     @ObservationIgnored private static var nativeMonitor: Any?
 
     static func install() {
         guard nativeMonitor == nil else { return }
         nativeMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
-            // Under a question (`KoreAsk`) the page takes no clicks, a menu's included.
             guard !KoreAsk.shared.isOpen else { return event }
             guard event.type == .rightMouseDown || event.modifierFlags.contains(.control),
                   let window = event.window, let content = window.contentView,
@@ -117,10 +98,9 @@ final class OptionsMenu {
             let targets = ContextOptions.Target.all.allObjects.filter {
                 let point = $0.convert(event.locationInWindow, from: nil)
                 return $0.window === window && !$0.isHiddenOrHasHiddenAncestor
-                    && $0.bounds.contains(point) && $0.visibleRect.contains(point)
+                    && $0.bounds.contains(point) && $0.visibleRect.contains(point) && $0.offers(event)
             }
             Self.storyNote("secondary at \(event.locationInWindow): \(targets.map(\.source)); near \(ContextOptions.Target.all.allObjects.filter { $0.window === window && $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) }.map { "\($0.source) visible \($0.visibleRect) hidden \($0.isHiddenOrHasHiddenAncestor)" })")
-            // A modal's own menu, over whatever it covers.
             let shown = targets.contains(where: \.modal) ? targets.filter(\.modal) : targets
             if let target = shown.min(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }) {
                 target.show(event)
@@ -130,8 +110,6 @@ final class OptionsMenu {
         }
     }
 
-    /// An outside secondary click both dismisses this menu and opens the new target's.
-    /// Inside clicks stay with the hosting view rather than the surface beneath it.
     func retargetContextClick(_ event: NSEvent) -> Bool {
         if let host, event.window === owner,
            host.bounds.contains(host.convert(event.locationInWindow, from: nil)) { return false }
@@ -139,8 +117,6 @@ final class OptionsMenu {
         return true
     }
 
-    /// The local monitor consumes the native press, so perform its focus and word selection
-    /// before AppKit constructs/validates a text menu. An existing selection stays intact.
     static func prepareTextContext(_ text: NSTextView, event: NSEvent) -> Bool {
         guard text.isSelectable, text.window?.makeFirstResponder(text) == true else { return false }
         let length = (text.string as NSString).length
@@ -164,8 +140,6 @@ final class OptionsMenu {
 
     private static func nativeItems(_ menu: NSMenu, source: NSView) -> [OptionItem] {
         menu.delegate?.menuNeedsUpdate?(menu)
-        // Right-clicks can arrive before the source window becomes key. Validate text
-        // commands against their source rather than another window's responder chain.
         for item in menu.items where item.target == nil {
             if let selector = item.action, source.responds(to: selector) { item.target = source }
         }
@@ -185,7 +159,6 @@ final class OptionsMenu {
         }
     }
 
-    /// `width`: a short menu's own (the Devices +'s two rows); else every option popup's.
     func show(_ entries: [OptionItem], at point: CGPoint, in window: NSWindow, source: String, width: CGFloat? = nil, closed: (() -> Void)? = nil) {
         close()
         Self.storyNote("show \(source): \(entries.count) entries")
@@ -224,8 +197,6 @@ final class OptionsMenu {
 
     private func place() {
         guard let content = owner?.contentView, let host else { return }
-        // As tall as its items, so a long menu (a folder's) shows whole; only a window too short
-        // for it leaves the rest to scroll (`fitting`).
         let height = CGFloat(items.filter { !$0.separator }.count + (parents.isEmpty ? 0 : 1)) * Layout.Options.menuRow
             + CGFloat(items.filter(\.separator).count) * (Stroke.hairline + Space.xxs * 2) + Space.xs * 2
         let point = content.convert(anchor, from: nil)
@@ -240,8 +211,6 @@ final class OptionsMenu {
                       y: min(max(flipped ? point.y : point.y - height, room.minY), room.maxY - height), width: width, height: height)
     }
 
-    /// The open popup's lines, new (a folder's Info as it counts); nothing when `source`'s isn't
-    /// the one open.
     func update(_ entries: [OptionItem], source: String) {
         guard host != nil, openSource == source else { return }
         items = entries.ruled
@@ -249,10 +218,8 @@ final class OptionsMenu {
         place()
     }
 
-    /// A menu is up.
     var isOpen: Bool { host != nil }
 
-    /// The event is a press inside the menu (a popup under it keeps itself open for it).
     func holds(_ event: NSEvent) -> Bool {
         guard let host, event.window === owner else { return false }
         return host.bounds.contains(host.convert(event.locationInWindow, from: nil))
@@ -283,7 +250,6 @@ final class OptionsMenu {
         place()
     }
 
-    /// The click lands on this popup (its rows), not on what it covers.
     func covers(_ event: NSEvent) -> Bool {
         guard let host, event.window === owner else { return false }
         return host.bounds.contains(host.convert(event.locationInWindow, from: nil))
@@ -344,8 +310,6 @@ final class OptionsMenu {
 
 private struct OptionsList: View {
     let menu: OptionsMenu
-    /// The check column, kept only while an entry has a mark (a check, or Back's chevron):
-    /// otherwise labels start at a row's own inset, as Kore's other lists do.
     private var gutter: Bool { !menu.parents.isEmpty || menu.items.contains(where: \.checked) }
     var body: some View {
         ScrollViewReader { proxy in
@@ -408,29 +372,44 @@ private struct OptionsList: View {
     }
 }
 
+struct ContextPoint {
+    let local: CGPoint
+    let global: CGPoint
+}
+
 private struct ContextOptions: NSViewRepresentable {
     let items: () -> [OptionItem]
     let source: String
     var modal = false
-    /// A secondary click that opens a popup of its own rather than a list of items.
     var perform: (() -> Void)? = nil
+    var rows: ((ContextPoint) -> (() -> [OptionItem])?)? = nil
     func makeNSView(context: Context) -> Target { Target() }
-    func updateNSView(_ view: Target, context: Context) { view.items = items; view.source = source; view.modal = modal; view.perform = perform }
+    func updateNSView(_ view: Target, context: Context) {
+        view.items = items; view.source = source; view.modal = modal; view.perform = perform; view.rows = rows
+    }
     final class Target: NSView {
         static let all = NSHashTable<Target>.weakObjects()
         var items: (() -> [OptionItem])?
         var source = ""
-        /// Over the rest of the window (the image viewer): it wins over the targets it covers.
         var modal = false
         var perform: (() -> Void)?
+        var rows: ((ContextPoint) -> (() -> [OptionItem])?)?
+        override var isFlipped: Bool { true }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if window == nil { Self.all.remove(self) } else { Self.all.add(self) }
         }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        private func rowItems(_ event: NSEvent) -> (() -> [OptionItem])? {
+            guard let rows, let content = window?.contentView else { return nil }
+            let at = event.locationInWindow
+            return rows(ContextPoint(local: convert(at, from: nil), global: CGPoint(x: at.x, y: content.bounds.height - at.y)))
+        }
+        func offers(_ event: NSEvent) -> Bool { rows == nil || rowItems(event) != nil }
         func show(_ event: NSEvent) {
             if let perform { return perform() }
             guard let window else { return }
+            let items = rows == nil ? items : rowItems(event)
             OptionsMenu.shared.show(items?() ?? [], at: event.locationInWindow, in: window, source: source)
         }
     }
@@ -441,21 +420,20 @@ extension View {
         overlay { ContextOptions(items: items, source: source, modal: modal).accessibilityHidden(true) }
     }
 
-    /// A hover tooltip that steps aside while a Kore popup is open: AppKit's tooltip areas
-    /// don't know the popup covers them, so a row under it would show its tip over the popup.
+    func koreRowsMenu(_ source: String, rows: @escaping (ContextPoint) -> (() -> [OptionItem])?) -> some View {
+        overlay { ContextOptions(items: { [] }, source: source, rows: rows).accessibilityHidden(true) }
+    }
+
+    // AppKit tooltip areas don't know a popup covers them; suppress tips while a Kore popup is open.
     func popupAwareHelp(_ text: String) -> some View {
         modifier(PopupAwareHelp(text: text))
     }
 
-    /// A secondary click (right or ⌃-click) that opens the view's own popup: the same routing as
-    /// `koreContextMenu`, so it wins over the views under it.
     func koreSecondaryClick(_ source: String, perform: @escaping () -> Void) -> some View {
         overlay { ContextOptions(items: { [] }, source: source, perform: perform).accessibilityHidden(true) }
     }
 }
 
-/// Kore's tip (`KoreTip`), which stays away while a Kore popup is up; a KoreNet popup's own
-/// views keep theirs.
 private struct PopupAwareHelp: ViewModifier {
     let text: String
     @Environment(\.insideNetPopup) private var inside
@@ -469,7 +447,6 @@ private struct InsideNetPopupKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// The view is drawn in a KoreNet popup (`NetPopupHost`).
     var insideNetPopup: Bool {
         get { self[InsideNetPopupKey.self] }
         set { self[InsideNetPopupKey.self] = newValue }
@@ -505,11 +482,8 @@ extension Layout {
     enum Options {
         @MainActor static var width: CGFloat { Zoom.pt(280) }
         @MainActor static var row: CGFloat { Zoom.pt(28) }
-        /// A right-click menu's row: compact, so a folder's whole menu fits without scrolling.
         @MainActor static var menuRow: CGFloat { Zoom.pt(22) }
-        /// A folder's Info: room for "1,204 files · 88 folders" beside its label.
         @MainActor static var infoWidth: CGFloat { Zoom.pt(320) }
-        /// A fact line's glyph: one width, so the names after a folder and a file line up.
         @MainActor static var factGlyph: CGFloat { Zoom.pt(16) }
     }
 }
@@ -518,15 +492,12 @@ extension StoryID {
         package static let panel = StoryID(.editor, "options")
         package static let back = panel.part(.previous)
         package static func item(_ index: Int) -> StoryID { StoryID(.editor, "options.item", key: String(index)) }
-        /// The open popup's rows, by their words, and whether each can be chosen.
         @MainActor package static var rows: [(title: String, enabled: Bool)] { OptionsMenu.shared.items.map { ($0.title, $0.enabled) } }
     }
 }
 
-/// Storylines: the options menu open now, by its items' titles.
 @MainActor
 package enum StoryMenus {
-    /// What the popups did last: shown, closed, a secondary click's routing.
     package static var trail: [String] { OptionsMenu.storyTrail }
     package static var open: [String] { OptionsMenu.storyOpen }
 }

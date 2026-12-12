@@ -4,29 +4,15 @@ import KoreUI
 import QuartzCore
 import src
 
-// The UI at scale (scripts/ui-scale.sh): every area of the window worked as a person works it,
-// at the run's window size (`--size`: narrow, laptop, very large), with a light load (the area's
-// own storyline, its checks as the gate runs them) and a heavy one (30 tabs, a chat of 300
-// turns, a folder of 500 files). Each click or key is timed to the frame it settles on, against
-// a budget; each area ends with a look at its frames (steady, nothing cut off) as the live
-// check takes it. The numbers go to `ui-scale.jsonl` in the run's folder; ui-scale.sh turns
-// them into one line per area × load × size.
-
 extension Tag {
-    /// The UI-at-scale run (scripts/ui-scale.sh).
     package static let scale: Tag = "scale"
 }
 
-// MARK: - The clock and the log
-
-/// The main display's frame clock, ticking in the common modes. A window off every screen (a
-/// storyline's) gets no frames of its own: the main display paces it, as DevFramePacer does.
 @MainActor final class ScaleClock: NSObject {
     static let shared = ScaleClock()
     private var link: CADisplayLink?
     private(set) var duration: CFTimeInterval = 1.0 / 60
     private(set) var last: CFTimeInterval = 0
-    /// The longest gap between two frames since `mark()`: the main thread's longest stall.
     private(set) var longest: CFTimeInterval = 0
 
     func mark() {
@@ -54,7 +40,6 @@ extension Tag {
         for (_, waiter) in ready { waiter.resume(returning: true) }
     }
 
-    /// The next frame; false when none comes within `seconds` (no display).
     func frame(within seconds: Double = 0.5) async -> Bool {
         next += 1
         let id = next
@@ -68,9 +53,6 @@ extension Tag {
         }
     }
 
-    /// From `since` (the action done): the first frame that two more follow on time, the main
-    /// thread free and drawing at the display's pace again, and the longest gap between frames
-    /// on the way (the main thread's longest stall). nil settle: still stalling after `limit` s.
     func settle(since: CFTimeInterval, limit: Double = 3) async -> (settled: CFTimeInterval?, worst: CFTimeInterval) {
         start()
         var previous = since
@@ -96,7 +78,6 @@ extension Tag {
     }
 }
 
-/// One line per measure in `<out>/ui-scale.jsonl`.
 @MainActor enum ScaleLog {
     static func write(_ story: StoryContext, _ fields: [String: Any]) {
         var row = fields
@@ -119,9 +100,6 @@ extension Tag {
     static func ms(_ seconds: CFTimeInterval) -> Double { (seconds * 10_000).rounded() / 10 }
 }
 
-// MARK: - Steps
-
-/// Where a failure from here on belongs: the area and the load it was worked at.
 struct ScaleBegin: Step {
     let element: String
     let load: String
@@ -132,9 +110,6 @@ struct ScaleBegin: Step {
     }
 }
 
-/// A click or key, timed: its own work on the main thread (`busy`), and the time until the
-/// window draws at the display's pace again (`ms`, against `budget`). Over the budget is logged,
-/// not thrown: the area's later steps still run and are timed.
 struct Timed: Step {
     let inner: any Step
     let element: String
@@ -152,9 +127,6 @@ struct Timed: Step {
         let done = CACurrentMediaTime()
         let (settled, _) = await clock.settle(since: done)
         let worst = clock.longest
-        // A click or key: from the action to the settled frame (its own handling included). A
-        // gesture that takes time by design (a drag, typing, a menu walked): its longest frame
-        // gap, or the settling after it, whichever is longer.
         let gesture = Self.gestures.contains(String(describing: type(of: inner)))
         let after = settled.map { $0 - done } ?? 3
         let ms = gesture ? ScaleLog.ms(max(worst, after)) : (settled.map { ScaleLog.ms($0 - began) } ?? 3000)
@@ -165,10 +137,8 @@ struct Timed: Step {
         ])
     }
 
-    /// Steps that take time by design: judged by their frames, not their length.
     static let gestures: Set<String> = ["DragSelect", "Drag", "TypeText", "TreeMenuItem", "Scroll", "Wheel", "PasteText", "Send"]
 
-    /// The steps a person does: these are timed, the waits and checks between them aren't.
     static let kinds: Set<String> = [
         "Press", "Click", "RightClick", "Key", "KeyIn", "TypeText", "Scroll", "Wheel", "PasteText", "Drag", "DoubleClick",
         "Send", "DragSelect", "PressChip", "HoverCode", "TreeMenuItem", "Command", "ScalePressCopy", "ScaleHoverCode",
@@ -184,8 +154,6 @@ struct Timed: Step {
     }
 }
 
-/// A popup whole inside the window, at its anchor (touching it above or below, overlapping it
-/// across), while it's open.
 struct AnchoredInside: Step {
     let what: String
     let popup: StoryID
@@ -201,8 +169,6 @@ struct AnchoredInside: Step {
             throw StoryFailure.other("\(what) cut off: \(Self.text(popupFrame)) in \(Self.text(bounds)) (\(file()))")
         }
         let across = popupFrame.maxX >= anchorFrame.minX - 40 && popupFrame.minX <= anchorFrame.maxX + 40
-        // Composer popups rise over the whole composer, not just their chip: up to the composer's
-        // height (about 80 pt with its padding) above the anchor still reads as its popup.
         let above = popupFrame.minY >= anchorFrame.maxY - 6 && popupFrame.minY - anchorFrame.maxY <= 90
         let below = anchorFrame.minY >= popupFrame.maxY - 6 && anchorFrame.minY - popupFrame.maxY <= 30
         if !across || !(above || below) {
@@ -214,8 +180,6 @@ struct AnchoredInside: Step {
     static func text(_ r: CGRect) -> String { "\(Int(r.minX)),\(Int(r.minY)) \(Int(r.width))×\(Int(r.height))" }
 }
 
-/// Scrolls the active transcript `px` up at a person's speed and back, frames timed: the
-/// 95th percentile against `budget` (16 ms).
 struct ScaleScroll: Step {
     let element: String
     let load: String
@@ -237,8 +201,6 @@ struct ScaleScroll: Step {
     }
 }
 
-/// The area's frames once it settles (steady, no work word left over, nothing clipped: the
-/// live check's Look) and the window's edge controls whole.
 @MainActor func scaleLook(_ element: String, _ load: String, edges: [StoryID] = LiveZoom.edges) -> [any Step] {
     [
         ScaleBegin(element: element + " layout", load: load),
@@ -247,20 +209,13 @@ struct ScaleScroll: Step {
     ]
 }
 
-// MARK: - Light: each area's own storyline, at the run's size
-
-/// An area: the storyline it walks, every click and key timed, then a look at it.
 class ScaleArea: Storyline {
     override class var isFamily: Bool { self == ScaleArea.self }
     override class var tags: Set<Tag> { [.scale] }
     class var wraps: Storyline.Type? { nil }
-    /// A storyline found by name as the run starts: one a build may not have yet (a feature not on
-    /// its base). Without it the area is pending, not failed (`ScalePending`).
     class var wrapsName: String? { nil }
     class var element: String { "" }
-    /// "light", or "30 tabs": the walk with 29 more chat tabs opened before its own chat.
     class var load: String { "light" }
-    /// The storyline walked: `wraps`, or the one named `wrapsName` in this build.
     class var walks: Storyline.Type? { wraps ?? wrapsName.flatMap(ScaleNamed.type) }
     override class var variants: [Variant] { walks?.variants ?? [.only] }
     override class var needs: Needs { walks?.needs ?? Needs() }
@@ -271,15 +226,11 @@ class ScaleArea: Storyline {
         story.variant = variant
         let steps = story.steps()
         guard Self.load == ScaleLoad.tabs30 else { return steps }
-        // The 29 tabs open once the folder's window is up, before the area's own chat: it is the
-        // 30th, in front, as the walk expects.
         guard let at = steps.firstIndex(where: { $0 is OpenFolder }) else { return steps }
         return Array(steps[...at]) + [OpenTabs(29)] + Array(steps[(at + 1)...])
     }
 
-    /// Checks after the walk, timed the same way.
     func extra() -> [any Step] { [] }
-    /// The window's edge controls this area keeps on screen.
     var edges: [StoryID] { LiveZoom.edges }
 
     override func steps() -> [any Step] {
@@ -292,7 +243,6 @@ class ScaleArea: Storyline {
     }
 }
 
-/// The loads' names, as the report groups them.
 enum ScaleLoad {
     static let light = "light"
     static let tabs30 = "30 tabs"
@@ -300,14 +250,12 @@ enum ScaleLoad {
     static let files500 = "500 files"
 }
 
-/// Select, ⇧-select, ⌘W and ⇧⌘T, the drafts back where they were.
 final class ScaleTabs: ScaleArea {
     override class var wraps: Storyline.Type? { TabSelectCloseReopen.self }
     override class var element: String { "tabs" }
     override class var variants: [Variant] { [.claude] }
 }
 
-/// A held tab groups; the name popup names it.
 final class ScaleGroups: ScaleArea {
     override class var wraps: Storyline.Type? { TabGroupMake.self }
     override class var element: String { "groups" }
@@ -324,28 +272,24 @@ final class ScaleMode: ScaleArea {
     override class var element: String { "mode picker" }
 }
 
-/// The KoreNet switch on and off, a phone allowed and denied, the add window's ×.
 final class ScaleDevices: ScaleArea {
     override class var wraps: Storyline.Type? { DevicesAddPhone.self }
     override class var element: String { "devices" }
     override class var variants: [Variant] { [.claude] }
 }
 
-/// The agent map opens with every agent, and closing it gives the chat back as it was.
 final class ScaleAgents: ScaleArea {
     override class var wraps: Storyline.Type? { AgentMapOpen.self }
     override class var element: String { "agents" }
     override class var variants: [Variant] { [.claude] }
 }
 
-/// A search finds a message; picked, the chat opens at it.
 final class ScaleHistory: ScaleArea {
     override class var wraps: Storyline.Type? { HistorySearchesWords.self }
     override class var element: String { "history" }
     override class var variants: [Variant] { [.codex] }
 }
 
-/// Copy, paste, duplicate, rename (undone, redone), Open in Terminal, Find in Folder, a drop.
 final class ScaleExplorer: ScaleArea {
     override class var wraps: Storyline.Type? { ExplorerFileOps.self }
     override class var element: String { "explorer" }
@@ -358,41 +302,34 @@ final class ScaleCopyTable: ScaleArea {
     override class var element: String { "copy table" }
 }
 
-/// The code block's Copy shows under it, and puts its code on the pasteboard, exactly.
 final class ScaleCopyCode: ScaleArea {
     override class var wraps: Storyline.Type? { CodeBlockCopyBelow.self }
     override class var element: String { "copy code" }
     override func extra() -> [any Step] { ScaleCopy.code("swift build", block: 0) }
 }
 
-/// A mark's click brings its message to the top, reading it in when it has to.
 final class ScaleRail: ScaleArea {
     override class var wraps: Storyline.Type? { MessageRailMarks.self }
     override class var element: String { "rail" }
 }
 
-/// The composer sends; the answer streams in; the turn ends.
 final class ScaleComposer: ScaleArea {
     override class var wraps: Storyline.Type? { SendAndStream.self }
     override class var element: String { "composer" }
 }
 
-/// The terminal: a shell in the folder echoes, survives tab changes and hiding.
 final class ScaleTerminal: ScaleArea {
     override class var wraps: Storyline.Type? { WindowTerminal.self }
     override class var element: String { "terminal" }
     override class var variants: [Variant] { [.codex] }
 }
 
-/// Arsenal on: the chat's logo, spinner and `>_` in Arsenal blue and no tab corners; off: their
-/// own colours (read off the window's pixels).
 final class ScaleArsenal: ScaleArea {
     override class var wraps: Storyline.Type? { ArsenalLogoTint.self }
     override class var element: String { "arsenal" }
     override class var variants: [Variant] { [.codex] }
 }
 
-/// Copy's checks: the block's Copy pressed puts exactly its code on the pasteboard.
 @MainActor enum ScaleCopy {
     static func code(_ text: String, block: Int, last: Bool = false) -> [any Step] {
         [
@@ -406,7 +343,6 @@ final class ScaleArsenal: ScaleArea {
     }
 }
 
-/// Hovers a code block (by place, or the last on screen) so its Copy shows.
 struct ScaleHoverCode: Step {
     let block: Int
     var last = false
@@ -419,7 +355,6 @@ struct ScaleHoverCode: Step {
     }
 }
 
-/// Presses a code block's Copy once it shows (a frame after the hover).
 struct ScalePressCopy: Step {
     let block: Int
     var last = false
@@ -434,9 +369,6 @@ struct ScalePressCopy: Step {
     }
 }
 
-// MARK: - Heavy: the same work at a heavy load
-
-/// 30 tabs: select one past the middle, ⇧-select four, ⌘W, ⇧⌘T, the last tab.
 final class ScaleTabs30: Storyline {
     override class var tags: Set<Tag> { [.scale] }
     override class var variants: [Variant] { [.claude] }
@@ -478,9 +410,6 @@ final class ScaleTabs30: Storyline {
     }
 }
 
-/// A chat of 300 turns: opened, scrolled, its rail clicked to the first message and back,
-/// the code block and the table at its end copied exactly, both pickers at their anchors, a
-/// message sent.
 final class ScaleHugeChat: Storyline {
     override class var tags: Set<Tag> { [.scale] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -503,8 +432,6 @@ final class ScaleHugeChat: Storyline {
         Done.
         """
 
-    /// A screen or two of Markdown: a heading, paragraphs, a list. No code or tables, so the
-    /// last answer's are the only ones on screen.
     static func answer(_ n: Int) -> String {
         let words = "The change keeps each row's height once measured, so scrolling back up reuses it rather than laying the row out again; "
         return "### Part \(n)\n\n" + (1...3).map { "Paragraph \($0) of answer \(n). " + String(repeating: words, count: 3) }.joined(separator: "\n\n")
@@ -586,7 +513,6 @@ final class ScaleHugeChat: Storyline {
     }
 }
 
-/// 500 files: the explorer opens, a folder expands, a file is renamed and another trashed.
 final class ScaleFiles500: FilesStoryline {
     override class var tags: Set<Tag> { [.scale] }
     override class var variants: [Variant] { [.codex] }
@@ -612,9 +538,6 @@ final class ScaleFiles500: FilesStoryline {
             Key(.returnKey),
             Expect("renamed") { has("renamed.txt")($0) && !has("f001.txt")($0) },
             Do("answer confirmations") { [confirms] story in confirms.install(story) },
-            // Chosen, not opened: a file's click opens it, and opening one closes the explorer
-            // floating over a narrow window (FolderWindow's tab change), so ⌘⌫ would go to the file.
-            // A folder's click keeps the keys in the tree; type to find chooses the row.
             Click(.treeRow("docs")),
             TypeText("f002"),
             Expect("f002.txt chosen", found: { $0.app.workspace?.storyTreeSelection ?? "none" }) {
@@ -631,7 +554,6 @@ final class ScaleFiles500: FilesStoryline {
     }
 }
 
-/// 30 tabs and Devices: the popup whole at its icon, KoreNet switched on and off again.
 final class ScaleDevices30: Storyline {
     override class var tags: Set<Tag> { [.scale] }
     override class var variants: [Variant] { [.codex] }

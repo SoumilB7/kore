@@ -3,13 +3,11 @@ import Testing
 
 @testable import KoreHost
 
-/// kore-host before tailscaled at boot (KoreNet review item 8), and a box without linger.
 @Suite("box tailnet at boot, linger off")
 struct BoxTailnetBootTests {
     @Test func aStartingTailscaledIsWaitedForAStoppedOneIsNot() {
         #if os(Linux)
         #expect(BoxTailnet.tailscaledStarting(run: { _ in "activating\n" }, enabled: { _ in "enabled" }, uptime: { 9999 }))
-        // Started, its socket not there yet: still coming up.
         #expect(BoxTailnet.tailscaledStarting(run: { _ in "active" }, enabled: { _ in "enabled" }, uptime: { 9999 }))
         #expect(BoxTailnet.tailscaledStarting(run: { _ in "inactive\n" }, enabled: { _ in "enabled\n" }, uptime: { 20 }))
         #expect(!BoxTailnet.tailscaledStarting(run: { _ in "inactive" }, enabled: { _ in "enabled" }, uptime: { 3600 }))

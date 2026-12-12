@@ -5,8 +5,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// A box chat's attachment past the picture cap: no thumbnail is made from it, and it isn't
-/// read (it's mapped only up to `FileCap.image`).
 @Suite("a multi-GB attachment on the box", .serialized)
 struct HostBigFileTests {
     @Test func aThumbnailOfAHugeFileIsRefusedWithoutReadingIt() throws {

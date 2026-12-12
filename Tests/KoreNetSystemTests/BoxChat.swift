@@ -3,13 +3,11 @@ import HostClient
 import KoreHost
 import src
 
-/// A box chat's CLI stand-in: each message gets one turn with one tool call and an answer naming it.
 @MainActor
 final class RelayCLI: ChatBackend {
     let events: AsyncStream<ChatEvent>
     private let sink: AsyncStream<ChatEvent>.Continuation
     var sessionId: String? { "s1" }
-    /// The messages the box's CLI got, in order.
     private(set) var sent: [String] = []
 
     init() { (events, sink) = AsyncStream.makeStream() }
@@ -41,7 +39,6 @@ final class RelayCLI: ChatBackend {
     func compact(instructions: String) async throws {}
     func close() async { sink.finish() }
 
-    /// The Mac's chat on a new chat of the box's folder, through `link`.
     static func chat(on link: HostConnection, folder: URL) -> Chat {
         let services = HostServices()
         services.backend = { provider, options in
@@ -57,14 +54,11 @@ final class RelayCLI: ChatBackend {
 
     private final class Weak { weak var chat: Chat?; init(_ chat: Chat) { self.chat = chat } }
     private static var made: [Weak] = []
-    /// A box chat mid-turn: its box is working (a real kore-host and its CLI), so the world's time
-    /// waits for it as for any work under way.
     static var anyBusy: Bool {
         made.removeAll { $0.chat == nil }
         return made.contains { $0.chat?.isBusy == true }
     }
 
-    /// The chat's rows of a kind, as shown.
     static func rows(_ chat: Chat, _ kind: TranscriptLog.Entry.Kind) -> [String] {
         chat.transcriptView.entries.filter { $0.kind == kind }.map(\.text)
     }

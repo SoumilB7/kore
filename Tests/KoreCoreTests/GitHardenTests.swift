@@ -3,16 +3,11 @@ import Testing
 
 @testable import KoreCore
 
-/// A folder's own git config runs nothing Kore's git reads start (the file audit's X1,
-/// 2026-12-03). The fixture is the audit's PoC repo made fresh (`Tests/Fixtures/hostile-git`):
-/// under Kore's old environment each way in touches its marker; under `Git`'s, none does, and
-/// each reader still answers. An honest repo reads exactly as git itself reads it.
 @Suite("git hardened")
 struct GitHardenTests {
     static let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Fixtures/hostile-git")
 
-    /// The PoC repo and its markers' folder, in a temp folder of its own.
     struct Hostile {
         let top: URL
         var repo: URL { top.appendingPathComponent("repo") }
@@ -25,7 +20,6 @@ struct GitHardenTests {
             #expect(made == 0, "make.sh")
         }
 
-        /// The markers left since the last look, and cleared.
         func left() -> Set<String> {
             let names = Set((try? FileManager.default.contentsOfDirectory(atPath: marks.path)) ?? [])
             for name in names { try? FileManager.default.removeItem(at: marks.appendingPathComponent(name)) }
@@ -49,14 +43,11 @@ struct GitHardenTests {
         return process.terminationStatus
     }
 
-    /// Kore's git environment before the fix: quotepath, no prompt, no optional locks.
     static let oldEnvironment = [
         "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.quotepath", "GIT_CONFIG_VALUE_0": "false", "GIT_TERMINAL_PROMPT": "0",
         "GIT_OPTIONAL_LOCKS": "0",
     ]
 
-    /// The PoC, reproduced: Kore's own git calls, with its old environment, run the folder's
-    /// commands (each limited to the file that shows its way in).
     @Test(arguments: [
         (["status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal", "--", "."], ["fsmonitor", "sub-clean", "sub-fsmonitor"]),
         (["ls-files", "-co", "--exclude-standard", "-z"], ["fsmonitor"]),
@@ -74,8 +65,6 @@ struct GitHardenTests {
         #expect(hostile.left() == Set(marks))
     }
 
-    /// Every reader Kore has, on the Mac and through kore-host: none of the folder's commands
-    /// runs, and each still answers.
     @Test func noReaderRunsTheFoldersCommands() async throws {
         let hostile = try Hostile()
         defer { hostile.finish() }
@@ -106,14 +95,11 @@ struct GitHardenTests {
         let after = try #require(await GitSnapshot.take(repo, after: before))
         #expect(await before.changes(to: after).map { URL(fileURLWithPath: $0.path).lastPathComponent } == ["a.txt"])
         #expect(hostile.left() == [], "snapshot")
-        // The submodule keeps the commit the index records.
         let recorded = try #require(await Git.run(["ls-files", "-s", "--", "sub"], in: repo)).output.split(separator: " ").dropFirst().first
         let kept = try #require(await Git.run(["ls-tree", after.treeId, "--", "sub"], in: repo)).output.split(separator: " ").dropFirst(2).first
         #expect(recorded.map(String.init) == kept?.split(separator: "\t").first.map(String.init))
     }
 
-    /// The drivers the folder's config names, its include's too, are the ones emptied; the
-    /// owner's own (global: `git lfs install`'s) aren't.
     @Test func theFoldersDriversAreFoundTheOwnersKept() async throws {
         let hostile = try Hostile()
         defer { hostile.finish() }
@@ -131,8 +117,6 @@ struct GitHardenTests {
         #expect(Git.scrub(["x"]).map(\.key) == ["filter.x.clean", "filter.x.smudge", "filter.x.process", "filter.x.required"])
     }
 
-    /// The owner's environment that names programs, or config or a repo of its own, is dropped;
-    /// the rest is kept, and the forced config and no-fetch come last.
     @Test func theEnvironmentNamesNoProgramGitWouldStart() {
         let base = [
             "PATH": "/usr/bin", "HOME": "/h", "GIT_CONFIG_GLOBAL": "/h/g", "GIT_PAGER": "evil", "GIT_SSH_COMMAND": "evil", "GIT_ASKPASS": "evil",
@@ -153,7 +137,6 @@ struct GitHardenTests {
         }
     }
 
-    /// An honest repo: status, diff and a snapshot's tree are exactly git's own.
     @Test func anHonestRepoReadsAsGitReadsIt() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("honest-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

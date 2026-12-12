@@ -1,13 +1,9 @@
 import src
 import SwiftUI
 
-/// Commands matching the typed "/word"; ↑↓ move, Return/Tab accept (handled by the composer).
-/// One highlight: the pointer moves the selection, as in a menu. Descriptions give way before
-/// names in a narrow tile.
 struct SlashMenu: View {
     let matches: [SlashCommand]
     let selected: Int
-    /// The command in the composer's chip, marked: a pick replaces it.
     let current: String?
     let select: (Int) -> Void
     let accept: (SlashCommand) -> Void
@@ -37,8 +33,6 @@ struct SlashMenu: View {
 
     private func row(_ command: SlashCommand, lit: Bool) -> some View {
         HStack(spacing: Space.md) {
-            // Every row a mark where the sigil goes, so the names make one column: Kore's
-            // entries their glyph, a command the composer's drawn / key, a skill its $.
             Self.mark(command).frame(width: Size.slashGlyph)
             Text(command.kind == .kore ? command.label : command.name)
                 .font(TextStyle.bodyMedium)
@@ -84,17 +78,12 @@ struct SlashMenu: View {
 }
 
 extension SlashCommand {
-    /// Kore's entries, each a popup: the plan's limits, and the CLI's login.
     static let usage = SlashCommand(name: "usage", description: "Plan limits", hint: "", kind: .kore, glyph: "chart.bar.fill")
     static let account = SlashCommand(
         name: "account", description: "Sign in, switch or sign out", hint: "", kind: .kore, glyph: "person")
     static let kore = [usage, account]
-    /// The CLI's own commands these stand in for: its usage panel, its login and logout, and its
-    /// remote control, which only work in its terminal.
     private static let replaced: Set<String> = ["usage", "account", "login", "logout", "remote-control"]
 
-    /// Remote control for this chat: the CLI's own, on or off; dim with the CLI's reason when it
-    /// can't.
     static func remote(on: Bool, unavailable: String?) -> SlashCommand {
         var command = SlashCommand(
             name: remoteName, description: unavailable ?? "Continue on your phone or web", hint: "",
@@ -106,7 +95,6 @@ extension SlashCommand {
 
     static let remoteName = "remote-control"
 
-    /// "/compact", "$pdf", "Usage".
     var label: String {
         switch kind {
         case .command: "/\(name)"
@@ -115,8 +103,6 @@ extension SlashCommand {
         }
     }
 
-    /// Kore's entries' other words: a query they start with finds them too ("/login" finds
-    /// Account first).
     private var aliases: [String] {
         guard kind == .kore else { return [] }
         switch name {
@@ -127,11 +113,6 @@ extension SlashCommand {
         }
     }
 
-    /// The menu for a typed "/word" (`query` lowercased): Usage then Account first on a bare
-    /// "/", in place of the CLI's own usage, login and logout; a "$" lists skills alone. Under
-    /// a query, names that start with it come first.
-    /// `remote`: this chat's Remote control entry, after Account. `link`: a companion's entries,
-    /// while one is allowed this run.
     static func matches(
         _ commands: [SlashCommand], sigil: Character, query: String, remote: SlashCommand? = nil, link: [SlashCommand] = []
     ) -> [SlashCommand] {
@@ -139,7 +120,6 @@ extension SlashCommand {
         let listed =
             sigil == "$"
             ? commands.filter { $0.kind == .skill } : own + commands.filter { $0.kind == .skill || !replaced.contains($0.name) }
-        // Foundation's `contains("")` is false, so a bare "/" must list everything explicitly.
         if query.isEmpty { return listed }
         let leads = { (command: SlashCommand) in
             command.name.lowercased().hasPrefix(query) || command.aliases.contains { $0.hasPrefix(query) }
@@ -150,11 +130,8 @@ extension SlashCommand {
     }
 }
 
-/// The command a message starts with, before the text. A click opens the menu to change it;
-/// Backspace at the start of the text takes it off.
 struct CommandChip: View {
     let command: SlashCommand
-    /// Selected with the whole draft (⌘A): the text selection's colour behind it.
     var selection: Color?
     let open: () -> Void
 

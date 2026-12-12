@@ -5,8 +5,6 @@ import Testing
 
 @testable import src
 
-/// The Mac's side of a box that can't be reached: what's kept across a quit, what's sent once,
-/// and how the box's refusals read.
 @MainActor
 @Suite(.serialized)
 struct OutboxTests {
@@ -26,17 +24,14 @@ struct OutboxTests {
             #expect(await until { offline.cache.outbox().count == 1 })
             offline.cache.flush()
             #expect(offline.cache.outbox().first?.chatId == "c1")
-            // Kore quits here: nothing answers, nothing is closed.
             _ = (send, stop)
         }
-        // An entry from two days ago is dropped, and the chat says so when it opens.
         let old = HostCache(alias: "mybox", root: root)
         var kept = old.outbox()
         kept.append(.init(id: "old.1", payload: Data("{}".utf8), at: Date().addingTimeInterval(-2 * 86400), chatId: "c1"))
         old.saveOutbox(kept)
         old.flush()
 
-        // Kore again: the send goes once the box is back; its answer takes it off the list.
         let dials = HostClientTests.Dials()
         let again = connection(root, dials)
         let backend = LinkChatBackend(connection: again, provider: .claude, folder: "~/app", chatId: "c1")
@@ -69,7 +64,6 @@ struct OutboxTests {
             #expect(BoxList.status("mybox", phase: connection.phase, reason: connection.lastReason) == expected)
             connection.release()
         }
-        // The box's wait for the hello ran out: it dials again, and says so, never "Set up".
         let dials = HostClientTests.Dials()
         let connection = connection(Fixture.scratch(), dials)
         connection.retain()

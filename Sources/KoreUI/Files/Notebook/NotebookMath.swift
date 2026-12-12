@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// A `text/latex` output, typeset as VS Code shows it (`MathTypeset`): one formula as a block
-/// (`$$…$$`, `\[…\]`, an environment, or bare LaTeX in display style; `$…$` in text style), or
-/// words with formulas in them as Markdown.
 struct NotebookMath: View {
     let tex: String
 

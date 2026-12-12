@@ -7,23 +7,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/**
- * Markdown as the link's render tree (`Block`/`Span`, what the Mac sends as `doc`), for answers
- * that come as text: a box renders nothing and sends the raw markdown. The blocks are the Mac's
- * `MarkdownParser` line for line (CommonMark blocks, GFM tables and task lists); inline syntax
- * (emphasis, code spans, strikethrough, links, escapes) is CommonMark's delimiter runs. A table
- * also carries its columns' alignment (`align`: "left", "center", "right" or null), which only
- * the phone reads. Pure: no Android, tested on the JVM.
- */
 object Markdown {
-    /**
-     * [text]'s blocks. [streaming]: the text is still arriving, so its end is read as unfinished:
-     * a pipe line that may become a table's header (and its half-typed delimiter row) waits, and
-     * `**`, `*`, `~~` or a backtick still open at the end styles up to the end instead of showing.
-     */
     fun parse(text: String, streaming: Boolean = false): List<JsonObject> = top(text, 0, streaming).map { it.second }
 
-    /** Top-level blocks with where each starts in [text] (offsets from [base]). */
     internal fun top(text: String, base: Int, streaming: Boolean): List<Pair<Int, JsonObject>> {
         val lines = ArrayList<Line>()
         var offset = base
@@ -43,10 +29,6 @@ object Markdown {
         return blocks(lines)
     }
 
-    /**
-     * While an answer streams, its last line(s) may be a table's header whose delimiter row hasn't
-     * come yet: shown, they'd flash as a raw pipe line and then turn into a table. They wait.
-     */
     private fun waitForTable(lines: MutableList<Line>) {
         while (lines.isNotEmpty() && lines.last().text.isEmpty()) lines.removeAt(lines.lastIndex)
         fun pipe(i: Int) = i >= 0 && lines[i].text.trimStart().startsWith("|")
@@ -57,8 +39,6 @@ object Markdown {
             !isTableStart(lines, n - 2)
         ) repeat(2) { lines.removeAt(lines.lastIndex) }
     }
-
-    // MARK: - Blocks
 
     internal data class Line(val text: String, val offset: Int, val last: Boolean = false)
 
@@ -165,7 +145,6 @@ object Markdown {
             while (i < end) {
                 val t = lines[i].text
                 if (isBlank(t)) {
-                    // Blank lines stay in the item only if what follows is indented into it.
                     var j = i + 1
                     while (j < end && isBlank(lines[j].text)) j++
                     if (j >= end || indentation(lines[j].text) < marker.contentIndent) break
@@ -206,15 +185,12 @@ object Markdown {
 
     private fun numbered(lines: List<Line>) = lines.mapIndexed { n, l -> l.copy(offset = n) }
 
-    // MARK: - Line tests
-
     private class Fence(val marker: Char, val count: Int, val info: String)
 
     internal class Marker(val ordered: Boolean, val number: Int, val contentIndent: Int, val content: String)
 
     private fun isBlank(s: String) = s.all { it == ' ' || it == '\t' }
 
-    /** Leading columns of whitespace (a tab reaches the next multiple of 4). */
     private fun indentation(s: String): Int {
         var columns = 0
         for (c in s) {
@@ -266,7 +242,6 @@ object Markdown {
         val rest = t.substring(level)
         if (rest.isNotEmpty() && rest[0] != ' ' && rest[0] != '\t') return null
         var text = trimLeading(rest).trimEnd(' ', '\t')
-        // A closing run of #s, set off by a space, isn't part of the title.
         val closing = text.reversed().takeWhile { it == '#' }.length
         if (closing > 0) {
             val before = text.dropLast(closing)
@@ -320,14 +295,6 @@ object Markdown {
         return Marker(ordered, number, indent + width + pad, dedent(rest, pad))
     }
 
-    /**
-     * A line that ends a paragraph: any other block's first line. An empty item never does. An
-     * ordered list from 1 does (CommonMark); from any other number, as writers number a list on
-     * from an earlier one ("**B. The checker**" then "5."), only where it plainly is one: under a
-     * lead (a line all in bold, or ending in a colon), or when the next line goes on counting
-     * ("5." then "6."). A year or version that wraps to a line's start stays text. The Mac's
-     * transcript reads it the same (`MarkdownParser.startsBlock`).
-     */
     private fun startsBlock(lines: List<Line>, i: Int): Boolean {
         val s = lines[i].text
         if (fence(s) != null || heading(s) != null || isRule(s) || isQuote(s) || isTableStart(lines, i)) return true
@@ -337,7 +304,6 @@ object Markdown {
         return leadsList(lines, i) || countsOn(lines, i, marker)
     }
 
-    /** The line above [i] reads as a list's lead: wholly bold ("**B. The checker**"), or ending in a colon. */
     private fun leadsList(lines: List<Line>, i: Int): Boolean {
         if (i - 1 < 0) return false
         val above = lines[i - 1].text.trim(' ', '\t')
@@ -350,7 +316,6 @@ object Markdown {
         return false
     }
 
-    /** The line after [i] is the next item of the same list: its number one more, its delimiter the same. */
     private fun countsOn(lines: List<Line>, i: Int, marker: Marker): Boolean {
         if (i + 1 >= lines.size) return false
         val next = listMarker(lines[i + 1].text) ?: return false
@@ -369,7 +334,6 @@ object Markdown {
         return columns.all { cell -> cell.isNotEmpty() && cell.contains('-') && cell.all { it == '-' || it == ':' } }
     }
 
-    /** A table row's cells: outer pipes dropped, split on unescaped pipes, trimmed. */
     internal fun cells(s: String): List<String> {
         var t = trimLeading(s).trimEnd(' ', '\t')
         if (t.startsWith("|")) t = t.substring(1)
@@ -388,14 +352,11 @@ object Markdown {
         return result.map { trimLeading(it).trimEnd(' ', '\t') }
     }
 
-    // MARK: - Inline
-
     private const val STRONG = 1
     private const val EM = 2
     private const val STRIKE = 4
     private const val CODE = 8
 
-    /** A run of text with one style, or a run of `*`, `_` or `~` that may open or close one. */
     private class Piece(
         var text: String,
         var style: Int = 0,
@@ -409,12 +370,10 @@ object Markdown {
         var active = delim != ' '
     }
 
-    /** Inline markdown as the wire's spans. [openEnd]: emphasis or code still open at the end runs to it. */
     internal fun inline(text: String, openEnd: Boolean): JsonArray {
         val pieces = ArrayList<Piece>()
         scan(text, pieces, openEnd)
         emphasis(pieces, openEnd)
-        // Adjacent runs with the same look are one span.
         val spans = ArrayList<JsonObject>()
         var buf = StringBuilder()
         var style = -1
@@ -453,7 +412,6 @@ object Markdown {
 
     private fun isSpace(c: Char?) = c == null || c.isWhitespace()
 
-    /** Text into pieces: code spans, links, escapes and entities resolved; delimiter runs left for [emphasis]. */
     private fun scan(text: String, out: MutableList<Piece>, openEnd: Boolean, link: String? = null) {
         val plain = StringBuilder()
         fun flush() { if (plain.isNotEmpty()) { out += Piece(plain.toString(), link = link); plain.setLength(0) } }
@@ -483,7 +441,6 @@ object Markdown {
                     val open = if (c == '_') left && (!right || isPunct(before)) else left
                     val close = if (c == '_') right && (!left || isPunct(after)) else right
                     flush()
-                    // Streaming, a run at the very end is a marker still arriving: it waits.
                     if (openEnd && i + len == n) Unit
                     else if (c == '~' && len != 2) plain.append(text, i, i + len)
                     else out += Piece("", link = link, delim = c, count = len, canOpen = open, canClose = close)
@@ -492,7 +449,6 @@ object Markdown {
                 c == '!' && text.getOrNull(i + 1) == '[' -> {
                     val l = linkAt(text, i + 1)
                     if (l != null) {
-                        // An image shows as its words.
                         flush(); scan(text.substring(i + 2, l.textEnd), out, false, link); i = l.end
                     } else { plain.append(c); i++ }
                 }
@@ -532,7 +488,6 @@ object Markdown {
 
     private fun run(text: String, i: Int, c: Char): Int { var j = i; while (j < text.length && text[j] == c) j++; return j - i }
 
-    /** Where a code span of [ticks] backticks from [from] closes: a run of exactly that many. */
     private fun closingTicks(text: String, from: Int, ticks: Int): Int {
         var j = from
         while (true) {
@@ -546,7 +501,6 @@ object Markdown {
 
     private class Link(val textEnd: Int, val url: String, val end: Int)
 
-    /** `[text](url "title")` at [open] (its `[`), brackets and parentheses nested. */
     private fun linkAt(text: String, open: Int): Link? {
         var depth = 0
         var i = open
@@ -581,7 +535,6 @@ object Markdown {
             }
         }
         while (j < text.length && text[j] == ' ') j++
-        // An optional title, dropped.
         val q = text.getOrNull(j)
         if (q == '"' || q == '\'') {
             val e = text.indexOf(q, j + 1)
@@ -593,13 +546,11 @@ object Markdown {
         return Link(close, url.toString(), j + 1)
     }
 
-    /** The length of `http://` or `https://` at [i], if one starts there. */
     private fun scheme(text: String, i: Int): Int {
         for (p in listOf("https://", "http://")) if (text.regionMatches(i, p, 0, p.length, ignoreCase = true)) return p.length
         return 0
     }
 
-    /** Where a bare URL from [start] really ends (GitHub's rules): trailing punctuation off, an unmatched `)` off. */
     private fun trimmedUrl(text: String, start: Int, end0: Int): Int {
         var end = end0
         while (end > start) {
@@ -622,7 +573,6 @@ object Markdown {
         }?.takeIf { it in 1..0x10FFFF }?.let { String(Character.toChars(it)) }
     }
 
-    /** CommonMark's process emphasis: closers matched to the nearest opener of their kind, inner pieces styled. */
     private fun emphasis(pieces: MutableList<Piece>, openEnd: Boolean) {
         var c = 0
         while (c < pieces.size) {
@@ -653,7 +603,6 @@ object Markdown {
             if (closer.count == 0) c++
         }
         if (!openEnd) return
-        // Streaming: what's still open styles to the end, its marker hidden until its closer comes.
         for ((k, p) in pieces.withIndex()) {
             if (!p.active || !p.canOpen || p.count == 0) continue
             val style = when { p.delim == '~' -> STRIKE; p.count >= 2 -> STRONG; else -> EM }
@@ -662,10 +611,6 @@ object Markdown {
         }
     }
 
-    /**
-     * Parsed answers by entry: while one streams, only its last block is parsed again (the ones
-     * before are final, as on the Mac). The same list comes back while the text is unchanged.
-     */
     class Cache(private val limit: Int = 200) {
         private class Entry(val text: String, val streaming: Boolean, val blocks: List<Pair<Int, JsonObject>>, val list: List<JsonObject>)
 
@@ -673,7 +618,6 @@ object Markdown {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?) = size > limit
         }
 
-        /** How many characters the last [blocks] call parsed (tests: streaming parses only the end). */
         var parsed = 0
             private set
 
@@ -694,6 +638,5 @@ object Markdown {
         }
     }
 
-    /** The app's one cache of answers sent as text. */
     val cache = Cache()
 }

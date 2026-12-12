@@ -1,8 +1,5 @@
 import KoreUI
 
-/// One popup over the composer at a time: the / menu goes when the model chip is pressed,
-/// Usage when the mode chip is, Account when "/" is typed, the context card when the / key
-/// is pressed, and the / menu again on a press of the context wheel.
 final class OnePopup: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -38,7 +35,6 @@ final class OnePopup: ChatStoryline {
             Press(slash), WaitForElement(menu),
             Expect("the card closed under the / menu") { try !$0.activeChat().isContextCardOpen },
 
-            // A real press on the bar, as a chip's menu opens: the context wheel's (it compacts).
             Click(.id(StoryID.Composer.context)),
             ExpectElement(menu, .absent),
             Expect("the compaction over") { story in

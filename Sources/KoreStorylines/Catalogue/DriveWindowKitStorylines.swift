@@ -5,15 +5,6 @@ import KoreCore
 import KoreUI
 import src
 
-// Shared pieces no other storyline uses as a person does: the dimmed page around Kore's
-// question and its "Apply to all" tick, a submenu's Back in an option popup, VoiceOver's Copy
-// on a code block and a table and its Open on a link, the picture viewer's Actual size, pen
-// colours, canvas (draw, pan, double click) and Done, an SVG's double click, and a large diff's
-// Open in editor.
-
-// MARK: - Kore's question
-
-/// The tab's Rename…: a click on the dimmed page beside the card cancels, the name kept.
 final class DriveWindowAskScrim: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -34,8 +25,6 @@ final class DriveWindowAskScrim: ChatStoryline {
     }
 }
 
-/// Two files dropped where both names are taken: the first collision's "Apply to all" ticked,
-/// its Keep Both answers the second too, asked once.
 final class DriveWindowAskTick: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -69,10 +58,6 @@ final class DriveWindowAskTick: FilesStoryline {
     }
 }
 
-// MARK: - Option popups
-
-/// The editor's right-click: a row with a submenu shows its items with Back on top; Back puts
-/// the first list back.
 final class DriveWindowOptionsBack: EditorStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -98,8 +83,6 @@ final class DriveWindowOptionsBack: EditorStoryline {
     }
 }
 
-/// The open popup's first row with a submenu (the text menu's Substitutions and the like),
-/// pressed; the rows before it noted.
 private struct DriveWindowOpenBranch: Step {
     let rows: @MainActor ([String]) -> Void
     var label: String { "Press a row with a submenu" }
@@ -115,9 +98,6 @@ private struct DriveWindowOpenBranch: Step {
     }
 }
 
-// MARK: - VoiceOver's actions
-
-/// A code block's Copy, as VoiceOver offers it (the button itself shows only on hover).
 final class DriveWindowCodeCopyVoiceOver: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -139,7 +119,6 @@ final class DriveWindowCodeCopyVoiceOver: ChatStoryline {
     }
 }
 
-/// A table's Copy, as VoiceOver offers it.
 final class DriveWindowTableCopyVoiceOver: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -164,7 +143,6 @@ final class DriveWindowTableCopyVoiceOver: ChatStoryline {
     }
 }
 
-/// A link in an answer, opened by VoiceOver's "Open …" (under storylines it's noted, not opened).
 final class DriveWindowLinkOpenVoiceOver: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -182,8 +160,6 @@ final class DriveWindowLinkOpenVoiceOver: ChatStoryline {
     }
 }
 
-/// Performs one of VoiceOver's actions on an element by its name, as VoiceOver's actions menu
-/// does: the element's accessibility node over the element's frame that offers it.
 private struct DriveWindowVoiceOver: Step {
     let target: Locator
     let action: String
@@ -213,7 +189,6 @@ private struct DriveWindowVoiceOver: Step {
         try await story.idle()
     }
 
-    /// The action named `name` whose node covers most of `spot` (screen coordinates).
     @MainActor static func find(_ name: String, from root: NSView, near spot: CGRect) -> NSAccessibilityCustomAction? {
         var queue: [Any] = [root]
         var next = 0
@@ -251,11 +226,6 @@ private struct DriveWindowVoiceOver: Step {
     }
 }
 
-// MARK: - The picture viewer
-
-/// A big picture attached and opened from its chip: the percentage sets it to actual size; a
-/// drag pans it, drawing nothing; a double click fits it again; the pen's blue swatch picks blue
-/// and a drag draws a stroke; Done puts the marked-up picture in the chip's place.
 final class DriveWindowViewerImage: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -263,7 +233,6 @@ final class DriveWindowViewerImage: ChatStoryline {
 
     @MainActor static var zoom: Int? { driveWindowKey("viewer.zoom").flatMap { Int($0) } }
 
-    /// Where the viewer's scroll view has the picture.
     @MainActor static func place(_ story: StoryContext) -> CGPoint {
         var views = story.window?.contentView.map { [$0] } ?? []
         while let view = views.popLast() {
@@ -312,7 +281,6 @@ final class DriveWindowViewerImage: ChatStoryline {
         ]
     }
 
-    /// A PNG of one colour.
     static func picture(width: Int, height: Int) throws -> Data {
         guard let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -327,8 +295,6 @@ final class DriveWindowViewerImage: ChatStoryline {
     }
 }
 
-/// An SVG attached and opened from its chip: a double click shows it at its own size, another
-/// fits it again.
 final class DriveWindowViewerSVG: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -365,8 +331,6 @@ final class DriveWindowViewerSVG: ChatStoryline {
                 await story.input.click(at: fit.spot, in: window, count: 2)
             },
             ExpectElement(.id(StoryID.Viewer.zoom(100))),
-            // Magnified below 1×, a web view's own frame no longer says where it shows: the
-            // second double-click goes where the first did (the view fills the viewer).
             BoxStep("Double-click the SVG again, there") { story in
                 let element = try await story.element(.id(StoryID.Viewer.svg))
                 guard let window = element.window else { throw StoryFailure.modelMissing("the SVG's window") }
@@ -382,8 +346,6 @@ final class DriveWindowViewerSVG: ChatStoryline {
     }
 }
 
-/// A press on an element's middle, moved by `by` (window space, y up) and let go, through the
-/// app as a mouse's events come: an AppKit view's own drag (the viewer's canvas).
 private struct DriveWindowDragOn: Step {
     let target: Locator
     let by: CGVector
@@ -402,9 +364,6 @@ private struct DriveWindowDragOn: Step {
     }
 }
 
-// MARK: - A large diff
-
-/// A file too large to show as a diff, in View changes: its "Open in editor" opens it in a tab.
 final class DriveWindowOpenInEditor: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -428,9 +387,6 @@ final class DriveWindowOpenInEditor: ChatStoryline {
     }
 }
 
-// MARK: - The image tab
-
-/// A picture opened in its own tab: its Copy puts the picture on the clipboard.
 final class DriveWindowImageTabCopy: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }

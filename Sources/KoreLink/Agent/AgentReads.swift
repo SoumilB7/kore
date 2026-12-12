@@ -1,27 +1,21 @@
 import Foundation
+import HostClient
 import KoreCore
 import KoreUI
 import LinkProtocol
 import src
 
-/// Kore's state as the agent channel's values: Watch's reads, built from what the local link
-/// already reads (`LinkSnapshot`), plain text instead of render trees.
 @MainActor
 enum AgentReads {
-    /// The most of a row's text sent; `textLen` says how long it was.
     static let textCap = 16 * 1024
-    /// Rows `tx.read` gives by default, and at most.
     static let page = 20
     static let pageMax = 200
-    /// The most of a card's questions sent, and of each one's options.
     static let questionsMax = 16
     static let optionsMax = 32
-    /// Rows a follow starts with, and how far back it looks for changes.
     static let followWindow = 40
 
     static func short(_ id: String) -> String { AgentRefs.short(id) }
 
-    /// The windows a caller sees: a closed one can stay in `Workspace.all` until it's freed.
     static func workspaces() -> [Workspace] { LinkSnapshot.workspaces().filter { !$0.isClosed } }
 
     static func workspace(of chat: Chat) -> Workspace? { workspaces().first { LinkSnapshot.chats($0).contains { $0 === chat } } }
@@ -34,13 +28,6 @@ enum AgentReads {
         return out
     }
 
-    /// The open chats a caller may read, window by window, tab order: those in the folder of the
-    /// caller's own chat, those it opened (or its chats did) in another folder's window, a box's
-    /// too (`kore new --folder`: its Arsenal is off, but it's the caller's to follow; they were
-    /// in no list, 2026-11-29), and those whose own access is above Off. A caller outside Kore's
-    /// chats has no folder and opened none, so only the last. A chat at Device reads every chat
-    /// Kore holds, whatever its folder or switch (the owner, 2026-12-06: "Device sees all"); what
-    /// it may do to one on another device is still `AgentChannel.onDevice`'s.
     static func readable(own: String?) -> [Chat] {
         if let own, AgentGrants.tier(chat: own) >= .device { return workspaces().flatMap(LinkSnapshot.chats) }
         let caller = own.flatMap { chatsByID()[$0] }
@@ -68,32 +55,37 @@ enum AgentReads {
     static func chat(_ chat: Chat, in workspace: Workspace?, own: String?, openers: Openers? = nil) -> AgentChat {
         let id = chat.id.uuidString
         let openers = openers ?? Openers(own: own)
+        let caller = own.flatMap { chatsByID()[$0] }
+        let device = (own.map { AgentGrants.tier(chat: $0) } ?? AgentGrants.external) >= .device
+        let seen = device || AgentChannel.sameDevice(chat.device, caller?.device)
         let opener = chat.opener?.by
         let mode = chat.provider.modes.first { $0.id == chat.controls.mode }
         let folder = workspace?.folder ?? chat.folder
         return AgentChat(
             id: id, short: short(id), title: title(chat.title), provider: chat.provider.id,
-            folder: workspace?.boxFolder ?? LinkSnapshot.homeRelative(folder.path),
+            folder: seen ? workspace?.boxFolder ?? LinkSnapshot.homeRelative(folder.path) : nil,
             window: workspace?.windowName ?? folder.lastPathComponent, state: state(chat), mode: chat.controls.mode, modeLabel: mode?.label,
             planOn: chat.provider.planToggle != nil ? chat.controls.planMode : nil, model: chat.controls.currentModel?.name,
             queued: chat.queuedCount + chat.heldCount, cards: LinkSnapshot.cards(chat).count, own: id == own ? true : nil,
-            alwaysAllowed: chat.alwaysAllowed ? true : nil, openedBy: opener.flatMap { openers.shorts[$0] },
-            mine: openers.caller.map(chat.isHelper(of:)) == true ? true : nil)
+            alwaysAllowed: chat.alwaysAllowed ? true : nil, openedBy: opener.flatMap { openers.shorts[ArsenalKeys.current($0)] },
+            mine: openers.caller.map(chat.isHelper(of:)) == true ? true : nil, device: deviceId(chat.device))
     }
 
-    /// Who opened what, for `chats.list`: each open chat's short id by its opener key, and the
-    /// caller's key (`Workspace.openerKey`).
+    static func deviceId(_ device: HostConnection?) -> String? {
+        guard let device else { return MacNet.shared?.device?.uuidString.lowercased() }
+        return device.boxDevice?.uuidString.lowercased()
+    }
+
     struct Openers {
         var shorts: [String: String] = [:]
         var caller: String?
 
         @MainActor init(own: String?) {
-            for chat in AgentReads.chatsByID().values { shorts[Workspace.openerKey(chat)] = AgentReads.short(chat.id.uuidString) }
+            for chat in AgentReads.chatsByID().values { shorts[ArsenalKeys.current(Workspace.openerKey(chat))] = AgentReads.short(chat.id.uuidString) }
             caller = own.flatMap { AgentReads.chatsByID()[$0] }.map(Workspace.openerKey)
         }
     }
 
-    /// Every chat this caller may read, window by window, tab order; `scope`: one window's.
     static func chats(own: String?, scope: String? = nil) -> [AgentChat] {
         let openers = Openers(own: own)
         return readable(own: own).compactMap { chat in
@@ -103,12 +95,6 @@ enum AgentReads {
         }
     }
 
-    /// Each window's strip as `chats.list` gives it: the caller's own whole, another only the
-    /// tabs of the chats it may read (no files, boards or sub-agents' tabs). Every open window on
-    /// the caller's device is listed, with its folder, a minimised one marked (one left out hid
-    /// the chats a box chat had opened there, 2026-12-06); another device's, below Device, only
-    /// with a chat it may read and without its folder (Edge Cases, 2026-12-06: a box chat at Read
-    /// learnt every Mac project open). `scope`: one window.
     static func windows(own: String?, scope: String? = nil) -> [AgentWindow] {
         let shown = Set(readable(own: own).map(ObjectIdentifier.init))
         let caller = own.flatMap { chatsByID()[$0] }
@@ -124,13 +110,10 @@ enum AgentReads {
             return AgentWindow(
                 name: view.name, folder: seen ? window.boxFolder ?? LinkSnapshot.homeRelative(window.folder.path) : nil, minimised: window.isMinimised ? true : nil,
                 selected: view.selected, tabs: view.tabs, groups: groups.isEmpty ? nil : groups,
-                other: view.other.isEmpty ? nil : view.other, here: here ? true : nil)
+                other: view.other.isEmpty ? nil : view.other, here: here ? true : nil, device: deviceId(window.device))
         }
     }
 
-    /// A window `scope` names (its name, or its folder as listed); every one when nil. A box
-    /// window's name is its box and folder ("mybox · ~"), and its folder either of the box's
-    /// spellings ("mybox:~", "mybox:/home/me").
     static func named(_ window: Workspace, _ scope: String?) -> Bool {
         guard let scope = scope?.trimmingCharacters(in: .whitespaces).lowercased(), !scope.isEmpty else { return true }
         let names = window.boxFolder == nil ? [window.windowName, LinkSnapshot.homeRelative(window.folder.path)] : [window.windowName] + window.boxFolders
@@ -147,7 +130,6 @@ enum AgentReads {
             rows: chat.transcript.entries.count, pending: cards(chat))
     }
 
-    /// A chat's reminder, if it has one, as `reminders.list` gives it.
     static func reminder(_ chat: Chat) -> AgentReminders.Reminder? {
         guard let r = chat.reminder else { return nil }
         let id = chat.id.uuidString
@@ -202,7 +184,6 @@ enum AgentReads {
             tool: tool, agent: e.agent?.name, done: e.done, error: e.isError ? true : nil, stopped: e.stopped ? true : nil)
     }
 
-    /// Up to `last` rows ending before the row `before` (the newest when nil).
     static func rows(_ chat: Chat, last: Int?, before: String?) -> AgentRows {
         let entries = chat.transcript.entries
         let end = before.flatMap { id in entries.firstIndex { $0.id.uuidString == id } } ?? entries.count
@@ -211,8 +192,6 @@ enum AgentReads {
         return AgentRows(chat: chat.id.uuidString, rows: entries[start..<end].map { row($0, folder: chat.folder) }, more: start > 0)
     }
 
-    /// A row a follow sends: it's finished, or of a kind that doesn't stream. The rest wait for
-    /// the turn to end, so a growing answer isn't encoded again every tenth of a second.
     static func settled(_ e: TranscriptStore.Entry) -> Bool {
         switch e.kind {
         case .user, .notice, .peer, .divider, .mode, .summary: true
@@ -220,7 +199,6 @@ enum AgentReads {
         }
     }
 
-    /// What a row looks like now, cheaply: a follow resends a row whose mark changed.
     static func mark(_ e: TranscriptStore.Entry) -> Int {
         var h = Hasher()
         h.combine(e.text.utf8.count)
@@ -237,7 +215,6 @@ enum AgentReads {
     static func history(_ workspace: Workspace, query: String?, archived: Bool, offset: Int) -> AgentHistory {
         let (sessions, more) = LinkSnapshot.history(workspace, query: query, archived: archived, offset: offset)
         let format = ISO8601DateFormatter()
-        // Short ids are each their own among the whole History, not just this page.
         let all = workspace.linkSessions.map(\.id)
         return AgentHistory(
             folder: workspace.boxFolder ?? LinkSnapshot.homeRelative(workspace.folder.path),

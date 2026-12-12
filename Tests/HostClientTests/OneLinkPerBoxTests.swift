@@ -3,10 +3,6 @@ import HostClient
 import LinkProtocol
 import Testing
 
-/// One `attach` per box per Mac: everything that holds a box's link (its windows, the Welcome,
-/// History, probes) gets the same connection, even one taken before the last holder let go and
-/// retained after. kore-host keeps the newest link per grant, so a second one here would knock
-/// the first off (`bye replaced`) and the window would say another Kore holds the box.
 @MainActor
 @Suite(.serialized)
 struct OneLinkPerBoxTests {
@@ -26,14 +22,11 @@ struct OneLinkPerBoxTests {
     @Test func aWindowMadeWhileTheWelcomeHeldTheBoxSharesItsLink() async throws {
         let dials = Dials()
         let (alias, first) = adopted(dials)
-        // The Welcome shows the box: it holds the link.
         let welcome = HostConnection.named(alias)
         welcome.retain()
         #expect(await until { dials.hosts.count == 1 })
         _ = await dials.hosts[0].handshake(windows: [], chats: [])
         #expect(await until { welcome.isOnline })
-        // A folder opens: its window takes the link, then the Welcome lets go before the window
-        // retains it (the link sleeps in between).
         let window = HostConnection.named(alias)
         welcome.release()
         #expect(await until { dials.hosts[0].closed })
@@ -42,7 +35,6 @@ struct OneLinkPerBoxTests {
         #expect(await until { dials.hosts.count == 2 })
         _ = await dials.hosts[1].handshake(windows: [], chats: [])
         #expect(await until { window.isOnline })
-        // A second window, History, a probe: the same link, no other dial.
         let second = HostConnection.named(alias)
         second.retain()
         let history = HostConnection.named(alias)

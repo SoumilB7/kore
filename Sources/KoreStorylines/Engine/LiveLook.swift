@@ -2,17 +2,10 @@ import AppKit
 import KoreUI
 import Vision
 
-// The live check's eyes (scripts/live-check.sh): what a person sees, read from the window's own
-// frames, never the screen. A frame is the window's frame view drawn into a bitmap, as
-// `snapshot` draws it; popups are views in the window, so they're in it. Every check here fails
-// with one short line that ends with the frame that shows it, "(shots/<file>.png)".
-
 extension Tag {
-    /// The live check's tour: one storyline per area. (`live` is taken: it means a live model.)
-    package static let liveCheck: Tag = "livecheck"
+    static let liveCheck: Tag = "livecheck"
 }
 
-/// Vision's answer, handed from its queue.
 final class OCRBox: @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [String]?
@@ -22,7 +15,6 @@ final class OCRBox: @unchecked Sendable {
 
 @MainActor
 enum LiveEyes {
-    /// How long a click may take to settle (`KORE_LIVE_SETTLE_MS`, 800 by default).
     nonisolated static let settleBudget = Int(ProcessInfo.processInfo.environment["KORE_LIVE_SETTLE_MS"] ?? "") ?? 800
 
     static func frame(_ window: NSWindow) -> NSBitmapImageRep? {
@@ -32,8 +24,6 @@ enum LiveEyes {
         return rep
     }
 
-    /// Overlay scrollers flash and fade on their own: each one's strip is filled from the pixels
-    /// just left of it, so no comparison sees one (and the saved frame reads as without it).
     private static func hideScrollers(in root: NSView, _ rep: NSBitmapImageRep) {
         guard let data = rep.bitmapData else { return }
         let scale = CGFloat(rep.pixelsWide) / max(rep.size.width, 1)
@@ -56,7 +46,6 @@ enum LiveEyes {
         }
     }
 
-    /// Writes the frame as `shots/<name>.png` in the run's folder; the relative path.
     @discardableResult
     static func save(_ rep: NSBitmapImageRep, _ name: String, _ story: StoryContext) -> String {
         let file = "shots/\(name).png"
@@ -66,8 +55,6 @@ enum LiveEyes {
         return file
     }
 
-    /// The share of pixels in `rect` (window coordinates; nil: the whole frame) that differ
-    /// between two frames by more than a little in any colour.
     static func difference(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, in rect: CGRect? = nil) -> Double {
         guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, a.bytesPerRow == b.bytesPerRow,
             a.bitsPerPixel == b.bitsPerPixel, let pa = a.bitmapData, let pb = b.bitmapData
@@ -96,7 +83,6 @@ enum LiveEyes {
         return Double(differ) / Double((x1 - x0) * (y1 - y0))
     }
 
-    /// The same bytes: the quick answer for frames that haven't changed.
     static func identical(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Bool {
         guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, a.bytesPerRow == b.bytesPerRow,
             a.bitsPerPixel == b.bitsPerPixel, let pa = a.bitmapData, let pb = b.bitmapData
@@ -104,7 +90,6 @@ enum LiveEyes {
         return memcmp(pa, pb, a.bytesPerRow * a.pixelsHigh) == 0
     }
 
-    /// Where two frames differ (window points, y up), as one box; nil when they don't.
     static func changed(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> CGRect? {
         guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh, a.bytesPerRow == b.bytesPerRow,
             a.bitsPerPixel == b.bitsPerPixel, let pa = a.bitmapData, let pb = b.bitmapData
@@ -126,11 +111,6 @@ enum LiveEyes {
         return CGRect(x: CGFloat(x0) / scale, y: a.size.height - CGFloat(y1 + 1) / scale, width: CGFloat(x1 - x0 + 1) / scale, height: CGFloat(y1 - y0 + 1) / scale)
     }
 
-    /// The lines of text in a frame (Vision, in process, off the main thread); nil when it takes
-    /// over `seconds` (a busy Mac): the text isn't judged then.
-    /// A retina frame is read at 1× (a quarter of its pixels; the window's 11 pt text is still
-    /// 11 px high), and the time allowed grows with what's read: 5 s for a laptop window, more for
-    /// a very large one.
     static func texts(_ rep: NSBitmapImageRep, _ story: StoryContext, within seconds: Double = 5) async -> [String]? {
         guard var image = rep.cgImage else { return [] }
         let scale = CGFloat(rep.pixelsWide) / max(rep.size.width, 1)
@@ -160,7 +140,6 @@ enum LiveEyes {
         return context.makeImage()
     }
 
-    /// Work words left on screen once it settled: "Installing…" after the install.
     static let stale = ["Installing", "Loading", "Connecting", "Updating", "Downloading", "Starting", "Building", "Signing in", "Switching"]
     static func isStale(_ line: String) -> Bool {
         let t = line.trimmingCharacters(in: .whitespaces)
@@ -168,24 +147,17 @@ enum LiveEyes {
         return stale.contains { t.localizedCaseInsensitiveContains($0) }
     }
 
-    /// Labels whose cut-off start reads as a word of its own: "This Ma".
     static let labels = ["This Mac", "Full access", "Add a box", "Use SSH", "Devices", "History", "Explorer"]
     static func isClipped(_ line: String) -> Bool {
         let t = line.trimmingCharacters(in: .whitespaces)
         return labels.contains { t.count >= 4 && t.count < $0.count && $0.hasPrefix(t) && $0.dropFirst(t.count).first != " " }
     }
 
-    /// Lets `ms` pass, the run loop turning (no Task.sleep: it can resume late on a busy host).
     static func pass(_ story: StoryContext, ms: Int) async throws {
         let until = ContinuousClock.now + .milliseconds(ms)
         try await story.until("\(ms) ms to pass", timeout: .seconds(Double(ms) / 1000 + 5)) { ContinuousClock.now >= until }
     }
 
-    /// Frames 120 ms apart until two match: the window settled. nil: still changing after `ms`
-    /// and after `looks` comparisons both. A frame's capture and comparison cost grows with its
-    /// pixels (a 3008×1692 window at 2× is 20 MP, 30 times a 560×700 one), so a large window gets
-    /// as many looks as a small one, not as many milliseconds; the gap between two looks is never
-    /// shorter than one look takes.
     static func settle(_ window: NSWindow, _ story: StoryContext, ms: Int = 2000, looks: Int = 16) async throws -> NSBitmapImageRep? {
         let start = ContinuousClock.now
         var previous = frame(window)
@@ -203,7 +175,6 @@ enum LiveEyes {
         return nil
     }
 
-    /// One look's cost at this window's size: a capture and a comparison, in ms.
     static func lookMs(_ window: NSWindow) -> Int {
         let began = ContinuousClock.now
         guard let a = frame(window) else { return 0 }
@@ -212,7 +183,6 @@ enum LiveEyes {
         return Int(took.components.seconds * 1000 + took.components.attoseconds / 1_000_000_000_000_000)
     }
 
-    /// The registered frames in `window` whose ids start with `prefix`.
     static func frames(_ prefix: String, in window: NSWindow) -> [(String, CGRect)] {
         StoryRegistry.ids.filter { $0.hasPrefix(prefix) }.flatMap { id in
             StoryRegistry.entries(id, in: window).compactMap { entry in entry.frame.map { (id, $0) } }
@@ -220,16 +190,11 @@ enum LiveEyes {
     }
 }
 
-/// Looks at the area once it settles: `frames` frames 300 ms apart must match (no flicker, no
-/// layout loop), and the last one must hold no work word left over and no clipped label.
 struct Look: Step {
     let name: String
     var frames = 1
-    /// Where the frames are compared (window coordinates); nil: the whole window.
     var region: (@MainActor (StoryContext) -> CGRect?)? = nil
-    /// The window looked at; nil: the folder's.
     var window: (@MainActor (StoryContext) -> NSWindow?)? = nil
-    /// Run every 20 ms while it looks: what would set a layout loop going (tailnet events).
     var during: (@MainActor (StoryContext) -> Void)? = nil
     var label: String { "Look at \(name)" + (frames > 1 ? " (\(frames) frames)" : "") + (during == nil ? "" : ", events every 20 ms") }
     var timeout: Duration? { .seconds(10) }
@@ -247,14 +212,11 @@ struct Look: Step {
             ticker = timer
         }
         defer { ticker?.invalidate() }
-        // Settled first: a change that ends (a row drawn late, a fold animating) isn't flicker;
-        // one that never ends is.
         guard let first = try await LiveEyes.settle(win, story) else {
             let file = LiveEyes.frame(win).map { LiveEyes.save($0, "\(base)-unsettled", story) } ?? ""
             throw StoryFailure.other("flicker: never settles in 2 s and 16 looks (\(file))")
         }
         var shots = [first]
-        // Frames 300 ms apart, or a look's own time apart when that is longer (a very large window).
         let gap = max(300, LiveEyes.lookMs(win))
         for _ in 1..<max(frames, 1) {
             try await LiveEyes.pass(story, ms: gap)
@@ -263,8 +225,6 @@ struct Look: Step {
         }
         let last = LiveEyes.save(shots[shots.count - 1], base, story)
         let rect = region?(story)
-        // Flicker: still changing at the last frame, or back to an earlier frame after a change
-        // (A→B→A). A change that goes one way and stays (a scroller fading) isn't.
         let limit = 0.001
         let n = shots.count
         if n > 1 {
@@ -291,8 +251,6 @@ struct Look: Step {
     }
 }
 
-/// The element measures the same at two window heights (the layout follows its content, not the
-/// window): the message rail on a chat that doesn't change.
 struct SameAtHeights: Step {
     let what: String
     let id: StoryID
@@ -321,7 +279,6 @@ struct SameAtHeights: Step {
     }
 }
 
-/// No element under `over` covers one under any of `under` (ids by prefix): a rail over text.
 struct NoOverlap: Step {
     let what: String
     let over: String
@@ -344,7 +301,6 @@ struct NoOverlap: Step {
     }
 }
 
-/// Each element is whole inside its window: nothing cut off at an edge at this size.
 struct InsideWindow: Step {
     let ids: [StoryID]
     var window: (@MainActor (StoryContext) -> NSWindow?)? = nil
@@ -363,7 +319,6 @@ struct InsideWindow: Step {
     }
 }
 
-/// A click (or any step) and the time until the window stops changing: over the budget is lag.
 struct Settles: Step {
     let inner: any Step
     var budget = LiveEyes.settleBudget
@@ -378,8 +333,6 @@ struct Settles: Step {
             return Int(d.components.seconds * 1000) + Int(d.components.attoseconds / 1_000_000_000_000_000)
         }
         try await inner.run(story)
-        // Settled when a frame matches the one before: timed at that earlier frame, so the
-        // comparing (slow in a debug build) isn't counted as the app's lag.
         var previous = LiveEyes.frame(window)
         var previousAt = elapsed()
         var ms = 0
@@ -392,7 +345,6 @@ struct Settles: Step {
                 ms = previousAt
                 break
             }
-            // What still moved, and where, once it's running long: a lag's note names it.
             if nextAt > budget / 2, let a = previous, let b = next, let rect = LiveEyes.changed(a, b) {
                 changes.append("\(nextAt) ms: \(Int(rect.minX)),\(Int(rect.minY)) \(Int(rect.width))×\(Int(rect.height))")
             }
@@ -410,7 +362,6 @@ struct Settles: Step {
 }
 
 extension StoryContext {
-    /// A line for the run's detail log (`<out>/live-notes.txt`), never stdout.
     func note(_ line: String) {
         let url = outputs.appendingPathComponent("live-notes.txt")
         let text = "\(name): \(line)\n"

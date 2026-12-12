@@ -1,17 +1,10 @@
 import Foundation
 import HostClient
 
-/// Kore's claims of tailnet boxes. Finding them: same-user, untagged, online Linux peers that
-/// answer on KoreNet's port, probed when the Welcome "+" list opens, and New box… looking again
-/// each time the tailnet says something while it's open. Claiming one (`NetClaim`): a first hello
-/// learns the box's device and identity key from its challenge and makes this Mac its claimant
-/// (only within 10 minutes of `kore-host join`, same Tailscale user: the box decides); the card
-/// shows its device code; Allow pins the box and claims it.
 @MainActor
 final class TailnetClaims: BoxClaims {
     private var waiting: Task<Void, Never>?
     private var wake: CheckedContinuation<ClaimPeer?, Never>?
-    /// What each box's challenge named, by node key, until its card is answered.
     private var learned: [String: BoxClaim] = [:]
 
     private var net: KoreNetSwitch? { KoreNetSwitch.shared }
@@ -37,7 +30,6 @@ final class TailnetClaims: BoxClaims {
                         self?.answer(Self.peer(found))
                         return
                     }
-                    // Wait for the tailnet to say something, then read it whole.
                     let seen = net.status
                     await Observed.until { net.status != seen || Task.isCancelled }
                     net.readStatus()

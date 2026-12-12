@@ -3,7 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Bare http(s) URLs link like markdown links (GitHub's autolink rules); code stays code.
 @Suite("Bare links")
 struct BareLinkTests {
     private func links(_ text: String) -> [String] {

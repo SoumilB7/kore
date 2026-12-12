@@ -145,8 +145,6 @@ struct SendFeedbackTests {
         NetworkWatch.shared.pin(nil)
     }
     private func until(_ check: () -> Bool) async throws {
-        // Ends only a wait that never would: as soon as it holds, it goes on (3 s ran out
-        // while a parallel gate kept the main actor busy).
         let end = ContinuousClock.now + .seconds(30)
         while !check() {
             guard ContinuousClock.now < end else { throw Failed.start }
@@ -191,7 +189,6 @@ struct SendFeedbackTests {
 
     @Test(arguments: ["claude", "codex"])
     func rejectedSendOrFailedStartupClearsFeedback(_ provider: String) async throws {
-        // Given up at once: starting again is `StartRetried`'s.
         let retries = Chat.startRetries.value
         Chat.startRetries.value = []
         defer { Chat.startRetries.value = retries }

@@ -3,14 +3,9 @@ import Testing
 
 @testable import KoreCore
 
-/// The CLIs Kore starts end with it, on close and quit (`StdioProcess`) and once Kore has gone
-/// however it went (`ChildReaper`). The children here are shells standing in for `claude -p`
-/// mid-turn: they ignore EOF on stdin and run a process of their own.
 @Suite("children end with Kore")
 struct ChildShutdownTests {
-    /// Runs a tool (`sleep`) in its process group, prints the tool's pid and waits on it.
     private static let busy = #"sleep 60 & echo "$!"; wait"#
-    /// The same, deaf to SIGTERM (the tool too: an ignored signal stays ignored across exec).
     private static let stubborn = #"trap '' TERM; sleep 60 & echo "$!"; wait"#
 
     private func start(_ script: String) async throws -> (StdioProcess, tool: pid_t) {
@@ -24,7 +19,6 @@ struct ChildShutdownTests {
         return (io, 0)
     }
 
-    /// Waits for `pid` to lead a process group of its own: as soon as it does.
     private func ownGroup(_ pid: pid_t) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(30)
         while getpgid(pid) != pid {
@@ -34,7 +28,6 @@ struct ChildShutdownTests {
         return true
     }
 
-    /// Waits up to `limit` for `pid` to be gone (a zombie counts as gone: it runs nothing).
     private func gone(_ pid: pid_t, within limit: Duration = .seconds(30)) async -> Bool {
         let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline {
@@ -58,7 +51,6 @@ struct ChildShutdownTests {
         io.close()
         #expect(await gone(io.pid))
         #expect(await gone(tool))
-        // Exit is reported, and the child leaves the list `closeAll` works from.
         for await output in io.output { if case .exited = output { break } }
         #expect(!StdioProcess.running.contains(io))
     }
@@ -70,8 +62,6 @@ struct ChildShutdownTests {
         #expect(await gone(tool))
     }
 
-    /// What quitting does, from the main thread as `applicationWillTerminate` does: returns once
-    /// the children have exited, not after the whole wait.
     @MainActor @Test func quittingEndsEveryChildWithoutWaitingLong() async throws {
         let (first, firstTool) = try await start(Self.busy)
         let (second, secondTool) = try await start(Self.busy)
@@ -83,15 +73,11 @@ struct ChildShutdownTests {
         #expect(await gone(secondTool))
     }
 
-    /// A background command in a group of its own, as a CLI's background shell is: quitting
-    /// ends it too, the deaf one with SIGKILL once the wait is over.
     @MainActor @Test func quittingEndsBackgroundWorkInItsOwnGroup() async throws {
         let detached = #"perl -e 'setpgrp; exec "sleep", "60"' & echo "$!"; wait"#
         let deaf = #"perl -e '$SIG{TERM}="IGNORE"; setpgrp; exec "sleep", "60"' & echo "$!"; wait"#
         let (first, firstTool) = try await start(detached)
         let (second, secondTool) = try await start(deaf)
-        // Each in its group by the time Kore quits (a busy Mac's perl gets to its setpgrp later
-        // than a fixed wait); quitting before that ends them anyway, as Kore's own children.
         let firstGrouped = await ownGroup(firstTool)
         let secondGrouped = await ownGroup(secondTool)
         #expect(firstGrouped && secondGrouped)
@@ -100,9 +86,6 @@ struct ChildShutdownTests {
         #expect(await gone(secondTool))
     }
 
-    // MARK: - Kore gone
-
-    /// A child of this test process, as a CLI is of Kore's.
     private func spawn(_ script: String) throws -> (Process, tool: pid_t) {
         let process = Process()
         let out = Pipe()
@@ -124,9 +107,7 @@ struct ChildShutdownTests {
         reaper.watch(busy.processIdentifier)
         reaper.watch(stubborn.processIdentifier)
         let reaperPid = try #require(reaper.pid)
-        // Kore exiting closes the reaper's pipe.
         reaper.end()
-        // SIGTERM ends the first; the second, deaf to it, gets SIGKILL after the grace.
         #expect(await gone(busy.processIdentifier))
         #expect(await gone(busyTool))
         #expect(await gone(stubborn.processIdentifier))
@@ -134,15 +115,13 @@ struct ChildShutdownTests {
         #expect(await gone(reaperPid))
     }
 
-    /// Its grace is the clock's, however long each pass takes (it counted passes once: 50 of them,
-    /// each a `ps` per child, ran far past 5 s with many chats open). A `ps` made slow stands in
-    /// for many children: a 1 s grace counted in passes is 10 of them, about 10 s.
     @Test func theGraceIsTimeNotPasses() async throws {
         let tools = FileManager.default.temporaryDirectory.appendingPathComponent("slow-ps-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tools) }
         let ps = tools.appendingPathComponent("ps")
-        try "#!/bin/sh\n/bin/sleep 0.3\nexec /bin/ps \"$@\"\n".write(to: ps, atomically: true, encoding: .utf8)
+        let calls = tools.appendingPathComponent("calls")
+        try "#!/bin/sh\necho . >> '\(calls.path)'\n/bin/sleep 0.3\nexec /bin/ps \"$@\"\n".write(to: ps, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ps.path)
         let children = try (0..<3).map { _ in try spawn(Self.stubborn) }
         defer { for (child, tool) in children { kill(child.processIdentifier, SIGKILL); kill(tool, SIGKILL) } }
@@ -156,13 +135,13 @@ struct ChildShutdownTests {
         for (child, _) in children { try input.fileHandleForWriting.write(contentsOf: Data("+ \(child.processIdentifier)\n".utf8)) }
         let began = ContinuousClock.now
         try input.fileHandleForWriting.close()
-        // Told of three (0.9 s), one look, the grace and the look that ends it: under 4 s.
         for (child, tool) in children {
             #expect(await gone(child.processIdentifier, within: .seconds(20)))
             #expect(await gone(tool, within: .seconds(20)))
         }
         let took = ContinuousClock.now - began
-        #expect(took < .seconds(7), "took \(took)")
+        let looked = (try? String(contentsOf: calls, encoding: .utf8))?.count { $0 == "." } ?? 0
+        #expect(looked >= 6 && looked <= 12, "ps called \(looked) times")
         #expect(took > .seconds(1), "took \(took): ended before its grace")
     }
 

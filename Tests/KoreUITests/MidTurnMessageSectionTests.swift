@@ -4,8 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A message sent during a turn starts a section of its own, so it's the one that sticks once
-/// it scrolls past; the turn's rows still join up across it.
 @MainActor
 struct MidTurnMessageSectionTests {
     private func tool(_ store: TranscriptStore, _ id: String) {
@@ -31,8 +29,6 @@ struct MidTurnMessageSectionTests {
         store.apply(.text("say", .answer, "done"))
         store.drawNow()
         #expect(headers(store) == ["first", "and also this"])
-        // Built bit by bit as it streamed, it's what one whole build makes.
-        // (Entry ids are new each time: the shapes are compared.)
         let shape = { (s: TranscriptStore) in s.sections.map { "\($0.header?.text ?? "-") \($0.items.count)" } }
         let streamed = shape(store)
         let whole = TranscriptStore()
@@ -46,7 +42,6 @@ struct MidTurnMessageSectionTests {
         whole.drawNow()
         #expect(streamed == shape(whole))
         #expect(Set(store.sections.map(\.id)).count == store.sections.count)
-        // The line runs on from the first section into the second.
         if let next = store.sections.last?.items.first { #expect(next.above || next.dot == nil) }
     }
 }

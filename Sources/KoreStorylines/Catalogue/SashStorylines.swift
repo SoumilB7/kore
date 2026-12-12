@@ -1,10 +1,6 @@
 import AppKit
 import KoreUI
 
-/// The sidebar's divider dragged a little at a time, as a hand does, beside a long chat. The chat
-/// holds still all through it (its width, its row on screen, across and down) while the sidebar
-/// follows the pointer, wraps anew once on release, and the reader's place is where it was. Each
-/// drag's numbers go to `sash.notes` in the run's folder.
 class SashStoryline: ChatStoryline {
     override class var isFamily: Bool { self == SashStoryline.self }
     override class var tags: Set<Tag> { [.chat, .gate] }
@@ -15,7 +11,6 @@ class SashStoryline: ChatStoryline {
     }
 }
 
-/// Scrolled up: a row near the top of the view, then deep inside a row taller than the view.
 final class SashHoldsChatScrolledUp: SashStoryline {
     override func steps() -> [any Step] {
         let answer = Locator.answer(turn: 2)
@@ -25,8 +20,6 @@ final class SashHoldsChatScrolledUp: SashStoryline {
     }
 }
 
-/// The scroll view built again with the reader above the end: their place and what's being typed
-/// are as they were.
 final class SashRebuildKeepsPlace: SashStoryline {
     override func steps() -> [any Step] {
         let answer = Locator.answer(turn: 2)
@@ -34,8 +27,6 @@ final class SashRebuildKeepsPlace: SashStoryline {
     }
 }
 
-/// At the end, the view stays there, or is back there drawing its rows within a second of
-/// release, with what's being typed as it was.
 final class SashHoldsChatAtEnd: SashStoryline {
     static let draft = "half a thought"
 
@@ -48,8 +39,6 @@ final class SashHoldsChatAtEnd: SashStoryline {
     }
 }
 
-/// The scroll view built again, as the blank check does (`checkBlank`): a reader above the end
-/// keeps their place, and what's being typed stays.
 private struct SashRebuildKeeps: Step {
     let row: Locator
     var label: String { "Build the scroll view again with \(row) on screen" }
@@ -69,14 +58,11 @@ private struct SashRebuildKeeps: Step {
     }
 }
 
-/// This thread's CPU time (the main thread's, where the observer and the drag run).
 func mainCPU() -> Duration { .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID))) }
 
-/// Reads back how far the sash, the chat's frame and its row are, per step of a held drag.
 struct SashSample {
     var chat: CGRect?
     var row: CGRect?
-    /// A word of the text nearest the middle of the view, in window coordinates.
     var word: CGPoint?
     var sidebar: CGFloat
     var fromEnd: Double
@@ -107,14 +93,11 @@ func sashNote(_ story: StoryContext, _ line: String) throws {
 @MainActor
 final class SashTrace {
     var commits: [(offset: Double, row: CGFloat?, word: CGFloat?)] = []
-    /// After release: when, and whether the last row was on screen and anything drew.
     var released: ContinuousClock.Instant?
-    /// The main thread's own CPU time at release: what drawing again cost it, however busy the Mac.
     var releasedCPU: Duration?
     var after: [(at: Duration, cpu: Duration, shown: Bool)] = []
 }
 
-/// The word followed: the text on screen nearest the middle of the view, some way into it.
 struct SashWord {
     let entry: UUID
     let path: [Int]
@@ -135,8 +118,6 @@ struct SashWord {
     }
 }
 
-/// Places the reader (`row` `at` below the top of the view, or at the end), then presses the sash
-/// and moves it `by` in `steps`, `pause` apart, sampling after each and for a while after release.
 struct SashDrag: Step {
     let row: Locator?
     var at: CGFloat = 80
@@ -151,7 +132,6 @@ struct SashDrag: Step {
         var id: StoryID?
         var top: CGFloat = 0
         if let row {
-            // Up the chat until the row is built: narrowed by the sidebar, it's further from the end.
             var element = try await story.element(row)
             for _ in 0..<40 where (try? await story.input.scroll(element, to: .by(0))) == nil {
                 _ = await DevNavProbe.scrollUp(workspace, by: 500)
@@ -170,13 +150,8 @@ struct SashDrag: Step {
             guard abs(off) <= 2 else { throw StoryFailure.other("\(row) didn't stay \(Int(at)) pt below the top of the view (\(Int(off)) pt off)") }
             id = element.id
         } else {
-            // To the end as a reader scrolls, a little at a time, the rows measuring on the way: a
-            // scripted turn's glide can stop short, and one jump lands past the rows, on an
-            // estimated height.
             let last = try await story.element(.answer(turn: 4))
             id = last.id
-            // And following it: the scroll that gets there can be short of it as rows measured on the
-            // way shrink the content, which clamps the view at the end with nothing followed.
             let transcript = try story.activeChat().storyTranscript
             let there = {
                 transcript.endWhy.contains("following true")
@@ -193,14 +168,11 @@ struct SashDrag: Step {
 
         let sash = try await story.element(.id(StoryID.Explorer.sash))
         guard let chat = DevNavProbe.transcriptFrame(workspace) else { throw StoryFailure.other("no transcript") }
-        // Its rows have reported their texts once it's come to rest.
         let word = try? await story.wait("a word on screen", timeout: .seconds(1)) { try SashWord.nearMiddle(story, of: chat) }
         let sample = { sashSample(story, workspace, row: id, word: word) }
         let before = sample()
         var during: [SashSample] = []
         var after: [SashSample] = []
-        // Every pass of the run loop, just after what it drew is committed: a place put right a
-        // pass later is on screen for a frame, and shows here.
         let trace = SashTrace()
         let tracer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.max) { _, _ in
             MainActor.assumeIsolated {
@@ -220,8 +192,6 @@ struct SashDrag: Step {
             for i in 1...steps {
                 await story.input.moved(to: CGPoint(x: start.x + by * CGFloat(i) / CGFloat(steps), y: start.y), in: window)
                 try? await Task.sleep(for: pause)
-                // Read once the move's passes have run (on a free Mac, within the pause): a busy one
-                // read it mid-way, a place no frame drew.
                 try? await story.idle(timeout: .seconds(2))
                 during.append(sample())
             }
@@ -233,10 +203,6 @@ struct SashDrag: Step {
                 after.append(sample())
             }
         }
-        // On past the second a blank may last, outside the frame times, and then until the rows
-        // at the new width are all laid out: the place read is where it comes to rest, not where
-        // a busy Mac's layout happened to be at a given moment (two idle passes in a row with the
-        // view and the content unchanged; 10 s at most).
         if row == nil {
             try? await Task.sleep(for: .milliseconds(1000))
             var last = DevNavProbe.scrollPlace(workspace).map { [$0.offset, $0.height] }, still = 0
@@ -265,8 +231,6 @@ struct SashDrag: Step {
         let wordDown = during.compactMap { s in s.word.flatMap { w in before.word.map { Double(abs(w.y - $0.y)) } } }.max() ?? 0
         let wordAcross = during.compactMap { s in s.word.flatMap { w in before.word.map { Double(abs(w.x - $0.x)) } } }.max() ?? 0
         let wraps = Set(([before] + during + after).compactMap { $0.chat.map { Int($0.width.rounded()) } }).count - 1
-        // Where the reader's place went, as `ResizeHolds`: the top of the row, or as far into it
-        // as the top of the view was.
         let share = (before.row?.height ?? 0) > 0 ? max(0, ((before.row?.maxY ?? 0) - top) / (before.row?.height ?? 1)) : 0
         func spot(_ r: CGRect) -> CGFloat { r.maxY - share * r.height }
         let settled = after.last
@@ -286,10 +250,8 @@ struct SashDrag: Step {
             return "\(d.count) moves, median \(f(Double(d.dropFirst(d.count / 2).first ?? 0))), max \(f(Double(d.last ?? 0)))"
         }
         try sashNote(story, "  every commit (\(trace.commits.count)): offset \(jumps(trace.commits.map { CGFloat($0.offset) })); row \(jumps(trace.commits.map(\.row))); word \(jumps(trace.commits.map(\.word)))")
-        // The sidebar follows the pointer at every step.
         let sidebarOff = during.enumerated().map { i, s in abs(s.sidebar - (before.sidebar + by * CGFloat(i + 1) / CGFloat(steps))) }.max() ?? 0
         guard sidebarOff <= 2 else { throw StoryFailure.expectation("the sidebar following the pointer (up to \(f(Double(sidebarOff))) pt off)") }
-        // The chat holds still through the drag.
         guard Set(widths.map { Int($0.rounded()) }) == [Int(chat.width.rounded())] else {
             throw StoryFailure.expectation("the chat at \(Int(chat.width)) pt all through the drag (it went through \(Set(widths.map { Int($0.rounded()) }).count) widths, \(Int(widths.first ?? 0)) to \(Int(widths.last ?? 0)))")
         }
@@ -299,10 +261,7 @@ struct SashDrag: Step {
         guard during.allSatisfy({ $0.row != nil }), rowDown <= 0.5, rowAcross <= 0.5 else {
             throw StoryFailure.expectation("the reader's row still through the drag (it moved up to \(f(Double(rowDown))) pt down, \(f(Double(rowAcross))) across)")
         }
-        // Wrapped once, to the room left.
         guard wraps == 1 else { throw StoryFailure.expectation("one new width on release (\(wraps))") }
-        // How the release went: passes with the last row off screen or nothing drawn, and how long
-        // after release the last of them was.
         let moves = zip(trace.commits, trace.commits.dropFirst()).filter { abs($0.0.offset - $0.1.offset) > 0.5 }.count
         let gaps = trace.after.filter { !$0.shown }
         let gap = gaps.last?.at ?? .zero
@@ -311,15 +270,12 @@ struct SashDrag: Step {
         guard let last = settled?.chat, abs(last.width - want) <= 1 else {
             throw StoryFailure.expectation("the chat \(Int(want)) pt wide after release (\(Int(settled?.chat?.width ?? 0)))")
         }
-        // The reader's place kept.
         if row != nil {
             guard let drift, abs(drift) <= 2 else { throw StoryFailure.expectation("the reader's place kept on release (moved \(drift.map { f(Double($0)) } ?? "off the built rows"))") }
         } else {
             guard (settled?.fromEnd ?? .infinity) <= 2 else {
                 throw StoryFailure.expectation("the view at the end after release (above it by \(Int(settled?.fromEnd ?? -1)); \((try? story.activeChat().storyTranscript.endWhy) ?? "-"))")
             }
-            // Blank for a moment can happen; never past a second of the main thread's own work (its
-            // CPU time, which a busy Mac doesn't stretch), and never past 5 s on the clock.
             let work = gaps.last?.cpu ?? .zero
             guard work <= .seconds(1), gap <= .seconds(5), trace.after.last?.shown == true else {
                 throw StoryFailure.expectation("the last row on screen and drawn within a second of the main thread's work after release (blank through \(work) of it, \(gap) on the clock, and \(trace.after.last?.shown == true ? "drawn" : "still blank") at the end)")
@@ -328,11 +284,6 @@ struct SashDrag: Step {
     }
 }
 
-// MARK: - The sash itself
-
-/// The sash's reach and limits: a press up to 5 pt either side of the line is its, one 8 pt off
-/// isn't; it stops at the sidebar's least and most with the chat still; a double-click gives the
-/// sidebar back its own width, the chat wrapping once.
 final class SashReachAndLimits: SashStoryline {
     static let files = (1...80).map { (path: "file\($0).txt", text: "x\n") }
 
@@ -346,7 +297,6 @@ final class SashReachAndLimits: SashStoryline {
     }
 }
 
-/// A press `off` the line in the window (no element under it to check first), dragged 20 pt.
 private struct SashPress: Step {
     let off: CGFloat
     let moves: Bool
@@ -357,8 +307,6 @@ private struct SashPress: Step {
         let sash = try await story.element(.id(StoryID.Explorer.sash))
         guard let frame = sash.frame else { throw StoryFailure.other("no sash") }
         let was = workspace.storyExplorerWidth
-        // Off the line to the left, by the sidebar's header: a press on a tree row starts its own
-        // drag of the file, which needs the window server.
         let start = CGPoint(x: frame.midX + off, y: moves ? frame.midY : frame.maxY - 8)
         await story.input.drag(from: start, to: CGPoint(x: start.x + 20, y: start.y), in: window, steps: 8)
         let moved = workspace.storyExplorerWidth - was
@@ -367,7 +315,6 @@ private struct SashPress: Step {
     }
 }
 
-/// Far past its limit: the sidebar stops there and the chat stays as it was until release.
 private struct SashClamps: Step {
     let by: CGFloat
     var label: String { "Drag the sash \(Int(by)) pt, past its limit" }
@@ -408,10 +355,6 @@ private struct SashDouble: Step {
     }
 }
 
-// MARK: - A drag cut off
-
-/// A drag whose end never comes: the chat is held no longer, whichever way it went, the sash and
-/// everything around it take the pointer as before, and a next drag goes as any.
 final class SashDragCutOff: SashStoryline {
     override func steps() -> [any Step] {
         super.steps() + [
@@ -456,7 +399,6 @@ private struct SashCut: Step {
         case .focusLost:
             NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
             try await chatWide(chat.width - 60)
-            // The button still down, it carries on from the pointer with no jump, and ends.
             for i in 13...16 { await to(CGFloat(i) * 5) }
             let moved = workspace.storyExplorerWidth - was
             guard abs(moved - 75) <= 5.5 else { throw StoryFailure.expectation("the sidebar carrying on from the pointer (\(moved) pt)") }
@@ -470,13 +412,11 @@ private struct SashCut: Step {
             try await Press(.tab(1)).run(story)
             try await chatWide(chat.width - 65)
         }
-        // The sash is itself again: a click beside it lands.
         try await story.idle()
         let field = try await story.element(.id(StoryID.Composer.field))
         guard let spot = field.frame else { throw StoryFailure.other("no composer") }
         await story.input.click(at: CGPoint(x: spot.midX, y: spot.midY), in: window)
         try await WaitForFocus(.id(StoryID.Composer.field)).run(story)
-        // Back where it started, for the next.
         let (w, p) = try await story.input.press(try await story.element(.id(StoryID.Explorer.sash)))
         let back = was - workspace.storyExplorerWidth
         await story.input.moved(to: CGPoint(x: p.x + back, y: p.y), in: w)
@@ -486,9 +426,6 @@ private struct SashCut: Step {
     }
 }
 
-// MARK: - Whatever sits beside it
-
-/// What's in the content column holds still too: a file in its tab.
 final class SashHoldsFileTab: Storyline {
     override class var tags: Set<Tag> { [.files, .gate] }
 
@@ -500,7 +437,6 @@ final class SashHoldsFileTab: Storyline {
     }
 }
 
-/// And a board's tiles.
 final class SashHoldsBoard: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .gate] }
 
@@ -516,7 +452,6 @@ final class SashHoldsBoard: BoardStoryline {
     }
 }
 
-/// `held`'s frame is the same at every step of a sash's drag `by`, and narrower after release.
 struct SashHolds: Step {
     let sash: Locator
     let held: @MainActor (StoryContext) throws -> StoryID

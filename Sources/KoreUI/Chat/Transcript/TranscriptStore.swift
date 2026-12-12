@@ -4,21 +4,14 @@ import KoreCore
 import Observation
 import src
 
-/// The conversation as the transcript draws it. Entries arrive in order and are grouped into
-/// turns; a finished turn folds its work into one "Worked for …" line above its answer.
-/// `sections` is rebuilt from the entries after every change, and each row compares by value, so
-/// SwiftUI redraws only the rows that changed. Views see only `sections`, `tail` and `folded`.
 @MainActor @Observable
 package final class TranscriptStore {
-    /// The entries, turns and agents the rows are built from.
     package let log = TranscriptLog()
 
     init() {
         log.view = self
         log.agentShapes = AgentShape.allCases.count
     }
-
-    // MARK: The log's state and calls, as the store's
 
     package typealias Entry = TranscriptLog.Entry
     package typealias AgentInfo = TranscriptLog.AgentInfo
@@ -154,7 +147,6 @@ package final class TranscriptStore {
         _modify { yield &log.workedBefore }
     }
     var turnIsOpen: Bool { log.turnIsOpen }
-    /// A turn is under way, for a storyline.
     package var storyTurnOpen: Bool { turnIsOpen }
     private func endUnfinishedAgents(from first: Int = 0) { log.endUnfinishedAgents(from: first) }
     package func compacting(_ on: Bool, at point: Int? = nil) { log.compacting(on, at: point) }
@@ -236,10 +228,6 @@ package final class TranscriptStore {
     package func apply(_ event: ChatEvent) { log.apply(event) }
     package func apply(_ event: ChatEvent, preserving observed: Set<String>) { log.apply(event, preserving: observed) }
 
-    // MARK: Chips
-
-    /// Each user message's file chips, by its entry: made as the message comes in, so a chip
-    /// keeps its identity (and its decoded picture) for as long as its row.
     @ObservationIgnored private var chipsByEntry: [UUID: [Attachment]] = [:]
 
     package func chips(_ entry: Entry) -> [Attachment] { chipsByEntry[entry.id] ?? [] }
@@ -261,37 +249,22 @@ package final class TranscriptStore {
         return Attachment(name: a.name, kind: a.kind, imageData: a.image)
     }
 
-    /// One drawn row.
     enum Row: Identifiable, Equatable {
         case entry(Entry)
-        /// A tool call; `open` shows its IN / OUT box unclipped.
         case tool(Entry, open: Bool)
-        /// "Thought for 3s", opened to the thinking.
         case thinking(Entry, open: Bool)
-        /// A file row, open or closed; `openFiles` are the paths opened inside a multi-file row.
         case file(Entry, open: Bool, openFiles: Set<String>)
-        /// An agent card; `lane` (its own work, as rows) is filled while it's open, and holds the
-        /// latest item while it runs closed.
         case agent(Entry, lane: [Row], open: Bool)
         case fold(Fold)
         case rule(turn: String)
-        /// `continues`: the turn ended on its plan's limit, and the chat continues at the reset.
         case outcome(turn: String, text: String, continues: Date? = nil, sends: String? = nil, retry: Bool = false, refusal: Refusal? = nil)
-        /// A turn the CLI's login refused: Kore's words, the CLI's line, and Sign in.
         case signIn(turn: String, said: String)
-        /// A turn that failed while the Mac slept: Kore's words, the CLI's line, and Continue.
         case slept(turn: String, said: String)
         case changes(turn: String, files: Int, added: Int, removed: Int)
-        /// Two or more consecutive read-only tool calls, as one "Explored N" item.
         case explored([Entry], open: Bool)
-        /// A user or peer message, first in its section; `expanded` shows a long one whole.
         case message(Entry, open: Bool, expanded: Bool)
-        /// A compaction's summary, collapsed until `expanded` (look.md §5).
         case summary(Entry, expanded: Bool)
-        /// A message sent while the turn runs, waiting at the end (look.md §10).
         case queued(Entry)
-        /// The running turn's last row: glyph and verb (look.md §12); `word` in place of the
-        /// random verb ("Compacting").
         case spinner(turn: String, since: Date, claude: Bool, word: String?, connection: Connection = .ok)
 
         var id: String {
@@ -299,14 +272,11 @@ package final class TranscriptStore {
             case .entry(let e), .tool(let e, _), .thinking(let e, _), .file(let e, _, _), .agent(let e, _, _),
                 .message(let e, _, _), .summary(let e, _):
                 e.id.uuidString
-            // Not the message's own id: once the CLI takes it, the row that shows it in the turn
-            // is another view, and the waiting one (with its "Queued") goes.
             case .queued(let e): "queued-\(e.id.uuidString)"
             case .fold(let f): "fold-\(f.turn)"
             case .rule(let t): "rule-\(t)"
             case .outcome(let t, _, _, _, _, _), .signIn(let t, _), .slept(let t, _): "outcome-\(t)"
             case .changes(let t, _, _, _): "changes-\(t)"
-            // The first call's: a read-only call that becomes a group keeps its identity.
             case .explored(let entries, _): entries.first?.id.uuidString ?? "explored"
             case .spinner(let t, _, _, _, _): "spinner-\(t)"
             }
@@ -319,73 +289,47 @@ package final class TranscriptStore {
         let outcome: WorkedFor.Outcome?
         let denied: Int
         let open: Bool
-        /// The turn is still working: the label says what's happening, and pulses.
         var live = false
-        /// "3 tool calls · 1 failed"; nil before the first tool call.
         var count: String?
-        /// Some tool call failed (its dot turns red once the turn ends).
         var failed = false
-        /// The agent left the turn in another mode than it began in: " · now {mode}".
         var now: ModeMark?
     }
 
-    /// A file the latest turn changed, for the file explorer and editor (phase 09 §8).
     struct FileTouch: Equatable {
-        /// Absolute, with symlinks resolved (as FSEvents reports it).
         let path: String
         var added: Int
         var removed: Int
-        /// `changes(ofTurn:)` opens the changes modal on it.
         let turn: String
-        /// Set when a sub-agent wrote it: its `AgentAvatar` index and name.
         var agentIndex: Int?
         var agentName: String?
-        /// A tool writing this file hasn't finished.
         var writing: Bool
     }
 
-    /// A drawn row and its place on the timeline: a dot (nil: off the timeline) and whether the
-    /// line joins it to its neighbours.
     struct Item: Identifiable, Equatable {
         let row: Row
         let dot: TimelineDot?
         let above: Bool
         let below: Bool
-        /// The row's id; a call listed under its open "Explored" group (which has the first
-        /// call's id) gets "<id>/call".
         let id: String
-        /// The action row under a message or a finished turn's final answer (look §11).
         var actions: MessageActions?
     }
 
-    /// The chat's first message: nothing comes before it to roll back to.
     private var firstMessage: UUID? { hasUnloaded ? nil : entries.first { ($0.kind == .user || $0.kind == .peer) && $0.isTurnMessage }?.id }
 
     struct MessageActions: Equatable {
-        /// Always shown (the chat's newest finished answer); otherwise only under the pointer.
         let always: Bool
-        /// False on the message of a turn that's still running.
         let canFork: Bool
-        /// False where nothing would go or nothing would stay: the newest answer, the first message.
         let canRollBack: Bool
     }
 
-    /// One user (or peer) message and what followed it. The header sticks to the top while
-    /// its section scrolls by. Its id is "s-<message id>" ("start" before the first message),
-    /// distinct from the message row's own. A message sent during a turn starts a section of its
-    /// own in that turn, so the latest one sticks.
     struct Section: Identifiable, Equatable {
         let id: String
         let header: Entry?
-        /// A peer's message starts as one line (owner, 2026-10-21); opened, it shows in full.
         let headerOpen: Bool
         let items: [Item]
-        /// The message whose turn it's in: where a rebuild of it starts.
         var turn: UUID? = nil
     }
 
-    /// A section as the view sees it: its own observable, so a streamed token re-renders only
-    /// the section it lands in. `sections` itself changes only when sections come or go.
     @MainActor @Observable
     final class SectionModel: Identifiable {
         let id: String
@@ -400,7 +344,6 @@ package final class TranscriptStore {
             items = section.items
         }
 
-        /// Takes a rebuilt section's content, touching only what changed; whether anything did.
         func update(_ section: Section) -> Bool {
             var changed = false
             if header != section.header {
@@ -421,14 +364,10 @@ package final class TranscriptStore {
 
     private(set) var sections: [SectionModel] = []
 
-    /// Changes whenever any row does, so the view can follow the end.
     private(set) var tail = 0
 
-    /// Changes whenever any agent's own work or details do (the map and agent tabs follow it;
-    /// a closed card's lane isn't in `sections`).
     private(set) var agentsVersion = 0
 
-    /// What the Agents button shows; changes only when an agent comes or goes or changes state.
     var agentSummary: AgentSummary {
         access(keyPath: \.agentSummary)
         return storedSummary
@@ -436,10 +375,7 @@ package final class TranscriptStore {
 
     @ObservationIgnored private var storedSummary = AgentSummary()
 
-    /// Stored first, then announced. Observers hear of a change before it's made, and SwiftUI
-    /// can draw right then (an observer's change ends its update group, which carries out a
-    /// scroll view's pending commit at once): the Agents button read the old summary, nothing
-    /// came after, and it stayed hidden with agents in the chat.
+    // Store before announcing: SwiftUI can draw during the observer callback and read the old value.
     private func publish(_ summary: AgentSummary) {
         guard summary != storedSummary else { return }
         storedSummary = summary
@@ -447,21 +383,15 @@ package final class TranscriptStore {
     }
 
     struct AgentSummary: Equatable {
-        /// Agents that did or are doing work: the stopped ones are counted apart.
         var count = 0
         var stopped = 0
-        /// Every agent, the stopped ones too: what the Agents button and the map's header count.
         var total: Int { count + stopped }
-        /// Running agents' mark indexes and ids, in spawn order.
         var running: [AgentRef] = []
-        /// Some agent is waiting for the user.
         var waiting = false
-        /// The first few agents, for the idle stack; the stopped ones when there are no others.
         var first: [AgentRef] = []
         var failed: [String] = []
     }
 
-    /// Up to `limit` agents with different shapes, in order: a stack never shows one shape twice.
     static func distinctShapes(_ refs: [AgentRef], limit: Int = 3) -> [AgentRef] {
         var seen = Set<Int>(), picked: [AgentRef] = []
         for ref in refs where picked.count < limit && seen.insert(ref.index % AgentShape.allCases.count).inserted {
@@ -478,102 +408,69 @@ package final class TranscriptStore {
         var background = false
     }
 
-    /// One row of the agent map's tree.
     struct AgentNode: Identifiable, Equatable {
         let info: AgentInfo
         let depth: Int
-        /// The last of its parent's children (└ rather than ├).
         let isLast: Bool
-        /// For each ancestor level, whether a line continues below (│).
         let rails: [Bool]
-        /// It runs behind the chat: it, or an agent above it, is a background agent.
         var background = false
         var id: String { info.id }
     }
 
-    /// Bumped when a turn folds by itself, so the view can keep the answer where it was.
     private(set) var folded: (turn: String, answer: String, seq: Int)?
 
-    /// User turns before the shown window: the "Load earlier turns" row shows while any are.
-    package private(set) var hiddenTurns = 0
+    private(set) var hiddenTurns = 0
 
-    /// Every user message of the chat, loaded or not.
     private(set) var messageMarks: [MessageMark] = []
-    /// How many there are, for a storyline.
     package var messageCount: Int { messageMarks.count }
 
-    /// The ones not loaded, oldest first.
     private(set) var earlierMarks: [EarlierMessage] = []
 
     var pendingMessage: (query: String, until: Date)?
 
-    /// What a storyline presses on the scroller, once it's on screen.
     @ObservationIgnored package var storyRail: (
         jump: (Int) -> Void, hover: (Int?) -> Void, current: () -> Int?, ticks: () -> [(index: Int, y: CGFloat)], room: () -> CGFloat,
         click: (CGFloat) -> Void
     )?
 
-    /// Conversation before what the CLI's history shows (before a compaction): once the shown
-    /// turns are all in view, the top row loads it.
     package private(set) var earlierAvailable = false
 
     package private(set) var loadingEarlier = false
 
-    /// The files the latest turn changed, by path (`turnChanges()`).
     private(set) var fileTouches: [String: FileTouch] = [:]
 
     package func sending(_ on: Bool, at date: Date = Date()) {
         guard !batching, on != (pendingSendSince != nil) else { return }
         pendingSendSince = on ? date : nil
-        // Starting a send also suppresses an unfinished historical turn's spinner, which
-        // can live in an earlier section than the new message.
         changed(at: turnIndex(current) ?? entries.count - 1)
     }
 
-    /// Where the reader was when the chat's view went away (a tab switch past the kept chats),
-    /// to come back to: the message or answer row nearest the top and how far below its top the
-    /// top is, or the end. Opened folds and rows stay in this store, so they need no saving.
     @ObservationIgnored var savedScroll: SavedScroll?
 
     struct SavedScroll {
         var row: String?
         var inRow: CGFloat
-        /// The plain offset, when no message row was placed.
         var offset: CGFloat
         var atEnd: Bool
     }
 
-    /// The first user message built; nil: from the first entry. A replayed chat opens on its
-    /// last `openTurns` (T3 Code's paging); "Load earlier turns" moves it up. A send never moves
-    /// it, so nothing above the reader goes away.
     @ObservationIgnored private var windowStart: UUID?
 
     @ObservationIgnored private var windowPlaced = false
 
     static let openTurns = 10
 
-    /// The user turns a chat keeps in memory; older ones are read back from its CLI's history
-    /// when the reader goes up to them (`unloadPoint`, `unload`).
     static let keptTurns = 15
 
-    /// Turns of this chat left memory and haven't all come back.
     @ObservationIgnored private var hasUnloaded = false
 
     package var mayHaveLeft: Bool { hasUnloaded }
 
-    /// Whether the reader is at the end, nothing moving the view: set by the timeline while it's
-    /// up. Gone, `savedScroll` says.
     @ObservationIgnored var readerAtEnd: (() -> Bool)?
-    /// What `readerAtEnd` read, for a storyline that finds it false.
     @ObservationIgnored var storyEndWhy: (() -> String)?
 
-    /// Which view those are.
     @ObservationIgnored var readerView: ObjectIdentifier?
 
-    /// The timeline's views showing this chat (a tab's, a board tile's), its covered window aside.
-    /// On screen, turns never leave but the unbuilt ones as it opens: rows going from above change
-    /// what the lazy stack estimates of all the rest, and can leave the view past its rows with
-    /// nothing drawn.
     @ObservationIgnored var viewsOnScreen = 0 {
         didSet {
             guard viewsOnScreen > oldValue else { return }
@@ -582,43 +479,32 @@ package final class TranscriptStore {
         }
     }
 
-    /// A view has shown it: from then on, with none on it, nobody sees it (a tab past the few a
-    /// window keeps drawn has no view at all, not a hidden one).
     @ObservationIgnored private var viewed = false
 
-    /// Its tab is the one shown, in a window nothing shows.
     @ObservationIgnored var covered = false {
         didSet { if oldValue, !covered { catchUp() } }
     }
 
     var isOnScreen: Bool { viewsOnScreen > 0 && !covered }
 
-    /// Takes the view to the end, as it shows again after turns left.
     @ObservationIgnored var backAtEnd: (() -> Void)?
 
     @ObservationIgnored private var leftUnseen = false
 
-    /// Changes when turns leave.
     private(set) var unloads = 0
 
-    /// Seen again: at the end, if turns left meanwhile.
     func seenAgain() {
         guard leftUnseen else { return }
         leftUnseen = false
         DispatchQueue.main.async { [weak self] in self?.backAtEnd?() }
     }
 
-    /// Until then nothing leaves: a page just read in, or a message searched for, is what its
-    /// reader is on the way to.
     @ObservationIgnored private var staysUntil = Date.distantPast
 
     private static let readInStays: TimeInterval = 2
 
-    /// What a turn that left memory knew beyond its CLI's history, by its id and its message's
-    /// (one CLI's turn ids last, the other's message ids do), for when it's read back.
     @ObservationIgnored private var leftTurns: [String: LeftTurn] = [:]
 
-    /// The time the turns that left took, still in `workedBefore`: reading them back doesn't add it twice.
     @ObservationIgnored private var leftWork: TimeInterval = 0
 
     private struct LeftTurn {
@@ -631,40 +517,25 @@ package final class TranscriptStore {
         let endMode: String?
     }
 
-    /// The lowest entry index changed since the last rebuild: sections from the one holding it
-    /// are built again, the ones above are kept. nil: nothing changed.
     @ObservationIgnored private var dirtyFrom: Int?
 
-    /// Where each of `sections` starts in `entries`.
     @ObservationIgnored private var sectionStarts: [Int] = []
 
-    /// Final answers' actions, by row id, filled while a rebuild lays out turns.
     @ObservationIgnored private var answerActions: [String: MessageActions] = [:]
 
-    /// Changes waiting to be drawn: streamed deltas are drawn once per `drawInterval`.
     @ObservationIgnored private var drawScheduled = false
 
     static let drawInterval: TimeInterval = 1.0 / 30
 
-    /// No one sees it (a tab under another, a covered or minimised window): its rows still
-    /// follow the stream, a couple of times a second, and catch up at once when it shows.
     static let hiddenDrawInterval: TimeInterval = 0.5
 
-    /// Set by the chat's view: off screen, rebuilds slow to `hiddenDrawInterval`.
     @ObservationIgnored var hidden = false {
         didSet { if oldValue, !hidden { catchUp() } }
     }
 
-    /// Nothing shows it: its tab hidden or not drawn at all, or its window covered, and no board
-    /// tile on it. Then a stream builds no rows (they're built once, as it shows); only what other
-    /// views read of it (its agents, the files its turn touched) follows, a couple of times a
-    /// second.
     var unseen: Bool { (hidden || viewed) && !isOnScreen || windowsCovered }
 
-    /// The windows whose chat view shows it, read at each draw rather than trusted from the view:
-    /// a window off screen runs no SwiftUI updates, so the view's `hidden` and `covered` can stay
-    /// as they were when it last drew (a tab shown once, then left "seen" in a window nobody saw,
-    /// built its rows 30 times a second and its texts were drawn again each time).
+    // Off-screen windows run no SwiftUI updates, so a view's own hidden/covered flags can be stale.
     @ObservationIgnored private var seenIn: [ObjectIdentifier: SeenWindow] = [:]
 
     private struct SeenWindow {
@@ -672,7 +543,6 @@ package final class TranscriptStore {
         let watch: NSObjectProtocol
     }
 
-    /// Its chat view in `window` shows it (`seen`) or not.
     func seen(_ seen: Bool, in window: NSWindow?) {
         guard let window else { return }
         let key = ObjectIdentifier(window)
@@ -684,7 +554,6 @@ package final class TranscriptStore {
         let watch = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) {
             [weak self] _ in
             MainActor.assumeIsolated {
-                // On screen again: what streamed meanwhile is built at once.
                 guard let self, !self.unseen else { return }
                 self.catchUp()
             }
@@ -692,7 +561,6 @@ package final class TranscriptStore {
         seenIn[key] = SeenWindow(window: window, watch: watch)
     }
 
-    /// Every window that shows it is off screen (covered, minimised, ordered out).
     private var windowsCovered: Bool {
         !seenIn.isEmpty && !seenIn.values.contains { $0.window.map(WindowSight.shows) == true }
     }
@@ -701,61 +569,44 @@ package final class TranscriptStore {
         for seen in seenIn.values { NotificationCenter.default.removeObserver(seen.watch) }
     }
 
-    /// Shows again: what streamed meanwhile is built now, at once.
     func catchUp() {
         drawScheduled = false
         rebuild()
     }
 
-    /// How far the composer under the shown chat has grown past its smallest (an attachment, more
-    /// lines, a card): the message rail sits that much lower by half, so it stays put. Read by the
-    /// rail alone, never by the timeline (a change redraws the rail only).
     var composerGrowth: CGFloat = 0
 
-    /// The transcript's one text selection.
     @ObservationIgnored lazy var selection: TranscriptSelection = {
         let made = TranscriptSelection(store: self)
         made.textLaidOut = { [weak self] entry in self?.findIfMade?.laidOut(entry) }
-        // Rows' fills read it from the first row built.
         made.find = find
         return made
     }()
-    /// ⌘F over this transcript: its last query and toggles stay with the chat.
     @ObservationIgnored lazy var find: TranscriptFind = {
         let made = TranscriptFind(store: self)
         findIfMade = made
         return made
     }()
     @ObservationIgnored private(set) var findIfMade: TranscriptFind?
-    /// Scrolls the timeline to a row, the row's point `anchor` of the way down to the view's same point, as a
-    /// scroll of Kore's (the end isn't followed after it). Set by the timeline while it's up.
     @ObservationIgnored var findScroll: ((String, CGFloat) -> Void)?
-    /// The timeline's scroll view while it's up, for what's on screen.
     @ObservationIgnored var findScrollView: (() -> NSScrollView?)?
 
-    /// Scrolls the timeline to a row by its id: set by the timeline for storylines only
-    /// (`StoryTranscript.show`).
     @ObservationIgnored var storyScroll: ((String) -> Void)?
 
     @ObservationIgnored var storyRebuild: (() -> Void)?
 
     @ObservationIgnored var storyScrollView: (() -> NSScrollView?)?
 
-    /// Opened file rows and agent cards (entry ids), and files inside a multi-file row
-    /// ("id/path"). Kept in memory only: a reopened chat starts closed.
     @ObservationIgnored private var openKeys: Set<String> = []
 
     @ObservationIgnored private var foldSeq = 0
 
-    /// The chat's id for the logs, once it has one.
     @ObservationIgnored package var chatID: (() -> String?)?
 
-    /// Applies many changes as one update (a replayed session). Replayed turns start folded.
     func batch(_ changes: () -> Void) {
         batching = true
         changes()
         batching = false
-        // Replayed thinking has no timing, and replayed text isn't streaming; both are finished.
         for i in entries.indices where entries[i].startedAt == nil && (entries[i].kind == .thinking || entries[i].kind == .answer) {
             entries[i].done = true
         }
@@ -763,11 +614,9 @@ package final class TranscriptStore {
         rebuild()
     }
 
-    /// A past session's history, before anything else: it opens on its last `openTurns` turns.
     package func replay(_ events: [ChatEvent]) {
         batch {
             events.forEach(apply)
-            // A past compaction that never finished isn't still running.
             compactingSince = nil
             compactingAt = nil
             endUnfinishedAgents()
@@ -791,7 +640,6 @@ package final class TranscriptStore {
 
     private var windowStartIndex: Int { windowStart.flatMap { position[$0] } ?? 0 }
 
-    /// The user turns the store holds, shown or not.
     package var userTurns: Int { entries.count { $0.kind == .user } }
 
     package func countHidden() {
@@ -799,16 +647,12 @@ package final class TranscriptStore {
         if hidden != hiddenTurns { hiddenTurns = hidden }
     }
 
-    /// The conversation before a compaction is being read.
     package func startLoadingEarlier() {
         loadingEarlier = true
     }
 
-    /// A page of earlier conversation goes above everything, shown; `more` says if there's
-    /// more before it. A turn that's running stays the running one.
     package func prepend(_ events: [ChatEvent], more: Bool) {
         let came = insertPage(events, at: 0)
-        // Above find's section: what's above it moves up; the gap and its marks stay.
         if findSection != nil {
             earlierAvailable = more
             loadingEarlier = false
@@ -818,12 +662,10 @@ package final class TranscriptStore {
             return
         }
         hasUnloaded = hasUnloaded && more
-        // Offered only with every turn shown, so the page shows too.
         if hiddenTurns == 0 { windowStart = nil }
         countHidden()
         earlierAvailable = more
         loadingEarlier = false
-        // What just came in isn't "not loaded" any more; the list is read again after this.
         let users = came.count { entries[$0].kind == .user }
         earlierMarks.removeLast(min(max(users, 0), earlierMarks.count))
         invalidateAll()
@@ -831,8 +673,6 @@ package final class TranscriptStore {
         updateMarks()
     }
 
-    /// A page of history read in at `cut`, between the rows before it and those after; a turn
-    /// that's running stays the running one. Where its rows are now.
     @discardableResult
     private func insertPage(_ events: [ChatEvent], at cut: Int) -> Range<Int> {
         let later = Array(entries[cut...])
@@ -846,7 +686,6 @@ package final class TranscriptStore {
         batching = true
         events.forEach(apply)
         restoreParked()
-        // The page's agents that never finished in it are as stopped as a replay's.
         endUnfinishedAgents(from: known)
         restoreLeftTurns()
         let came = cut..<entries.count
@@ -866,22 +705,16 @@ package final class TranscriptStore {
         return came
     }
 
-    /// A message a turn starts at, as its CLI's history knows it.
     static func startsTurn(_ entry: Entry) -> Bool {
         entry.kind == .user && !entry.inTurn && !entry.text.hasPrefix("<")
     }
 
-    /// The message the newest `keptTurns` begin at, when what's before it can leave memory now;
-    /// nil when nothing can: something's under way, the reader isn't at the end or has text
-    /// selected, or no row before it would come back as it was. On screen, none of it can but what
-    /// isn't built, `opening` the chat.
     package func unloadPoint(opening: Bool = false) -> Entry? {
         guard !isOnScreen || opening else { return nil }
         guard !turnIsOpen, queued.isEmpty, pendingSendSince == nil, compactingSince == nil, !loadingEarlier, pendingMessage == nil,
             Date() >= staysUntil,
             pendingApprovals.isEmpty, continuation == nil, !selection.hasSelection, readerAtEnd?() ?? savedScroll?.atEnd ?? true
         else { return nil }
-        // Back at the end: find's section goes first, as turns above the kept ones do.
         if findSection != nil { dropSection() }
         var start = entries.count
         var kept = 0
@@ -890,7 +723,6 @@ package final class TranscriptStore {
             if Self.startsTurn(entries[start]) { kept += 1 }
         }
         guard kept == Self.keptTurns, start > 0 else { return nil }
-        // Up to the first row that can't be read back, and at a turn's own start.
         let limit = min(start, firstUnreadable(before: start), isOnScreen ? windowStartIndex : start)
         var cut = limit
         while cut > 0 {
@@ -905,8 +737,6 @@ package final class TranscriptStore {
         return entries[cut]
     }
 
-    /// The first row before `end` that its CLI's history can't give back as it is: Kore's own, a
-    /// message no id finds, what still runs, a turn whose failure only Kore saw.
     private func firstUnreadable(before end: Int) -> Int {
         var first = end
         for id in agentOrder where agent(id)?.status == .running || (agent(id)?.waiting ?? 0) > 0 {
@@ -927,9 +757,6 @@ package final class TranscriptStore {
         return first
     }
 
-    /// What's before this message leaves memory, with all that's built from it. `marks`: the
-    /// messages that are in the history before it now. It can be read back by the way earlier
-    /// conversation always is.
     package func unload(before id: UUID, earlier marks: [EarlierMessage]) {
         guard let cut = position[id], cut > 0 else { return }
         removeHead(cut)
@@ -940,14 +767,11 @@ package final class TranscriptStore {
         invalidateAll()
         rebuild()
         updateMarks()
-        // It was left at the end: it comes back there.
         savedScroll?.atEnd = true
         if !isOnScreen { leftUnseen = true }
         unloads &+= 1
     }
 
-    /// The first `cut` entries leave memory, with all that's built from them; what only this run
-    /// knew of their turns is kept for when they're read back.
     private func removeHead(_ cut: Int) {
         let gone = entries[..<cut]
         let goneIDs = Set(gone.map(\.id))
@@ -984,8 +808,6 @@ package final class TranscriptStore {
         if let start = windowStart, position[start] == nil { windowStart = nil }
     }
 
-    /// An agent's card goes with its turn: what it is stays for the map. Its own work, and that
-    /// of the agents it spawned, is read back when it's opened, unless it's been looked at.
     private func park(_ info: AgentInfo, gone: inout Set<String>) {
         parkedAgents[info.id] = info
         agentCards[info.id] = nil
@@ -1001,7 +823,6 @@ package final class TranscriptStore {
         gone.insert(info.id)
     }
 
-    /// Agents read back take up what they were.
     private func restoreParked() {
         guard !parkedAgents.isEmpty else { return }
         for i in entries.indices {
@@ -1009,8 +830,6 @@ package final class TranscriptStore {
         }
     }
 
-    /// Turns read back take up what only this run knew of them. Before the page's rows are joined
-    /// by the ones after it.
     private func restoreLeftTurns() {
         guard !leftTurns.isEmpty else { return }
         var message: String?
@@ -1030,14 +849,10 @@ package final class TranscriptStore {
         }
     }
 
-    /// The user's messages, oldest first, for the message scroller: where each one is.
     struct MessageMark: Equatable {
         enum Place: Equatable {
-            /// In a built section: scrolled to.
             case built(section: String)
-            /// In the store, above the built window: built, then scrolled to.
             case held(UUID)
-            /// On disk: the index in `earlierMarks`.
             case earlier(Int)
         }
         let place: Place
@@ -1045,14 +860,11 @@ package final class TranscriptStore {
 
     private func updateMarks() {
         let earlier = earlierMarks.indices.filter { !KoreReportWords.isKore(earlierMarks[$0].text) }.map { MessageMark(place: .earlier($0)) }
-        // Not what another session or a notice sent as a message: `<…>` isn't the user's.
-        // Nor Kore's own (a report, a wake: `isTurnMessage`).
         let held = entries[..<windowStartIndex].filter { $0.kind == .user && !$0.text.hasPrefix("<") && $0.isTurnMessage }.map { MessageMark(place: .held($0.id)) }
         let built = sections.compactMap { section in
             section.header.map { $0.kind == .user && !$0.text.hasPrefix("<") && $0.isTurnMessage } == true ? MessageMark(place: .built(section: section.id)) : nil
         }
         var marks = earlier + held + built
-        // With find's section: the marks above it, its own, the gap's, then the end's.
         if let section = findSection, let gapAt = position[section.gap] {
             let own = entries[..<gapAt].count(where: Self.startsTurn)
             let shown = earlierMarks.indices.filter { !KoreReportWords.isKore(earlierMarks[$0].text) }
@@ -1068,21 +880,17 @@ package final class TranscriptStore {
         if marks != messageMarks { messageMarks = marks }
     }
 
-    /// The list of what's not loaded arrived.
     package func earlierMessages(_ messages: [EarlierMessage]) {
         guard messages != earlierMarks else { return }
         earlierMarks = messages
         updateMarks()
     }
 
-    /// The search found this in the chat: gone to once the chat's loaded far enough to hold it
-    /// (for a while: a chat that never does stays at its end).
     func goToMessage(saying query: String, until: Date = Date().addingTimeInterval(8)) {
         pendingMessage = (query, until)
         staysUntil = until
     }
 
-    /// The message whose turn last says `query`, in what the store holds.
     func message(saying query: String) -> UUID? {
         guard let hit = entries.lastIndex(where: {
             ($0.kind == .user || $0.kind == .answer) && $0.isTurnMessage && $0.text.range(of: query, options: .caseInsensitive) != nil
@@ -1090,7 +898,6 @@ package final class TranscriptStore {
         return entries[...hit].last { ($0.kind == .user || $0.kind == .peer) && $0.isTurnMessage }?.id
     }
 
-    /// Builds the window from `entry` on, keeping all the turns after it.
     func show(from entry: UUID) {
         guard let at = position[entry], at < windowStartIndex else { return }
         windowStart = entry
@@ -1099,7 +906,6 @@ package final class TranscriptStore {
         rebuild()
     }
 
-    /// Builds every turn the store holds.
     func showAll() {
         guard windowStart != nil else { return }
         windowStart = nil
@@ -1108,11 +914,8 @@ package final class TranscriptStore {
         rebuild()
     }
 
-    /// The oldest user message held.
     var firstUserMessage: UUID? { entries.first { $0.kind == .user }?.id }
 
-    /// A message's words (as its box shows them), the answer its turn ended on, and another
-    /// chat's sender (its tag starts the card), for the scroller's card.
     func messagePreview(_ section: String) -> (message: String, answer: String?, sender: MessageSender?)? {
         guard let id = UUID(uuidString: String(section.dropFirst(2))), let at = position[id] else { return nil }
         var answer: String?
@@ -1129,62 +932,37 @@ package final class TranscriptStore {
         earlierAvailable = available
     }
 
-    // MARK: Find's section
-
-    /// A stretch of the history find went to, far above what the chat holds: read in on its own
-    /// (one page), above a row for the turns between it and what's held, which stay unloaded
-    /// (the owner, 2026-12-04: only that section and the chat's end, never the whole chat). One
-    /// at a time; it leaves memory as unloaded turns do, once the reader is back at the end.
     struct FindSection: Equatable {
-        /// The cursor its page was read before: find's pages say which one it is.
         let page: String
-        /// Where the conversation above it is read from; nil: it starts the conversation.
         var top: String?
-        /// The gap's row (an entry of its own, `gapSource`).
         let gap: UUID
-        /// User turns not loaded between it and what's held.
         var turns: Int
-        /// The cursors of the pages it holds: its own, and those read in above it since.
         var pages: Set<String>
     }
 
     private(set) var findSection: FindSection?
 
-    /// The gap as find's fresh pages count it (they may have been read before what's held moved).
     func findSectionGap(_ turns: Int) {
         guard let section = findSection, section.turns != turns else { return }
         findSection?.turns = turns
         setGapText()
     }
 
-    /// The gap row's entry source.
     static let gapSource = "kore-find-gap"
 
-    /// Reads a page of history without moving where "Load earlier" reads (`ChatBackend.history`);
-    /// the chat sets it.
     @ObservationIgnored var findHistory: ((_ before: String?, _ turns: Int) async -> HistoryPage?)?
-    /// What's held now begins at `earlier`: where the chat's "Load earlier" reads next.
     @ObservationIgnored var findHeldFrom: ((String) -> Void)?
-    /// Stops following the end before a page goes in (the timeline sets it).
     @ObservationIgnored var findHold: (() -> Void)?
-    /// The reader's own scrolls so far (`ScrollShift.readerInputs`): one since find set out to
-    /// show a match ends its tries.
     @ObservationIgnored var findReaderInputs: (() -> Int)?
 
-    /// What find's search of the unloaded history is read back from: changes when what's held
-    /// begins elsewhere; nil when the chat holds all of it.
     var findHistoryBase: String? {
         guard earlierAvailable || hasUnloaded || findSection != nil else { return nil }
         let held = findSection.flatMap { position[$0.gap] }.map { $0 + 1 } ?? 0
         return "\(held < entries.count ? entries[held].id.uuidString : "end")-\(unloads)"
     }
 
-    /// Where the gap's row is, with a section.
     var findGapIndex: Int? { findSection.flatMap { position[$0.gap] } }
 
-    /// Loads the page find's match is in: right above what's held, as "Load earlier" does (no
-    /// gap; or the gap's newest, which it shrinks); further up, as the section, the one before
-    /// going. The entries it read in; nil when it couldn't be read or things moved meanwhile.
     func loadFindPage(_ place: HistoryPlace) async -> Set<UUID>? {
         guard let read = findHistory, !loadingEarlier else { return nil }
         let base = findHistoryBase
@@ -1198,7 +976,6 @@ package final class TranscriptStore {
         return showSection(page, before: before, gap: place.gap)
     }
 
-    /// The page right above what's held goes in there: into the gap, or above everything.
     @discardableResult
     func fillGap(_ page: HistoryPage) -> Set<UUID> {
         guard let section = findSection, let at = position[section.gap] else {
@@ -1220,7 +997,6 @@ package final class TranscriptStore {
         let ids = Set(entries[came].map(\.id))
         let turns = came.count { Self.startsTurn(entries[$0]) }
         if page.earlier == nil || page.earlier == section.page {
-            // The gap's closed: one stretch again, read on from above the section.
             let gap = position[section.gap] ?? at
             entries.remove(at: gap)
             position = Dictionary(uniqueKeysWithValues: entries.indices.map { (entries[$0].id, $0) })
@@ -1231,7 +1007,6 @@ package final class TranscriptStore {
         } else {
             if let earlier = page.earlier { findHeldFrom?(earlier) }
             findSection?.turns = max(section.turns - turns, 0)
-            // The marks not loaded count from what's held: it begins higher now.
             earlierMarks = earlierMarks.compactMap { $0.turns > turns ? EarlierMessage(text: $0.text, turns: $0.turns - turns) : nil }
             setGapText()
         }
@@ -1242,7 +1017,6 @@ package final class TranscriptStore {
         return ids
     }
 
-    /// The page goes in above everything as the section, the gap's row under it.
     private func showSection(_ page: HistoryPage, before: String, gap turns: Int) -> Set<UUID> {
         dropSection()
         let came = insertPage(page.events, at: 0)
@@ -1268,7 +1042,6 @@ package final class TranscriptStore {
         changed(at: at)
     }
 
-    /// The section and its gap leave memory: the chat holds its end only, as before.
     func dropSection() {
         guard let section = findSection, let at = position[section.gap] else { return }
         removeHead(at + 1)
@@ -1281,7 +1054,6 @@ package final class TranscriptStore {
         updateMarks()
     }
 
-    /// The gap row's "Load": its newest turns, read in under it.
     func loadGap() async {
         guard findSection != nil, let read = findHistory, !loadingEarlier else { return }
         let base = findHistoryBase
@@ -1292,7 +1064,6 @@ package final class TranscriptStore {
         fillGap(page)
     }
 
-    /// "Load earlier conversation" over the section: the page above it.
     func loadAboveSection() async {
         guard let section = findSection, let top = section.top, let read = findHistory, !loadingEarlier else { return }
         startLoadingEarlier()
@@ -1306,7 +1077,6 @@ package final class TranscriptStore {
         prepend(page?.events ?? [], more: page?.earlier != nil)
     }
 
-    /// Twenty more user turns above the window.
     func loadEarlier() {
         var users = 0
         var start: UUID?
@@ -1321,9 +1091,6 @@ package final class TranscriptStore {
         rebuild()
     }
 
-    /// The files a turn changed (the git snapshot, or what the CLI reported), for its summary.
-    /// The turn that ended on its plan's limit, and when the chat continues (with the message set
-    /// to go then, if one is); shown after its notice until it continues or is cancelled.
     private(set) var continuation: (turn: String, at: Date, sends: String?)?
 
     package func continues(turn: String?, at: Date?, sends: String? = nil) {
@@ -1333,8 +1100,6 @@ package final class TranscriptStore {
         if let turn, turn != old { changed(turn: turn) }
     }
 
-    /// Why the latest turn failed, or the chat's last word was an error; nil when it didn't (a
-    /// board tile's red mark). Follows the drawn rows.
     var lastTurnFailed: String? {
         _ = tail
         if let last = entries.last, last.kind == .notice, last.isError { return last.text }
@@ -1345,11 +1110,8 @@ package final class TranscriptStore {
         }
     }
 
-    /// The files the running turn changed, or else the latest finished turn's, by path; reading
-    /// it from a view follows it.
     func turnChanges() -> [String: FileTouch] { fileTouches }
 
-    /// Tools that write a file before reporting its change.
     private static let writeTools: Set<String> = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 
     private func touchedFiles() -> [String: FileTouch] {
@@ -1375,7 +1137,6 @@ package final class TranscriptStore {
                 for c in e.changes { touch(c.path, added: c.added, removed: c.removed, writing: !e.done, agent: agent) }
             }
         }
-        // The turn's entries sit together near the end (a peer's message may lead them).
         var i = entries.count - 1
         while i >= 0, entries[i].turn != id { i -= 1 }
         var first = i
@@ -1384,8 +1145,6 @@ package final class TranscriptStore {
             add(e, agent: nil)
             if let info = e.agent { (lanes[info.id] ?? []).forEach { add($0, agent: info) } }
         }
-        // The turn's own diff (git, or the CLI's), once it's in, has the final counts and any
-        // file changed by a shell command.
         for c in turn.changes {
             let path = Self.resolved(c.path)
             var t = touches[path] ?? FileTouch(
@@ -1397,7 +1156,7 @@ package final class TranscriptStore {
         return touches
     }
 
-    /// Symlinks resolved (/tmp → /private/tmp), as FSEvents reports paths; each path once.
+    // FSEvents reports paths with symlinks resolved (/tmp -> /private/tmp); match it.
     private static func resolved(_ path: String) -> String {
         if let known = realPaths[path] { return known }
         let resolved: String
@@ -1405,7 +1164,6 @@ package final class TranscriptStore {
             resolved = String(cString: real)
             free(real)
         } else {
-            // Not there (yet): asked again next time.
             return (path as NSString).standardizingPath
         }
         realPaths[path] = resolved
@@ -1414,12 +1172,6 @@ package final class TranscriptStore {
 
     private static var realPaths: [String: String] = [:]
 
-    /// The agent map's three groups (by state), parents before children. Running: every running
-    /// agent of both kinds, and every failed one, which is never folded away, in spawn order,
-    /// under its nearest ancestor in the group or the chat. Done (finished) and stopped: each agent
-    /// under its nearest ancestor in the same group or the group's row, the group's top level
-    /// newest first. An agent leaves running the moment it finishes or stops, and one that runs
-    /// again goes back to its place.
     func agentTree() -> (running: [AgentNode], done: [AgentNode], stopped: [AgentNode]) {
         var seen: Set<String> = []
         let infos = agentOrder.compactMap(agent).filter { seen.insert($0.id).inserted }
@@ -1432,16 +1184,12 @@ package final class TranscriptStore {
             case .finished: .done
             }
         }
-        // Runs behind the chat: it, or an agent above it, is a background agent. Parents spawn
-        // before their children, so each parent is settled first.
         var behind: Set<String> = []
-        // The nearest ancestor in the same group ("" for the chat or the group's row).
         var up: [String: String] = [:]
         for info in infos {
             let own = group(info)
             var parent = info.parent.flatMap { byId[$0] == nil ? nil : $0 }
             if info.background || parent.map(behind.contains) == true { behind.insert(info.id) }
-            // Bounded, so a malformed chain can't loop.
             var steps = 0
             while let p = parent, let above = byId[p], group(above) != own, steps < infos.count {
                 parent = above.parent.flatMap { byId[$0] == nil ? nil : $0 }
@@ -1455,7 +1203,6 @@ package final class TranscriptStore {
         return (walk(.running, newestFirst: false), walk(.done, newestFirst: true), walk(.stopped, newestFirst: true))
     }
 
-    /// `newestFirst`: the top level in reverse spawn order; children always in spawn order.
     private static func walk(
         _ infos: [AgentInfo], newestFirst: Bool, behind: Set<String>, parent: (AgentInfo) -> String
     ) -> [AgentNode] {
@@ -1475,7 +1222,6 @@ package final class TranscriptStore {
         return nodes
     }
 
-    /// An agent's own items on their timeline, for the map's detail pane and an agent tab.
     func agentItems(_ id: String) -> [Item] {
         let rows = (lanes[id] ?? []).map(row)
         let dots = rows.map { Self.dot($0) ?? .plain }
@@ -1497,16 +1243,13 @@ package final class TranscriptStore {
             failed: infos.filter { $0.status == .failed }.map(\.id))
     }
 
-    /// Replaces an agent's own work with its whole history (`ChatBackend.agentHistory`).
     package func replaceLane(of id: String, with events: [ChatEvent]) {
         loadedAgents.insert(id)
         lanes[id] = []
         for (tool, ref) in laneTools where ref.agent == id { laneTools[tool] = nil }
-        // The card's counts came with the agent; its history doesn't add to them.
         loadingHistory = true
         batch { events.forEach(apply) }
         loadingHistory = false
-        // Agents it spawned, read back with it, take up what they were.
         guard !parkedAgents.isEmpty, var lane = lanes[id] else { return }
         for i in lane.indices {
             if let child = lane[i].agent?.id, let info = parkedAgents.removeValue(forKey: child) { lane[i].agent = info }
@@ -1514,21 +1257,16 @@ package final class TranscriptStore {
         lanes[id] = lane
     }
 
-    /// Opens or closes a sub-agent's card.
     func toggle(agent id: String) {
         if let card = agentCards[id] ?? laneAgents[id]?.entry { toggle(card.uuidString) }
     }
 
-    /// An agent's result, unless its own last reply already says it (a loaded history ends with
-    /// the reply the result repeats).
     static func distinctResult(_ info: AgentInfo, lane: [Entry]) -> String? {
         guard let result = info.result?.trimmingCharacters(in: .whitespacesAndNewlines), !result.isEmpty else { return nil }
         let last = lane.last { $0.kind == .answer }?.text.trimmingCharacters(in: .whitespacesAndNewlines)
         return last == result ? nil : result
     }
 
-    /// The owner's messages with text, oldest first, the waiting ones last: what ↑ in an empty
-    /// composer brings back (`ComposerView.recall`). Not another chat's, nor Kore's (`isOwners`).
     var sentMessages: [String] {
         ((hasUnloaded ? earlierMarks.map(\.text).filter { !KoreReportWords.isKore($0) } : [])
             + entries.lazy.filter { $0.kind == .user && $0.isOwners }.map(\.text) + queued.filter { $0.entry.isOwners }.map(\.entry.text))
@@ -1544,8 +1282,6 @@ package final class TranscriptStore {
         rebuild()
     }
 
-    /// `key` is an entry id, maybe with a prefix or suffix ("explored-<id>", "<id>/all",
-    /// "<id>/<path>").
     func toggle(_ key: String) {
         if openKeys.remove(key) == nil { openKeys.insert(key) }
         let id = key.hasPrefix("explored-") ? key.dropFirst("explored-".count) : Substring(key)
@@ -1553,8 +1289,6 @@ package final class TranscriptStore {
         rebuild()
     }
 
-    /// A fold is open while its turn works, and closed once the answer starts, until the user
-    /// opens or closes it.
     private static func isOpen(_ turn: Turn) -> Bool {
         turn.touched ? turn.open : !turn.finished && turn.answerFrom == nil
     }
@@ -1568,18 +1302,14 @@ package final class TranscriptStore {
             let ms = Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6
             RebuildStats.shared.record(ms)
             if built, RebuildCount.on { RebuildCount.add(hidden: hidden, ms: ms) }
-            // An open find reads what changed once it settles.
             if built, let find = findIfMade, find.isOpen { find.contentChanged() }
         }
-        // Only the window is built (a long chat costs what its last turns cost), and of it only
-        // the sections from the first change down; the ones above are kept as they are.
         let start = windowStartIndex
         let whole = sectionStarts.first != start
         guard whole || dirtyFrom != nil else { return }
         built = true
         let from = whole ? start : max(dirtyFrom ?? entries.count, start)
         dirtyFrom = nil
-        // A turn's sections are built together: from its first.
         let last = sectionStarts.lastIndex { $0 <= from } ?? 0
         let kept = whole || sectionStarts.isEmpty ? 0 : (sectionStarts.firstIndex(of: sectionStarts[last]) ?? last)
         let begin = whole ? start : sectionStarts[kept]
@@ -1591,8 +1321,6 @@ package final class TranscriptStore {
             let touches = touchedFiles()
             if touches != fileTouches { fileTouches = touches }
         }
-        // Sections are the one built form of the transcript; nothing else keeps the rows. A
-        // section that's still there keeps its model, so only its own view hears of a change.
         let old = Dictionary(sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var models = Array(sections.prefix(kept))
         var starts = Array(sectionStarts.prefix(kept))
@@ -1616,8 +1344,6 @@ package final class TranscriptStore {
         if whole { prepareAnswers() }
     }
 
-    /// The window's finished answers, parsed off the main thread ahead of their rows: newest
-    /// first, as the reader starts at the end.
     private func prepareAnswers() {
         var replies: [(key: String, text: String)] = []
         for section in sections.reversed() {
@@ -1628,12 +1354,9 @@ package final class TranscriptStore {
         MarkdownCache.shared.prepare(replies)
     }
 
-    /// The rows of the entries from `begin` (a section's start) to the end, then the messages
-    /// waiting for the running turn; final answers' actions are noted in `answerActions`.
     private func rows(from begin: Int) -> [Row] {
         var rows: [Row] = []
         answerActions = [:]
-        // Refused turns with nothing of their own, by the entry they follow.
         var refused: [UUID?: [Turn]] = [:]
         for id in refusedTurns { if let turn = turns[id], turnFirst[id] == nil { refused[turn.after, default: []].append(turn) } }
         func refusedAfter(_ entry: UUID?) {
@@ -1654,17 +1377,13 @@ package final class TranscriptStore {
             if !refused.isEmpty { refusedAfter(entries[end - 1].id) }
             i = end
         }
-        // A compaction no turn shows has its own live row.
         if let since = compactingSince, !turnShowsSpinner {
             rows.append(.spinner(turn: Self.compactionRow, since: since, claude: providerName == "Claude", word: "Compacting"))
         }
-        // Until the CLI acknowledges a send, show local delivery without inventing a turn.
         if let since = pendingSendSince, compactingSince == nil, (!turnIsOpen || current != liveTurn), pendingApprovals.isEmpty {
             rows.append(.spinner(turn: "pending-send", since: since, claude: providerName == "Claude",
                                  word: connection.word ?? "Sending", connection: connection))
         }
-        // An acknowledged turn can be quiet while the model starts. It still needs its row;
-        // once content exists, layout(_:) supplies exactly one spinner instead.
         if compactingSince == nil, !turnShowsSpinner, turnIsOpen, (connection.stuck || current == liveTurn),
             pendingSendSince == nil, pendingApprovals.isEmpty,
             let current, let turn = turns[current]
@@ -1672,18 +1391,14 @@ package final class TranscriptStore {
             rows.append(
                 .spinner(turn: current, since: liveSendSince ?? turn.startedAt, claude: providerName == "Claude", word: connection.word, connection: connection))
         }
-        // Messages waiting for the running turn come last, after its spinner.
         rows.append(contentsOf: queued.map { .queued($0.entry) })
         return rows
     }
 
-    /// The message whose turn still runs: it can't be forked from yet.
     private var runningMessage: UUID? {
         turnIsOpen ? entries.last(where: { (($0.kind == .user && !$0.inTurn) || $0.kind == .peer) && $0.isTurnMessage })?.id : nil
     }
 
-    /// The window's sections built from the entries as they are now, none kept: what the
-    /// incremental rebuild has to equal (phase 12's `TranscriptRebuildTests`).
     func sectionsFromScratch() -> [Section] {
         let kept = answerActions
         defer { answerActions = kept }
@@ -1691,10 +1406,8 @@ package final class TranscriptStore {
         return Self.sections(rows, open: openKeys, actions: answerActions, running: runningMessage, first: firstMessage)
     }
 
-    /// Runs a rebuild that's waiting for the next draw now, so a test doesn't wait on the clock.
     package func drawNow() { rebuild() }
 
-    /// Everything is built again on the next rebuild (the window moved, or entries shifted).
     package func invalidateAll() {
         sectionStarts = []
         if LinkTaps.on {
@@ -1704,8 +1417,6 @@ package final class TranscriptStore {
         touchesDirty = true
     }
 
-    /// Splits rows at each user or peer message, and places them on the timeline. Kore's wake
-    /// isn't one: its whispers sit in the turn above, under the user's last message.
     private static func sections(
         _ rows: [Row], open: Set<String>, actions: [String: MessageActions] = [:], running: UUID? = nil, first: UUID? = nil
     ) -> [Section] {
@@ -1716,8 +1427,6 @@ package final class TranscriptStore {
         func flush() {
             guard header != nil || !run.isEmpty else { return }
             let dots = run.map(dot)
-            // A turn laid out more than once (split by a compaction in its middle, as Codex's
-            // are) repeats its rows' ids: each repeat is numbered, as a list needs them unique.
             var seen: [String: Int] = [:]
             let items = run.indices.map { i in
                 let id = run[i].id
@@ -1733,7 +1442,6 @@ package final class TranscriptStore {
                     id: Self.unique(id, &seen), actions: rowActions)
             }
             let headerOpen = header.map { $0.kind == .user || open.contains($0.id.uuidString) } ?? false
-            // Split at each message sent during the turn; its rows still join up across.
             var (partID, partHeader, partOpen, from) = (id, header, headerOpen, 0)
             for (i, item) in items.enumerated() {
                 guard case .entry(let e) = item.row, e.kind == .user, e.inTurn, i > from else { continue }
@@ -1747,8 +1455,6 @@ package final class TranscriptStore {
                 flush()
                 header = e
                 id = "s-" + e.id.uuidString
-                // The message itself is the section's first row; the pinned header is only its
-                // first lines, once it has scrolled past.
                 let opened = e.kind == .user || open.contains(e.id.uuidString)
                 run = [.message(e, open: opened, expanded: open.contains(MessageHeader.expandKey(e)))]
             } else {
@@ -1759,7 +1465,6 @@ package final class TranscriptStore {
         return sections
     }
 
-    /// `id` the first time, then `id/2`, `id/3`…
     private static func unique(_ id: String, _ seen: inout [String: Int]) -> String {
         let n = seen[id, default: 0] + 1
         seen[id] = n
@@ -1772,8 +1477,6 @@ package final class TranscriptStore {
         case .entry(let e):
             switch e.kind {
             case .answer, .plan: return .plain
-            // A whisper given with a tool's answer: its sender's glyph in place of the dot (the
-            // view says which, by the chat's device); a wake's group isn't on the timeline.
             case .notice: return e.isReportRow ? .sender("") : e.isError ? .failure : e.warning ? .warning : .plain
             case .mode: return e.modeLead == nil ? nil : e.mode.map { .mode($0) }
             default: return nil
@@ -1791,10 +1494,8 @@ package final class TranscriptStore {
             return calls.contains(where: \.isError) ? .failure : .success
         case .spinner, .message, .summary, .queued: return nil
         case .rule: return TimelineDot.none
-        // A limit that continues on its own at its reset isn't a failure: red only when nothing will.
         case .outcome(_, let text, let continues, _, _, _): return text == "Interrupted" || continues != nil ? .warning : .failure
         case .signIn: return .failure
-        // The Mac slept: the turn was cut short, as an interrupted one is, not failed.
         case .slept: return .warning
         case .changes: return .plain
         case .tool(let e, _): return state(e)
@@ -1806,13 +1507,7 @@ package final class TranscriptStore {
         }
     }
 
-    /// A turn. While it works, a live fold row (look.md §12) heads its work, open, saying what's
-    /// happening, and a spinner row ends it. Once its answer starts, the work folds above the
-    /// answer.
     private func layout(_ turn: Turn, _ group: ArraySlice<Entry>, into rows: inout [Row]) {
-        // A stopped or failed turn that ended on work keeps its last tool call in view, below
-        // the fold; whatever came with or after it (late thinking) goes into the fold, the same
-        // for both CLIs ("Worked for 8s · Interrupted").
         if turn.finished, turn.outcome != .completed, answerStart(turn, group) != nil,
             !group.contains(where: { $0.kind == .answer }),
             let kept = group.lastIndex(where: { $0.kind == .tool || $0.kind == .agent })
@@ -1831,8 +1526,6 @@ package final class TranscriptStore {
         let work = split.map { group[group.startIndex..<$0] } ?? group
         let foldable = work.filter { !Self.pinned($0) }
         let live = !turn.finished && split == nil
-        // A live turn's fold comes with its first piece of work; a finished turn's, when work
-        // went before its answer, or when it stopped on work.
         let folds = live ? foldable.contains(where: Self.isWork) : split != nil && (!foldable.isEmpty || keepingLast)
         guard folds else {
             let answer = grouped(group)
@@ -1841,7 +1534,6 @@ package final class TranscriptStore {
             finish(turn, folded: false, into: &rows)
             return
         }
-        // Prompts (a peer's message) stay above the fold.
         let prompts = work.prefix { $0.kind == .peer || $0.kind == .user }
         rows.append(contentsOf: prompts.compactMap(visibleRow))
         let tools = group.filter { $0.kind == .tool || $0.kind == .agent }
@@ -1860,8 +1552,6 @@ package final class TranscriptStore {
             turn: turn.id, label: label, outcome: foldOutcome(turn), denied: turn.denied, open: open, live: live,
             count: live && !tools.isEmpty ? Self.count(tools.count, failed: failed) : nil, failed: failed > 0, now: now)))
         let rest = work.dropFirst(prompts.count)
-        // Completed assistant write-ups stay readable when commands and thinking fold away.
-        // Keep their own entries and order so opening the work cannot duplicate the text.
         rows.append(contentsOf: open ? grouped(rest) : rest.filter {
             Self.pinned($0) || (turn.finished && $0.kind == .answer)
         }.compactMap(visibleRow))
@@ -1874,7 +1564,6 @@ package final class TranscriptStore {
         finish(turn, folded: split != nil, into: &rows)
     }
 
-    /// A finished turn's final answer (its last finished answer row) gets the action row.
     private func tagAnswer(_ turn: Turn, _ rows: [Row]) {
         guard turn.finished else { return }
         for row in rows.reversed() {
@@ -1885,8 +1574,6 @@ package final class TranscriptStore {
         }
     }
 
-    /// A running turn ends with the spinner (hidden while an approval waits: the fold says so);
-    /// a finished one with its outcome and files.
     private func finish(_ turn: Turn, folded: Bool, into rows: inout [Row]) {
         if turn.finished {
             trailer(turn, folded: folded, into: &rows)
@@ -1898,14 +1585,11 @@ package final class TranscriptStore {
         }
     }
 
-    /// What the live fold row says: waiting on the user, the tool that's running, thinking, or
-    /// else what it said last.
     private func liveLabel(_ turn: Turn, _ group: ArraySlice<Entry>) -> String {
         if !pendingApprovals.isEmpty {
             return pendingApprovals.values.contains(true) ? "Waiting for your answer…" : "Waiting for permission…"
         }
         if let running = group.last(where: { ($0.kind == .tool && !$0.done) || $0.agent?.status == .running }) {
-            // Codex calls every command "Run"; "Running Run…" would read oddly.
             let name = running.kind == .agent ? "Agent" : running.toolName == "Run" ? "command" : running.toolName ?? "tool"
             return "Running \(name)…"
         }
@@ -1913,14 +1597,11 @@ package final class TranscriptStore {
         return turn.liveLabel ?? "Thinking…"
     }
 
-    /// "3 tool calls · 1 failed".
     private static func count(_ calls: Int, failed: Int) -> String {
         let text = calls == 1 ? "1 tool call" : "\(calls) tool calls"
         return failed > 0 ? "\(text) · \(failed) failed" : text
     }
 
-    /// Rows for a run of entries, with two or more consecutive read-only tool calls grouped into
-    /// one "Explored N" item (open, it's followed by the calls themselves).
     private func grouped(_ run: some Collection<Entry>) -> [Row] {
         let run = Array(run)
         var rows: [Row] = []
@@ -1942,9 +1623,6 @@ package final class TranscriptStore {
         return rows
     }
 
-    /// A row as drawn now. A streaming answer shows up to its last blank line (the extension's
-    /// settled blocks; `MarkdownView` cuts at the same place), so its row changes only when a
-    /// block completes; before the first one, it has no row yet.
     private func visibleRow(_ entry: Entry) -> Row? {
         guard entry.kind == .answer, !entry.done else { return row(entry) }
         guard let blank = entry.text.range(of: "\n\n", options: .backwards) else { return nil }
@@ -1953,7 +1631,6 @@ package final class TranscriptStore {
         return .entry(settled)
     }
 
-    /// The outcome notice and the files-changed line, under the answer and never folded.
     private func trailer(_ turn: Turn, folded: Bool, into rows: inout [Row]) {
         let retry = retryableTurn == turn.id
         switch turn.outcome {
@@ -1982,14 +1659,12 @@ package final class TranscriptStore {
         }
     }
 
-    /// Where the answer begins, or nil while the turn is still working.
     private func answerStart(_ turn: Turn, _ group: ArraySlice<Entry>) -> Int? {
         if let from = turn.answerFrom, let i = group.firstIndex(where: { $0.id == from }) { return i }
         guard turn.finished else { return nil }
         guard let lastWork = group.lastIndex(where: Self.isWork) else { return nil }
         let after = group.index(after: lastWork)
         if after < group.endIndex, group[after...].contains(where: { $0.kind == .answer }) { return after }
-        // Ended on work: its last item stays in view.
         return lastWork
     }
 
@@ -1997,7 +1672,6 @@ package final class TranscriptStore {
         e.kind == .tool || e.kind == .thinking || e.kind == .agent
     }
 
-    /// Never hidden in a fold: plans, peer messages, errors.
     private static func pinned(_ e: Entry) -> Bool {
         e.kind == .plan || e.kind == .peer || e.kind == .user || (e.kind == .notice && (e.isError || e.isReportRow))
     }
@@ -2012,7 +1686,6 @@ package final class TranscriptStore {
         case .agent:
             let open = openKeys.contains(entry.id.uuidString)
             let lane = lanes[entry.agent?.id ?? ""] ?? []
-            // Closed while running, the card shows its latest command.
             let shown = open ? lane : (entry.agent?.status == .running ? Array(lane.suffix(1)) : [])
             return .agent(entry, lane: shown.map(row), open: open)
         case .tool:
@@ -2026,10 +1699,6 @@ package final class TranscriptStore {
         }
     }
 
-    /// Draws the change: at once for a batch's end or a user's action, else at most once per
-    /// `drawInterval`, so a fast stream of deltas costs one rebuild per frame, not one per token.
-    /// `index` is the entry that changed; nil when it's not known (everything shown is built
-    /// again).
     package func changed(at index: Int? = nil) {
         mark(index)
         guard !batching, !drawScheduled else { return }
@@ -2039,13 +1708,11 @@ package final class TranscriptStore {
         }
     }
 
-    /// The scheduled draw: rows for a chat that shows; for one nobody sees, only its summary.
     func drawChange() {
         drawScheduled = false
         if unseen { refreshSummary() } else { rebuild() }
     }
 
-    /// What's read of a chat nobody sees: its agents (tab cues) and the files its turn touched.
     private func refreshSummary() {
         publish(summarizeAgents())
         guard touchesDirty else { return }
@@ -2063,10 +1730,8 @@ package final class TranscriptStore {
         }
     }
 
-    /// The lowest entry index changed since the local link last looked; it clears it.
     @ObservationIgnored package var linkDirtyFrom: Int?
 
-    /// A turn as it stands, for the local link.
     package func linkTurn(_ id: String) -> Turn? { turns[id] }
 
     package func announceFold(_ turn: String) {
@@ -2077,7 +1742,6 @@ package final class TranscriptStore {
     }
 }
 
-// The built feedback rows, read by the startup storyline without inventing CLI events.
 extension StoryTranscript {
     package var sendFeedback: [String] {
         store.sections.flatMap(\.items).compactMap {
@@ -2088,8 +1752,6 @@ extension StoryTranscript {
 
 extension TranscriptStore: TranscriptLogView {}
 
-/// What rebuilds cost, by whether their chat showed: counted only while a storyline measures
-/// (`on`), so the rest of the time it's one flag read.
 @MainActor
 package enum RebuildCount {
     package static var on = false
@@ -2105,16 +1767,9 @@ package enum RebuildCount {
     package static func reset() { shown = 0; hidden = 0; shownMs = 0; hiddenMs = 0 }
 }
 
-// MARK: - Find (`TranscriptFind`)
-
 extension TranscriptStore {
-    /// What find reads of every entry, in order: the texts each row shows, folded or not, in the
-    /// window or above it. Plans are read here (their inline markdown is cached on the main
-    /// actor); everything else off it.
     func findSources() -> [FindSource] { Self.findSources(entries[...]) }
 
-    /// What find reads of these entries: the store's, or a page of history not loaded
-    /// (`HistoryPageTexts`), read the same way so a page's count is the same once it loads.
     static func findSources(_ entries: ArraySlice<Entry>) -> [FindSource] {
         var out: [FindSource] = []
         out.reserveCapacity(entries.count)
@@ -2149,36 +1804,26 @@ extension TranscriptStore {
         return out
     }
 
-    /// Where the reader is, for the first match: the selection's start, or the first row on
-    /// screen; nil when neither is known (the first match is taken).
     func findStart() -> TextPoint? {
         if let start = selection.selectionStart { return start }
-        // The text at the top of what's on screen, as the selection's press finds it (a row's
-        // frame alone can be its pinned copy's, over the top).
         guard let visible = findVisible() else { return nil }
         return selection.hit(CGPoint(x: visible.minX, y: visible.minY + 1))
     }
 
-    /// The transcript's visible part in the rows' content space, less the pinned header's band.
     func findVisible() -> CGRect? {
         guard let responder = selection.responder, let scroll = findScrollView?() ?? responder.enclosingScrollView, responder.window != nil else { return nil }
         let clip = scroll.contentView
         let rect = responder.convert(clip.bounds, from: clip)
-        // The pinned header's band only once the view is down from the top, the composer's
-        // shadow only while it's up from the end.
         let document = scroll.documentView?.frame.height ?? .infinity
         let top = clip.bounds.minY > 1 ? Layout.Find.topMargin : 0
         let bottom = clip.bounds.maxY < document - 1 ? Layout.Find.bottomMargin : 0
         return CGRect(x: rect.minX, y: rect.minY + top, width: rect.width, height: max(0, rect.height - top - bottom))
     }
 
-    /// Opens what hides an entry's text: the window moved up to it, its turn's fold, its
-    /// "Explored" group, its box or its thinking, a summary. Built again once, if anything opened.
     func revealForFind(_ id: UUID, path: [Int]) {
         guard let at = index(of: id) else { return }
         var opened = false
         if at < windowStartIndex {
-            // The window starts at the user turn the entry is in.
             windowStart = entries[...at].last { $0.kind == .user }?.id
             if windowStart == entries.first?.id { windowStart = nil }
             countHidden()
@@ -2212,7 +1857,6 @@ extension TranscriptStore {
         rebuild()
     }
 
-    /// A long message stopped at its first lines whose match is past them: opened whole.
     func openMessageForFind(_ id: UUID) {
         guard let at = index(of: id) else { return }
         let key = MessageHeader.expandKey(entries[at])
@@ -2222,7 +1866,6 @@ extension TranscriptStore {
         rebuild()
     }
 
-    /// The built row an entry is in, and its id: its own, or its "Explored" group's.
     func findRow(_ id: UUID) -> Item? {
         var group: Item?
         for section in sections {

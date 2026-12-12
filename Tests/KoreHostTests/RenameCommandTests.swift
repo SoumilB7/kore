@@ -6,10 +6,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// `/rename <name>`: every Claude and Codex chat lists it (on the Mac, on a box asleep or awake,
-/// so a phone too), and sending it renames as the tab's Rename does: the chat's title and its
-/// CLI's (`rename` here, `rename_session` / `thread/name/set` in the real backends), a sleeping
-/// CLI's at its next start.
 @Suite("/rename typed in a chat", .serialized)
 @MainActor
 struct RenameCommandTests {
@@ -20,12 +16,10 @@ struct RenameCommandTests {
     }
 
     @Test func claudeAndCodexListRename() throws {
-        // Claude's defaults, and its live list (claude 2.1.318's `initialize` has no /rename).
         let claude = try #require(Registry.provider("claude"))
         #expect(lists(claude.commands))
         let live = ClaudeBackend.commands([["name": "compact", "description": "Free up context"], ["name": "review"]])
         #expect(live.map(\.name) == ["compact", "review", "rename"])
-        // Listed once, whoever lists it.
         #expect(SlashCommand.withRename(live).count == 3)
         let codex = try #require(Registry.provider("codex"))
         #expect(lists(CodexBackend.builtinCommands) && lists(codex.commands))
@@ -34,22 +28,18 @@ struct RenameCommandTests {
     @Test func aBoxChatListsRenameAsleepAndAwake() async throws {
         let (rig, hc, made) = try box.rig()
         defer { rig.finish() }
-        // Asleep, never started: the defaults.
         #expect(!hc.cliRunning && lists(hc.commands))
-        // Awake, its CLI's live list.
         let chat = try #require(rig.host.live(hc))
         await chat.startOnce()
         made.last.sink.yield(.controlsLoaded(ChatControls(models: [], model: nil, effort: nil, commands: ClaudeBackend.commands([["name": "context"]]))))
         try await until { chat.controls.commands.contains { $0.name == "context" } }
         #expect(lists(hc.commands))
-        // A list kept without /rename (0.3.6's), the CLI asleep: listed, and the link allows it.
         made.last.sink.yield(.controlsLoaded(ChatControls(models: [], model: nil, effort: nil, commands: [SlashCommand(name: "compact", description: "", hint: "", kind: .command)])))
         try await until { hc.record.commands?.map(\.name) == ["compact"] }
         rig.host.sleep(hc)
         #expect(!hc.cliRunning && lists(hc.commands) && HostMeta.facts(hc, raise: false).commands.contains("rename"))
     }
 
-    /// A chat's composer (the Mac's, a box's): the chat and its CLI are renamed, nothing is sent.
     @Test func sendingRenameRenamesTheChatAndItsCLI() async throws {
         let (rig, hc, made) = try box.rig()
         defer { rig.finish() }
@@ -60,16 +50,13 @@ struct RenameCommandTests {
         try await until { made.last.calls.contains("rename Release notes") }
         #expect(chat.title == "Release notes" && chat.draft.isEmpty)
         #expect(!made.last.calls.contains { $0.hasPrefix("send") })
-        // No name: the usage line, "/rename " left for the name, nothing renamed or sent.
         chat.draft = "/rename  "
         chat.send()
         #expect(chat.draft == "/rename " && chat.title == "Release notes")
         #expect(made.last.calls.filter { $0.hasPrefix("rename") || $0.hasPrefix("send") } == ["rename Release notes"])
-        // In the chip: the chip stays, nothing typed.
         (chat.command, chat.draft) = (.rename, " ")
         chat.send()
         #expect(chat.command == .rename && chat.draft.isEmpty)
-        // "/rename" typed again after the one left: the one command, never a message.
         (chat.command, chat.draft) = (nil, "/rename/rename Twice")
         chat.send()
         try await until { made.last.calls.contains("rename Twice") }
@@ -84,7 +71,6 @@ struct RenameCommandTests {
         #expect(SlashCommand.renameArgument("/rename/x") == nil)
     }
 
-    /// The "/" menu offers /rename whatever the CLI listed, or before it lists anything.
     @Test func theMenuOffersRenameWhateverTheCLIListed() throws {
         for provider in ["claude", "codex"] {
             let controls = ControlsStore(provider: try #require(Registry.provider(provider)), memory: ModeMemory(defaults: nil))
@@ -95,8 +81,6 @@ struct RenameCommandTests {
         }
     }
 
-    /// A phone (ask) on a sleeping box chat: renamed without waking the CLI, which takes the
-    /// title at its next start. Codex's the same.
     @Test func aPhonesRenameOnASleepingBoxChat() async throws {
         for provider in ["claude", "codex"] {
             let (rig, hc, made) = try box.rig(provider)
@@ -113,7 +97,6 @@ struct RenameCommandTests {
         }
     }
 
-    /// A Kore that sends /rename to a box as a message (0.3.6): the same rename.
     @Test func aMacsRenameMessageOnASleepingBoxChat() async throws {
         let (rig, hc, made) = try box.rig()
         defer { rig.finish() }

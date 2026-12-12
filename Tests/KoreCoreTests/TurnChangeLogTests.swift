@@ -38,7 +38,6 @@ struct TurnChangeLogTests {
         #expect(index.changes("t3") == nil)
     }
 
-    /// A line still being written isn't read until its newline arrives.
     @Test func aTornLastLineWaits() throws {
         let path = temp()
         defer { try? FileManager.default.removeItem(atPath: path) }
@@ -69,7 +68,6 @@ struct TurnChangeLogTests {
         #expect(index.changes("t9")?.map(\.path) == ["/z"])
     }
 
-    /// `record` then `lookup` through the real file (removed afterwards).
     @Test func recordsAndLooksUp() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-log-folder-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -8,10 +8,6 @@ import src
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// KoreNet's hardening (owner, 0.3.10b: "three most personal devices, I don't want a single one to
-/// be at compromise because any of the other was"). A box's privileged verbs answer a Mac with
-/// full control only: never a phone, whatever its grant, never a lower grant. Each refusal is
-/// journaled as `denied` with its kind, and nothing of it runs.
 @Suite("korenet grants per verb", .serialized)
 @MainActor
 struct GrantRefusalTests {
@@ -22,7 +18,6 @@ struct GrantRefusalTests {
         return dialled
     }
 
-    /// Each privileged verb as a link sends it: its kind (as `denied` journals it) and its bytes.
     static func asks(folder: String) throws -> [(kind: String, data: Data)] {
         var pipe = ControlArgs()
         pipe.argv = ["rsync", "--server", "-r", ".", folder + "/"]
@@ -37,7 +32,6 @@ struct GrantRefusalTests {
         ]
     }
 
-    /// A top-level field of a message, as text.
     static func field(_ key: String, _ data: Data) -> String? {
         guard let value = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?[key] else { return nil }
         if let text = value as? String { return text }
@@ -48,7 +42,6 @@ struct GrantRefusalTests {
     @Test func aPhoneEvenWithFullControlAndALowerGrantGetNoneOfThem() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
-        // Nothing of it may run: no job, no update process.
         let ran = Mutex(0)
         rig.rig.host.jobRun = { _, _, _, _ in ran.withLock { $0 += 1 }; return (0, "") }
         rig.rig.host.updateSpawn = { _, _ in ran.withLock { $0 += 1 }; return nil }
@@ -61,7 +54,6 @@ struct GrantRefusalTests {
         let folder = rig.rig.folder.path
         for (device, abilities) in [(phone, [Ability.read, .ask, .run]), (lesser, [Ability.read, .ask])] {
             let dialled = try await up(rig, device)
-            // The phone raised to full control; the other Mac lowered.
             try rig.store.book.update { book in
                 for i in book.indices where book[i].id == device.id { book[i].abilities = Ability(abilities) }
             }
@@ -71,7 +63,6 @@ struct GrantRefusalTests {
                 let said = "kind=\(ask.kind)"
                 try await dialled.until { journal.audit("denied").contains { $0.contains("device=\(id)") && $0.contains(said) } || dialled.closed != nil }
                 #expect(journal.audit("denied").contains { $0.contains("device=\(id)") && $0.contains(said) }, "\(device.name): \(ask.kind) not refused")
-                // Every ask that has an id is answered by it, a refusal (`host.keep` has none).
                 guard let asked = Self.field("id", ask.data) else { continue }
                 try await dialled.until { dialled.got.contains { Self.field("id", $0) == asked } || dialled.closed != nil }
                 let answer = dialled.got.first { Self.field("id", $0) == asked }

@@ -2,16 +2,11 @@ import Foundation
 import HostClient
 import Testing
 
-/// kore-host built on this Mac for Set up: the kit (present, missing, asked for), the source, the
-/// build and its cache, and where BoxBinary looks first. A stand-in runner answers for swift,
-/// swiftly, git and curl; one real build runs only on purpose.
 @MainActor
 @Suite(.serialized)
 struct BoxBuildTests {
     nonisolated static let commit = "abcdef1234567890abcdef1234567890abcdef12"
 
-    /// What the runner was asked, and its answers: a toolchain that appears when swiftly installs
-    /// it, an SDK that appears when swift installs it.
     final class Toolbox: @unchecked Sendable {
         let root: URL
         let home: URL
@@ -102,8 +97,6 @@ struct BoxBuildTests {
         var all: [String] { lock.withLock { lines } }
     }
 
-    // MARK: The kit
-
     @Test func withTheKitHereALinuxBuildRunsAndIsKept() async throws {
         let box = try Toolbox()
         defer { box.finish() }
@@ -119,11 +112,9 @@ struct BoxBuildTests {
             "swift build --swift-sdk aarch64-swift-linux-musl -c release --product kore-host --scratch-path \(scratch) -Xlinker --strip-all",
             "swift build --swift-sdk aarch64-swift-linux-musl -c release --product kore-host --scratch-path \(scratch) --show-bin-path",
         ])
-        // A first build says its hint once, and the line holds still.
         #expect(BoxHostBuild.stepLine("Building kore-host for Linux arm64", hint: "about 3 min") == "Building kore-host for Linux arm64… ·\u{00A0}about\u{00A0}3\u{00A0}min")
         #expect(steps.all == [BoxHostBuild.stepLine("Building kore-host for Linux arm64", hint: "about 3 min")])
 
-        // Next time: the cache, nothing run.
         let again = try await BoxBinary.local(.init(platform: "linux-aarch64"), override: nil, beside: nil, build: build)
         #expect(again.url == kept)
         #expect(box.calls.count == 4)
@@ -145,7 +136,6 @@ struct BoxBuildTests {
         #expect(box.calls.isEmpty)
         #expect(!fake.calls.contains { $0.hasPrefix("scp") })
         #expect(BoxFix.installLinuxKit(update: false).title == "Install")
-        // A toolchain without its SDK asks the same.
         try box.addToolchain()
         await #expect(throws: BoxSetup.Failure(message: BoxSetup.kitLine, fix: .installLinuxKit(update: false))) {
             try await setup.run(allow: true) { _ in }
@@ -207,8 +197,6 @@ struct BoxBuildTests {
         #expect(BoxHostBuild.staticSDK(releases: Data(bad.utf8), swift: "6.4.2") == nil)
     }
 
-    // MARK: Building
-
     @Test func aFailedBuildSaysSoWithItsLog() async throws {
         let box = try Toolbox()
         defer { box.finish() }
@@ -250,12 +238,10 @@ struct BoxBuildTests {
             "git fetch -q --depth 1 origin \(Self.commit)", "git checkout -q --detach FETCH_HEAD",
         ])
         #expect(steps.all.first == "Getting Kore's source…")
-        // Kept: the next build (another CPU) only checks it.
         try FileManager.default.createDirectory(at: box.support.appendingPathComponent("kore-host-src/.git"), withIntermediateDirectories: true)
         let before = box.calls.count
         _ = try await build.build("linux-aarch64", mayInstallKit: false) { _ in }
         #expect(box.calls[before...].filter { $0.hasPrefix("git") } == ["git rev-parse HEAD"])
-        // Without a commit, the version's tag.
         let tagged = box.build(commit: nil, builtFrom: false)
         _ = try await tagged.build("linux-x86_64", mayInstallKit: false) { _ in }
         #expect(box.calls.contains("git fetch -q --depth 1 origin refs/tags/v0.2.3"))
@@ -274,8 +260,6 @@ struct BoxBuildTests {
         let left = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
         #expect(left == [".build-linux", "0.2.3-abcdef1-linux-x86_64", "linux-kit.log"])
     }
-
-    // MARK: Where the binary comes from
 
     @Test func theOverrideThenTheCacheThenTheMacsOwnThenABuild() async throws {
         let box = try Toolbox()
@@ -302,15 +286,10 @@ struct BoxBuildTests {
         #expect(box.calls.isEmpty)
         try FileManager.default.removeItem(at: beside.appendingPathComponent("kore-host"))
         #expect(try await from(nil) == "built")
-        // A development run (no version) never takes the cache.
         let dev = box.build(version: nil, commit: nil)
         #expect(dev.cached(here) == nil)
     }
 
-    // MARK: One real build, on purpose only
-
-    /// `KORE_BOX_REAL_BUILD=1`: kore-host for Linux x86_64 from this checkout, with this Mac's
-    /// toolchain and SDK as installed (nothing installed or removed), into a scratch cache.
     nonisolated static let realBuild = ProcessInfo.processInfo.environment["KORE_BOX_REAL_BUILD"] != nil
 
     @Test(.enabled(if: realBuild), .timeLimit(.minutes(30))) func aRealLinuxBuild() async throws {

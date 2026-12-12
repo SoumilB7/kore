@@ -1,7 +1,3 @@
-// :tailnet — the phone's embedded Tailscale node: the gomobile AAR built from go/ by
-// scripts/build-tailnet.sh (cached by source hash, outside the repo), and the Kotlin around it
-// (Keystore-sealed state, ConnectivityManager's interfaces and default route, binding to the
-// current network). arm64 only.
 plugins {
     id("com.android.library")
 }

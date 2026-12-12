@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A lapsed login in Kore's popups: Account's read and Usage's read show the CLI signed out
-/// (one line, with Sign in), never the CLI's sentence; any other failure is one short line.
 @Suite("Lapsed login")
 @MainActor
 struct LapsedLoginTests {
@@ -35,7 +33,6 @@ struct LapsedLoginTests {
         #expect(store.status("claude") == .signedOut)
     }
 
-    /// Any other failure: one line, the CLI's first sentence, short, never JSON.
     @Test func otherFailuresAreOneShortLine() async {
         let store = Self.store(
             "codex",
@@ -48,7 +45,6 @@ struct LapsedLoginTests {
         #expect(AccountReason.of(CodexAppServer.Failure.rpc(code: 0, message: #"{"error":{"message":"Bad thing. More."}}"#)) == "Bad thing.")
     }
 
-    /// The Usage popup's read failing with a lapsed login (a box's CLI's, say) shows signed out.
     @Test(arguments: ["codex", "claude"]) func usageShowsALapsedLoginSignedOut(_ provider: String) async throws {
         let state = UsageState()
         let error: any Error = provider == "codex"

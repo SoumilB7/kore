@@ -8,22 +8,10 @@ import Glibc
 import Musl
 #endif
 
-/// Link 1.12: what the Mac ran over SSH as `sh -c`, done by kore-host itself (`LinkFsOps`).
-///
-/// - `sync.apply`: a sync round's deletes and new folders inside a served folder. Each path is
-///   relative with plain parts; each folder above it is opened without following a link
-///   (`O_NOFOLLOW`), so a path with a link (or a file) among its folders is left alone. Only files
-///   and links are deleted, never a folder; folders a delete left empty go too, up to the root.
-/// - `fs.stat`: a folder's carried files (as `SyncTree` carries them) and bytes, and the room left
-///   on its disk.
-/// - `fs.find`: the files and links under a served folder, by path inside it, links not followed.
-/// - `fs.delete {landing}`: a carry's landing to the box's trash (never removed for good).
 extension HostFiles {
-    /// What one `sync.apply` did.
-    package struct Applied: Equatable, Sendable {
+    struct Applied: Equatable, Sendable {
         package var deleted = 0
         package var made = 0
-        /// Left alone: a link or a file among its folders, or a folder where a file was named.
         package var skipped = 0
     }
 
@@ -50,8 +38,7 @@ extension HostFiles {
         return result
     }
 
-    /// `fs.stat`: a folder in the home or a served one; `gone.file` when it isn't there.
-    package func statFolder(id: String, path: String) -> FilesResult {
+    func statFolder(id: String, path: String) -> FilesResult {
         let place: (path: String, real: String)
         switch self.place(path, .homeOrServed) {
         case .failure(let refusal): return .refused(id, refusal.code, refusal.message)
@@ -70,10 +57,6 @@ extension HostFiles {
         return result
     }
 
-    /// `fs.usage`: a folder's Info (`FolderUsage`) in the home or a served one, counted here
-    /// (the box owns its own work; the Mac only asks and shows), its totals to `run` as it goes.
-    /// Links aren't followed and no other volume is entered (`DiskWalk`); it stops at the limit
-    /// ("at least") or at `fs.cancel`.
     package func usage(id: String, path: String, run: UsageRun) -> FilesResult {
         let place: (path: String, real: String)
         switch self.place(path, .homeOrServed) {
@@ -89,8 +72,6 @@ extension HostFiles {
         return result
     }
 
-    /// `fs.work`: a folder's last work (`look`, the box's book and its chats' titles), in its home
-    /// or a served folder. None: ok, no `work`.
     package func work(id: String, path: String, look: (String) -> LastWorkSeen?) -> FilesResult {
         let place: (path: String, real: String)
         switch self.place(path, .homeOrServed) {
@@ -102,8 +83,6 @@ extension HostFiles {
         return result
     }
 
-    /// `fs.find`: paths of files and links under a served folder, a walk that never follows a
-    /// link; `more` past `LinkFsOps.findMax` paths or `findBytes` of them.
     package func find(id: String, path: String) -> FilesResult {
         let place: (path: String, real: String)
         switch self.place(path, .served) {
@@ -138,7 +117,6 @@ extension HostFiles {
         return result
     }
 
-    /// `fs.delete {landing}`: only a name a carry gives its landing; to the trash, as `fs.delete`.
     package func trashLanding(id: String, path: String, trash: Trash) -> FilesResult {
         guard LinkFsOps.isLanding((LinkFiles.normalised(path) as NSString).lastPathComponent) else {
             return .refused(id, .invalid, "Only a carry's landing.")
@@ -146,17 +124,12 @@ extension HostFiles {
         return delete(id: id, path: path, trash: trash)
     }
 
-    // MARK: The disk
-
-    /// The free bytes on the disk `path` is on, for this user.
     static func freeBytes(_ path: String) -> Int64 {
         var info = statvfs()
         guard statvfs(path, &info) == 0 else { return 0 }
         return Int64(info.f_bavail) * Int64(info.f_frsize)
     }
 
-    /// The folders above `path`, opened one by one from `top`, a link never followed: nil when one
-    /// is a link or a file (left alone), or isn't there (nothing below it is either: `missing`).
     private static func folders(_ parts: ArraySlice<Substring>, in top: Int32, missing: inout Bool) -> [Int32]? {
         var open: [Int32] = [top]
         for part in parts {
@@ -171,8 +144,6 @@ extension HostFiles {
         return open
     }
 
-    /// A file or link deleted (a folder, or a link to one, is left), then the folders it leaves
-    /// empty, up to the root (`rmdir -p`).
     private static func delete(_ path: String, in top: Int32, _ applied: inout Applied) {
         let parts = path.split(separator: "/")
         var missing = false
@@ -195,14 +166,11 @@ extension HostFiles {
         }
         guard unlinkat(open.last!, name, 0) == 0 else { return }
         applied.deleted += 1
-        // Each folder above, innermost first, while it's empty.
         for depth in stride(from: open.count - 1, to: 0, by: -1) {
             guard unlinkat(open[depth - 1], String(parts[depth - 1]), AT_REMOVEDIR) == 0 else { break }
         }
     }
 
-    /// A folder made, with any folders above it missing; one that's there as a link or a file is
-    /// left alone.
     private static func make(_ path: String, in top: Int32, _ applied: inout Applied) {
         var open: [Int32] = [top]
         defer { for fd in open.dropFirst() { close(fd) } }
@@ -229,8 +197,6 @@ private typealias FileInfo = Glibc.stat
 private typealias FileInfo = Musl.stat
 #endif
 
-/// A folder Info count under way on the box (`fs.usage`): its totals to the client at most
-/// about four a second, and its stop (`fs.cancel`).
 package final class UsageRun: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false
@@ -238,9 +204,7 @@ package final class UsageRun: @unchecked Sendable {
     private let progress: (@Sendable (FolderUsage) -> Void)?
     private let clock: @Sendable () -> Date
     let limit: Int
-    /// Entries between two totals (`FolderCounting.every`).
     let every: Int
-    /// Least time between two `fs.usage` events.
     static let gap: TimeInterval = 0.25
 
     package init(limit: Int = FolderCounting.limit, every: Int = FolderCounting.every, clock: @escaping @Sendable () -> Date = Date.init,

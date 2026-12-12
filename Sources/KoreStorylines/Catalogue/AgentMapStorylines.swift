@@ -2,13 +2,7 @@ import AppKit
 import KoreUI
 import src
 
-/// The Agents button opens the agent map over a chat whose reader is part way up a long
-/// transcript: the helpers have all finished, so they wait in the closed Done group; opened, every
-/// agent has its row and its wires, newest first with the nested one under its parent, and the
-/// chat underneath keeps its rows and its place. Closing the map gives the composer back its focus,
-/// with the reader still where they were.
 final class AgentMapOpen: ChatStoryline {
-    /// Top to bottom in the open Done group.
     static let agents = ["writer", "scout", "reader"]
 
     override class var tags: Set<Tag> { [.chat, .agents, .gate] }
@@ -44,7 +38,6 @@ final class AgentMapOpen: ChatStoryline {
             Scroll(.answer(turn: 1), to: .by(-300)),
             WaitIdle(),
             RememberChat(),
-            // The Agents button shows once the chat has agents.
             ExpectElement(.id(StoryID.Titlebar.agents), .visible),
             Press(.id(StoryID.Titlebar.agents)),
             Expect("the agent map open", found: Self.maps) { try $0.activeChat().isAgentMapOpen },
@@ -56,7 +49,6 @@ final class AgentMapOpen: ChatStoryline {
             + [
                 Expect("the rows newest first: the last spawned, then the first with the nested agent under it") { _ in
                     let tops = Self.agents.compactMap { StoryElement(StoryID.AgentMap.row($0))?.frame?.maxY }
-                    // Window coordinates: y grows upwards.
                     return tops.count == Self.agents.count && zip(tops, tops.dropFirst()).allSatisfy { $0 > $1 }
                 },
                 WaitIdle(),
@@ -69,10 +61,6 @@ final class AgentMapOpen: ChatStoryline {
     }
 }
 
-/// The chat's own tab, clicked while the agent map shows over it, takes it back to the chat as
-/// the map's × does: from the list, and from an agent's detail (the owner's case, a failed one).
-/// The tab stays in front, and the composer has its focus again. Over the open map, another tab
-/// still switches and the Agents button still closes it.
 final class AgentMapTabClickBack: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents, .gate] }
     override class var script: CLIScript {
@@ -99,18 +87,15 @@ final class AgentMapTabClickBack: ChatStoryline {
         return super.steps() + [
             Send("Use a helper"), TurnFinished(1), WaitIdle(),
             Expect("the tab in front noted") { story in front.note(story) },
-            // The list.
             Press(.id(StoryID.Titlebar.agents)),
             Expect("the agent map open") { try $0.activeChat().isAgentMapOpen },
             ExpectElement(.id(scan), .visible),
         ] + back + [
-            // An agent's detail.
             Press(.id(StoryID.Titlebar.agents)),
             Expect("the agent map open") { try $0.activeChat().isAgentMapOpen },
             Press(.id(scan)),
             Expect("the failed agent's detail") { try $0.activeChat().storyAgentMapSelected == "scan" },
         ] + back + [
-            // The rest of the title row takes its clicks over the map as it does without it.
             OpenTabs(1), Click(.tab(1)),
             Expect("the chat in front again") { story in front.same(story) },
             Press(.id(StoryID.Titlebar.agents)),
@@ -124,7 +109,6 @@ final class AgentMapTabClickBack: ChatStoryline {
         ]
     }
 
-    /// The tab in front before the clicks.
     final class Front: @unchecked Sendable {
         private var id: UUID?
         @MainActor func note(_ story: StoryContext) -> Bool {
@@ -135,9 +119,6 @@ final class AgentMapTabClickBack: ChatStoryline {
     }
 }
 
-/// A stopped agent waits in the map's closed Stopped group, below the Done one under the hairline;
-/// opened, the group shows it. Run again, it leaves the group for the running rows under the chat,
-/// live under the open map.
 final class AgentMapStopped: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     override class var script: CLIScript {
@@ -179,14 +160,8 @@ final class AgentMapStopped: ChatStoryline {
     }
 }
 
-/// Stop while a foreground agent runs and a background one (spawned a turn before) runs on:
-/// both leave the running rows under the chat for the Stopped group, which names its split. The
-/// backends end the foreground one with the turn, and the background one from its own files
-/// (Claude: its meta file and stop marker, read again at the stop) or its own turn's end (Codex),
-/// with no notification.
 final class AgentMapInterrupted: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
-    /// Stop pressed while the demo runs: what the backend reports for both, then the turn's end.
     private static let stopped: [Beat] = [
         .startTurn, AgentMapStories.spawn("demo", "Stall for a while"), .wait(.interrupt),
         .event(.agentFinished(id: "demo", .stopped, result: nil)),
@@ -204,7 +179,6 @@ final class AgentMapInterrupted: ChatStoryline {
         ])
     }
 
-    /// As Codex tells it: the child is one in the background once it outlives its turn.
     static var codexScript: CLIScript {
         CLIScript(turns: [
             [
@@ -243,10 +217,6 @@ final class AgentMapInterrupted: ChatStoryline {
     }
 }
 
-/// Ended agents of both kinds fold into Done and Stopped, each naming its split; opened, Done
-/// shows them newest first. Run again, a background agent leaves the group for the running rows
-/// under the chat, live under the open map. Codex says nothing at the spawn: its child thread is a
-/// background one once it outlives the turn, running under the chat until it ends.
 final class AgentMapDoneInBackground: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     private static let again: [Beat] = [
@@ -268,8 +238,6 @@ final class AgentMapDoneInBackground: ChatStoryline {
         ])
     }
 
-    /// As Codex tells it: the scout still runs when the turn ends, and ends once let go. The
-    /// stopped one ended in its turn, so it's a foreground one.
     static var codexScript: CLIScript {
         CLIScript(turns: [
             [
@@ -327,9 +295,6 @@ final class AgentMapDoneInBackground: ChatStoryline {
     }
 }
 
-/// Every agent stopped and its group closed, the newest agent shows in the detail pane, its
-/// group's row holding the highlight: the tree keeps its place at the map's left, where it stays
-/// once the stopped agent is picked.
 final class AgentMapAllStopped: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     override class var script: CLIScript {
@@ -362,13 +327,6 @@ final class AgentMapAllStopped: ChatStoryline {
     }
 }
 
-/// The map by state, for both CLIs: one turn spawns a foreground agent that finishes, one that
-/// stops, and two background ones, one running and one stopped (Codex: child threads backgrounded
-/// as the turn ends). The running one hangs off the chat; below the hairline, Done and Stopped
-/// name their splits. Opening and closing the groups moves nothing sideways; an agent selected in
-/// a group stays selected while the group is closed, and the keys go on from its row. The next
-/// turn ends the running one, which folds into Done at once. The Agents button and the map's
-/// header count all four agents, the stopped ones too.
 final class AgentMapByState: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     private static let second: [Beat] = [
@@ -434,13 +392,11 @@ final class AgentMapByState: ChatStoryline {
                 AgentMapStories.order([watch, done, doneRow, stopped, gone, cut])
             },
             Expect("nothing moved sideways with both groups open") { _ in frames.same(fixed) && frames.alike(watch, [doneRow, gone, cut]) },
-            // Selected, then its group closed: it stays selected, the detail pane on it.
             Press(.id(cut)),
             Press(.id(stopped)),
             ExpectElement(.id(cut), .absent),
             ExpectElement(.id(StoryID.AgentMap.open), .visible),
             Expect("the agent still selected inside the closed group") { try $0.activeChat().storyAgentMapSelected == "cut" },
-            // ↑ from the closed group's row: the open Done group's agent.
             Key(.up),
             Expect("↑ from the closed group's row selects the agent above it") { try $0.activeChat().storyAgentMapSelected == "done" },
             Key(.down),
@@ -461,11 +417,6 @@ final class AgentMapByState: ChatStoryline {
     }
 }
 
-/// Failures are never folded away, for both CLIs: one turn spawns a foreground agent that
-/// finishes, one that stops, one that fails, and a background one that fails (Codex: a child
-/// thread backgrounded as the turn ends, failing after). The failed ones hang off the chat, each
-/// row's word "failed" the map's one red (option C), above the closed Done and Stopped groups, and stay there after the next turn. The Agents
-/// button and the map's header count the same four agents, the stopped one included.
 final class FailedAgentVisible: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
 
@@ -515,7 +466,6 @@ final class FailedAgentVisible: ChatStoryline {
         ]
         return [UseScript(Self.codexScript, for: "codex"), PutClaudeChat()] + super.steps() + [
             Send("Use some helpers"), TurnFinished(1), WaitIdle(),
-            // The title row with the Agents button's red point, then History over it.
             Snapshot("title-row"),
             Press(.id(StoryID.Titlebar.history)),
             AgentMapStories.faded(),
@@ -526,7 +476,6 @@ final class FailedAgentVisible: ChatStoryline {
             Snapshot("agent-map-failed"),
         ]
             + failed
-            // The failed agent's reason at the detail's end, where its run stopped.
             + [
                 Press(.id(scan)), WaitIdle(), ExpectElement(.id(StoryID.AgentMap.failure), .visible),
                 Expect("its row's word is \"failed\"") { story in
@@ -539,9 +488,6 @@ final class FailedAgentVisible: ChatStoryline {
     }
 }
 
-/// The owner's case (24 agents: 2 background running, 19 background ended, one of them stopped,
-/// and the latest turn's 3 foreground demos, one stopped) and the map's two groups open, saved
-/// as snapshots.
 final class AgentMapOwnerCase: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     override class var variants: [Variant] { [.claude] }
@@ -582,8 +528,6 @@ final class AgentMapOwnerCase: ChatStoryline {
     }
 }
 
-/// The big case, while its turn runs: 5 running of both kinds (one nested under another), and 43
-/// ended behind two closed rows, 48 agents in all. Opened, Done keeps its nesting.
 final class AgentMapBigCase: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     override class var variants: [Variant] { [.claude] }
@@ -644,8 +588,6 @@ final class AgentMapBigCase: ChatStoryline {
     }
 }
 
-/// A chat with 121 agents, 117 of them ended in the background: the map builds the rows in
-/// view only. Done opened, its newest rows are built and its oldest, far below, aren't.
 final class AgentMapScale: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     override class var variants: [Variant] { [.claude] }
@@ -683,7 +625,6 @@ final class AgentMapScale: ChatStoryline {
     }
 }
 
-/// What the agent map storylines share.
 enum AgentMapStories {
     static let names = [
         "Trim usage popup copy", "Codex rate-limit probe", "Rebase on main", "Scrub cassette fixtures", "Clean build warnings",
@@ -699,7 +640,6 @@ enum AgentMapStories {
             id: id, parent: parent, toolId: nil, name: name, type: nil, model: nil, prompt: "\(name).", background: background)))
     }
 
-    /// An agent that ran for `seconds` and used `tokens`, then ended.
     static func ended(
         _ id: String, _ name: String, background: Bool, _ status: AgentStatus, seconds: Int, tokens: Int
     ) -> [Beat] {
@@ -718,13 +658,11 @@ enum AgentMapStories {
         ]
     }
 
-    /// The map's fade in (or the transcript's under it) over, for a snapshot: a short wait.
     static func faded() -> Expect {
         let since = Since()
         return Expect("the fade over") { _ in since.elapsed() > 0.6 }
     }
 
-    /// Seconds since it was first asked.
     final class Since: @unchecked Sendable {
         private var start: Date?
         @MainActor func elapsed() -> TimeInterval {
@@ -734,7 +672,6 @@ enum AgentMapStories {
         }
     }
 
-    /// The Agents button and the map's header count so.
     static func counts(button: String, header: String) -> Expect {
         Expect("the Agents button “\(button)” and the header “\(header)”", found: { story in
             (try? story.activeChat().storyAgentCounts).map { "“\($0.button)”, “\($0.header)”" }
@@ -744,21 +681,17 @@ enum AgentMapStories {
         }
     }
 
-    /// The map's closed groups' rows read so.
     static func groups(_ expected: [String]) -> Expect {
         Expect("the groups “\(expected.joined(separator: "”, “"))”", found: { try? $0.activeChat().storyAgentMapGroups.joined(separator: ", ") }) {
             try $0.activeChat().storyAgentMapGroups == expected
         }
     }
 
-    /// The elements top to bottom, each wholly below the one before. Window coordinates: y grows
-    /// upwards.
     @MainActor static func order(_ ids: [StoryID]) -> Bool {
         let frames = ids.compactMap { StoryElement($0)?.frame }
         return frames.count == ids.count && zip(frames, frames.dropFirst()).allSatisfy { $0.minY >= $1.maxY - 0.5 }
     }
 
-    /// Rows' frames noted by one step and compared by a later one: same left edge, same width.
     final class Frames: @unchecked Sendable {
         private var noted: [StoryID: CGRect] = [:]
 
@@ -777,7 +710,6 @@ enum AgentMapStories {
             }
         }
 
-        /// The rows span what `like` spans.
         @MainActor func alike(_ like: StoryID, _ ids: [StoryID]) -> Bool {
             guard let frame = StoryElement(like)?.frame else { return false }
             return ids.allSatisfy { id in
@@ -789,7 +721,6 @@ enum AgentMapStories {
 }
 
 extension AgentMapOpen {
-    /// Each folder window's chats and whether their maps are open, for a failure's report.
     @MainActor static func maps(_ story: StoryContext) -> String? {
         Workspace.all.allObjects.map { workspace in
             let open = workspace.tabs.compactMap { $0.chat?.isAgentMapOpen }.map { $0 ? "open" : "closed" }
@@ -798,7 +729,6 @@ extension AgentMapOpen {
     }
 }
 
-/// Notes the active chat's rows and the row at the top of its transcript, with where it is.
 struct RememberChat: Step {
     var label: String { "Remember the chat's rows and place" }
 
@@ -808,8 +738,6 @@ struct RememberChat: Step {
         let initialTop = left.place?.top
         var changed = false
         var stableSince = ContinuousClock.now
-        // Chat-event quiet does not mean layout has settled: scrolling a lazy transcript
-        // can still measure rows and finish a glide after the last event arrived.
         try await story.until("the transcript's rows and place to settle", timeout: .seconds(2)) {
             let now = TabMemory.Left(chat)
             let samePlace = now.place.flatMap { place in
@@ -831,7 +759,6 @@ struct RememberChat: Step {
     }
 }
 
-/// The active chat as `RememberChat` left it: the same rows, and the same row at the same place.
 struct ExpectChatAsItWas: Step {
     let when: String
     var label: String { "Expect the chat as it was, \(when)" }
@@ -855,8 +782,6 @@ struct ExpectChatAsItWas: Step {
     }
 }
 
-/// The sash between the map's tree and its detail drags: the tree widens by what the pointer
-/// moved, and a double-click gives it back the width that fits its labels.
 final class AgentMapSashResizes: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents, .gate] }
     override class var script: CLIScript {
@@ -885,7 +810,6 @@ final class AgentMapSashResizes: ChatStoryline {
                 return abs(Int(now) - was - 120) <= 2
             },
             Snapshot("agent-map-dragged"),
-            // The pane beside it holds through a drag, and wraps once on release.
             SashHolds(.id(sash), held: { _ in StoryID.AgentMap.pane }, by: 80),
             Drag(.id(sash), by: CGVector(dx: -80, dy: 0)),
             DoubleClick(.id(sash)),

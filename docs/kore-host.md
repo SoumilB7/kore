@@ -467,11 +467,25 @@ the chat's record on the box, with the same rules and limits as on the Mac.
   the running box doesn't answer; each is journaled. It stops a chat's CLI from running them, not
   a chat set on getting round it (moved out with `systemd-run`, `ssh localhost`, or the files
   edited directly): a chat with Full access acts as you.
+- The box's device list is its own (welcome cap `box-trust`). A Mac's push proposes each
+  device: what the box learned or decided itself about a device it knows (a Mac's key after its
+  handover, the enclave mark, the approval key, node keys seen here, when it was last seen)
+  stays the box's.
 - A device removed on the box (`kore-host devices remove`, or a phone's removal of a lost Mac) is
-  kept out (`devices/revoked.json`): an owner Mac that still holds it doesn't bring it back with
-  its next push; the box names it in its answer, and Devices on the Mac says "removed on <box> ·
-  remove it here too". An Allow on that Mac after the removal brings it back; once the Mac
-  removed it too, the box forgets it.
+  kept out (`devices/revoked.json`), ordered by the box's own revocation epoch, never by a Mac's
+  clock: no push brings it back, from any Mac, whatever it says. The box names it in its answer,
+  with the epoch, and Devices on the Mac shows "<device> removed on <box> · Allow again". Allow
+  again asks for Touch ID and sends a re-allow signed with that Mac's approval key, naming the
+  box, the device and that epoch; the box takes it once, and the Mac's next push brings the
+  device back. A re-allow of an older removal is refused. On the box itself, `kore-host devices
+  allow <code>` lets one back; `kore-host devices` lists those kept out.
+- An allowed phone keeps what it was allowed however long its Mac is away: the box no longer
+  lets phones only read when no Mac has vouched for its list lately. A removal takes effect
+  when the Mac (it pushes removals as soon as it reaches the box) or the box's console does it.
+- The box's name is the one you gave it on the Mac (Devices ⋯ Rename): the Mac sends it with its
+  pushes, the box keeps it (`name.json`) and says it in its welcome (`host.named`) and, when it
+  changes, as `box.named` to every link, so phones show it while the Mac is away. Until a Mac
+  sends one the box says its host name, as before; it never names itself.
 
 ## Services
 

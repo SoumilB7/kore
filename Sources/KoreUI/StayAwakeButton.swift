@@ -1,9 +1,5 @@
 import SwiftUI
 
-/// The Stay awake cup in the title row, between Agents and History. Always there: a faint
-/// outline while off, a filled cup while it's on and waits for agents, steam while it holds the
-/// Mac awake, and the warning point when it's paused for the battery. Every state looks its own,
-/// so a click always shows what it did: on in the last mode, or off. A right-click picks the mode.
 struct StayAwakeButton: View {
     let awake: StayAwake
     let size: CGFloat
@@ -11,8 +7,6 @@ struct StayAwakeButton: View {
 
     var body: some View {
         let state = awake.state
-        // Worked out each time it's drawn: the pointer coming over it (`hovered`) does, so the
-        // minutes it says are now's.
         let line = awake.line
         Button {
             awake.toggle()
@@ -38,7 +32,6 @@ struct StayAwakeButton: View {
         .accessibilityLabel(Text("Stay awake"))
         .accessibilityValue(Text(line))
         .background {
-            // The menu's items, for storylines (a native menu has no views of its own to press).
             ForEach(StayAwake.Mode.allCases) { mode in
                 Color.clear.storyAction(StoryID.Titlebar.awakeMode(mode.id)) { awake.choose(mode) }
             }
@@ -47,8 +40,6 @@ struct StayAwakeButton: View {
     }
 }
 
-/// How the cup draws each state: off an outline in tertiary; on and waiting, filled in secondary;
-/// holding, steam in secondary; paused, the outline with the warning point.
 struct StayAwakeLook: Equatable {
     enum Tone: Equatable {
         case tertiary, secondary
@@ -58,7 +49,6 @@ struct StayAwakeLook: Equatable {
 
     let symbol: String
     let tone: Tone
-    /// The warning point over its corner: paused for the battery.
     var point = false
 
     init(symbol: String, tone: Tone, point: Bool = false) {
@@ -77,8 +67,6 @@ struct StayAwakeLook: Equatable {
     }
 }
 
-/// The modes, the current one checked and a running timer's time left under it, then Turn Off:
-/// the cup's right-click menu and Kore ▸ Stay Awake Mode.
 @MainActor struct StayAwakeModes {
     let awake: StayAwake
     var items: [OptionItem] {
@@ -90,7 +78,6 @@ struct StayAwakeLook: Equatable {
     }
 }
 
-/// Kore ▸ Stay Awake ⌥⌘A, checked while on, and its modes, right after About Kore.
 struct StayAwakeCommands: View {
     var body: some View {
         if let awake = StayAwake.current {

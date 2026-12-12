@@ -4,8 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// New chats start in the mode the user last picked (`ModeMemory`), kept here in memory rather
-/// than in the app's defaults.
 @MainActor
 @Suite("Mode memory")
 struct ModeMemoryTests {
@@ -13,7 +11,6 @@ struct ModeMemoryTests {
 
     private func scratchMemory() -> ModeMemory { ModeMemory(defaults: ScratchDefaults()) }
 
-    /// Lets `setMode`'s task finish (it saves once the backend has the mode).
     private func settle(_ done: () -> Bool) async {
         for _ in 0..<50 where !done() { await Task.yield() }
     }
@@ -27,7 +24,6 @@ struct ModeMemoryTests {
         await settle { memory.mode(for: .claude) != nil }
         #expect(memory.mode(for: .claude) == "auto")
         #expect(Chat(provider: .claude, folder: folder, modeMemory: memory).controls.mode == "auto")
-        // Each provider keeps its own.
         #expect(memory.mode(for: .codex) == nil)
         #expect(Chat(provider: .codex, folder: folder, modeMemory: memory).controls.mode == "askForApproval")
     }
@@ -56,12 +52,10 @@ struct ModeMemoryTests {
 
     @Test func aModeNoLongerOfferedFallsBackToTheFirst() {
         let memory = scratchMemory()
-        // Not in the menu (Don't ask), Plan, or gone from the provider.
         for kept in ["dontAsk", "plan", "noSuchMode"] {
             memory.remember(kept, for: .claude)
             #expect(ControlsStore(provider: .claude, memory: memory).mode == "default")
         }
-        // Auto, with a model that doesn't offer it: the chat drops it once the model loads.
         memory.remember("auto", for: .claude)
         let controls = ControlsStore(provider: .claude, memory: memory)
         #expect(controls.mode == "auto" && controls.modeOffered)
@@ -78,7 +72,6 @@ struct ModeMemoryTests {
     }
 }
 
-/// Defaults that stay in memory: nothing reaches a preferences file.
 private final class ScratchDefaults: UserDefaults, @unchecked Sendable {
     private var values: [String: Any] = [:]
 

@@ -2,19 +2,12 @@ import AppKit
 import KoreUI
 import src
 
-/// A sub-agent's kind on hover: its name on the live card, in turn 1's opened "Worked for" fold
-/// and on its agent map row says "Fork · knows this chat" or "Fresh · starts from its brief". A
-/// Claude agent's kind comes with its spawn; a Codex child's a moment after, once Kore has read
-/// its thread (`agentKind`), and none shows before. Snapshots: `<cli>-card`, `-fold`, `-map`.
 final class AgentKindHover: ChatStoryline {
     override class var tags: Set<Tag> { [.agents] }
 
     static let fork = "Audit the decoder", fresh = "Find every NSImage(data:)"
 
     override class var script: CLIScript {
-        // Both ways a kind arrives, on either CLI's chat: with the spawn (Claude's) in turn 1,
-        // after it (a Codex child's thread read) in turn 2. Each CLI's own words for it are the
-        // translators' (AgentKindTests).
         func spawn(_ turn: Int, sayKind: Bool) -> [Beat] {
             [("fork", fork, AgentKind.fork, nil as String?), ("fresh", fresh, .fresh, "haiku")].flatMap { id, name, kind, model -> [Beat] in
                 let info = AgentInfo(
@@ -45,14 +38,12 @@ final class AgentKindHover: ChatStoryline {
         return super.steps() + [
             Send("Bound the decoders"), TurnFinished(1),
             Self.kinds("fork1", .fork, "fresh1", .fresh),
-            // Pressing a card in the closed fold opens the fold, and the card with its work.
             WaitIdle(),
             Press(Locator.agentCard(name: Self.fresh).action(.toggle)),
             WaitForElement(.id(StoryID.Transcript.agent("fresh1").part(.name))),
             WaitIdle(),
             Scroll(.fold(turn: 1), to: .top),
             WaitIdle(),
-            // The last card in the fold: its line falls on the answer under it.
             Self.hover(StoryID.Transcript.agent("fresh1").part(.name), "fresh1"),
             Snapshot("\(cli)-fold"),
             Do("The tip goes") { _ in KoreTip.shared.hide() },
@@ -84,8 +75,6 @@ final class AgentKindHover: ChatStoryline {
         }
     }
 
-    /// The line its view shows on hover, from the agent's kind, as the pointer resting on the
-    /// element (a little in from its start: a map row starts with its wires and mark) shows it.
     static func hover(_ id: StoryID, _ agent: String) -> any Step {
         Do("The pointer rests on \(id.raw)") { story in
             guard let line = try story.activeChat().transcript.agent(agent)?.kind?.hoverLine else {

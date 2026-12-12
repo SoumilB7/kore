@@ -5,13 +5,9 @@ import KoreCore
 import LinkProtocol
 import Testing
 
-/// A sync's rsync lists go in batches of `SyncBatch.size` (openrsync stalls on a long
-/// `--files-from`), and a carry's landing never syncs. No network, no rsync: a stand-in runs each
-/// batch and says what rsync would.
 @Suite("sync batches and landings")
 @MainActor
 struct SyncBatchTests {
-    /// What each batch held, as the stand-in saw it while it ran.
     final class Seen: @unchecked Sendable {
         private let lock = NSLock()
         private var batches: [(count: Int, lines: [String], url: URL)] = []
@@ -35,8 +31,6 @@ struct SyncBatchTests {
         var commands: [[String]] { lock.withLock { argvs } }
     }
 
-    // MARK: Batches
-
     @Test func listsSplitAtTheBatchSize() async throws {
         #expect(SyncBatch.size == 5_000)
         let root = tempFolder()
@@ -51,7 +45,6 @@ struct SyncBatchTests {
             #expect(done)
             #expect(seen.counts == expected, "\(paths) paths")
             #expect(seen.lines.map(\.count) == expected)
-            // Every path once, in order, and no batch file left behind.
             #expect(seen.lines.flatMap { $0 } == (0..<paths).map { "dir \($0 % 7)/f\($0).txt" })
             #expect(seen.urls.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
             #expect(batchFiles(root).isEmpty)
@@ -72,7 +65,6 @@ struct SyncBatchTests {
         #expect(seen.lines == [["a", "b"], ["c"]])
     }
 
-    /// A batch that fails ends the list there: none after it runs, none of its files stay.
     @Test func aFailedBatchStopsTheRest() async throws {
         let root = tempFolder()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -95,9 +87,6 @@ struct SyncBatchTests {
         }
     }
 
-    /// A whole round with more pulls than a batch: one rsync per batch, each with its own list and
-    /// both ends' timeouts. The second fails: the third never runs, the agreed list stays as it
-    /// was, and the round says why.
     @Test func aRoundRunsABatchAtATimeAndAFailureKeepsTheAgreedList() async throws {
         let rig = try SyncRig()
         defer { rig.end() }
@@ -117,23 +106,19 @@ struct SyncBatchTests {
             #expect(argv.filter { $0.hasPrefix("--files-from=") }.count == 1)
             #expect(argv.contains("--timeout=60"))
             #expect(argv.contains("--rsync-path=rsync --timeout=120"))
-            // The box sets its own priority: nothing here nices its side.
             #expect(!argv.contains { $0.contains("nice") })
             #expect(argv.suffix(2) == ["testbox:'\(rig.boxPath)/'", rig.mac.path + "/"])
         }
         #expect(seen.urls[0] != seen.urls[1])
         #expect(try Data(contentsOf: rig.manifest) == before)
         #expect(rig.sync.notice == "Sync paused · testbox can't be reached over SSH right now")
-        // It waits for the route: a route change (or the link coming up) sends it again.
         #expect(rig.sync.waitingRoute)
         NotificationCenter.default.post(name: SSHTailnetRoute.changed, object: nil)
-        #expect(await until(5) { !rig.sync.waitingRoute })
-        // The first batch went: it counts.
+        #expect(await until { !rig.sync.waitingRoute })
         #expect(rig.sync.carried == 2)
         #expect(batchFiles(rig.scratch).isEmpty)
     }
 
-    /// All batches go: the agreed list takes the round, landings left out.
     @Test func aRoundThatGoesWholeKeepsItsAgreedList() async throws {
         let rig = try SyncRig()
         defer { rig.end() }
@@ -150,17 +135,12 @@ struct SyncBatchTests {
         #expect(agreed == ["keep.txt", "p1.txt", "p2.txt", "p3.txt", "p4.txt", "p5.txt"])
     }
 
-    // MARK: Over the box's pipes
-
-    /// A box reached over KoreNet: its rsyncs go through `kore pipe`.
     static func overPipe() -> SyncBox {
         var box = SyncBox.via("/usr/bin/false", alias: "testbox", base: nil)
         box.pipe = SyncBox.PipeLink(usable: { true }, eCommand: { "kore pipe testbox" })
         return box
     }
 
-    /// Over the box's pipes a round takes a slot of this Mac's (`PipeSlots`): with two copies
-    /// running it waits, says so, and goes when one ends, its slot given back after.
     @Test func overAPipeARoundWaitsForASlotThenGoes() async throws {
         let rig = try SyncRig(box: Self.overPipe())
         defer { rig.end() }
@@ -174,9 +154,8 @@ struct SyncBatchTests {
             return SyncProcess.Output(status: 0, out: "", err: "")
         }
         let round = Task { await rig.sync.whole(try rig.boxList()) }
-        #expect(await until(5) { rig.sync.notice == "Sync waiting · 2 copies ahead" })
+        #expect(await until { rig.sync.notice == "Sync waiting · 2 copies ahead" })
         #expect(seen.commands.isEmpty && slots.waiting("testbox") == 1)
-        // A copy ends: the round goes, and gives its slot back after.
         slots.give("testbox")
         try await round.value
         #expect(seen.lines.flatMap { $0 } == ["p1.txt", "p2.txt", "p3.txt", "p4.txt", "p5.txt"])
@@ -184,8 +163,6 @@ struct SyncBatchTests {
         #expect(slots.running("testbox") == 1 && slots.waiting("testbox") == 0)
     }
 
-    /// A sync stopped while its round waits for a slot: the round ends there, nothing copied, no
-    /// slot kept.
     @Test func overAPipeAStopEndsARoundsWait() async throws {
         let rig = try SyncRig(box: Self.overPipe())
         defer { rig.end() }
@@ -200,18 +177,15 @@ struct SyncBatchTests {
         }
         let before = try Data(contentsOf: rig.manifest)
         let round = Task { await rig.sync.whole(try rig.boxList()) }
-        #expect(await until(5) { slots.waiting("testbox") == 1 })
+        #expect(await until { slots.waiting("testbox") == 1 })
         rig.sync.stop()
         try await round.value
         #expect(seen.commands.isEmpty && slots.waiting("testbox") == 0 && slots.running("testbox") == 2)
         #expect(try Data(contentsOf: rig.manifest) == before)
-        // The copies end: nothing was left holding a slot.
         slots.give("testbox")
         slots.give("testbox")
         #expect(slots.running("testbox") == 0)
     }
-
-    // MARK: Landings
 
     @Test func landingNames() {
         for name in [".kore-copy-1234", ".NCDEX.kore-48d6709b", ".a b.kore-ABCDEF01", ".x.tar.kore-00000000"] {
@@ -227,8 +201,6 @@ struct SyncBatchTests {
         #expect(!SyncPath.inLanding("NCDEX/data/x.csv"))
     }
 
-    /// The Mac's scan and the box's list (the same tree walks, `sync.watch`'s whole list and its
-    /// changes) never name a landing or what's in it.
     @Test func scansLeaveLandingsOut() throws {
         let root = tempFolder()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -247,14 +219,12 @@ struct SyncBatchTests {
         #expect(!scan.folders.contains { SyncPath.inLanding($0) })
         #expect(tree.ignored(".NCDEX.kore-48d6709b/n.csv") && tree.ignored(".NCDEX.kore-48d6709b"))
         #expect(tree.stat(".NCDEX.kore-48d6709b/n.csv") == nil && tree.list(at: ".NCDEX.kore-48d6709b").isEmpty)
-        // The box's whole list, and a change inside a landing: nothing of it goes.
         let all = SyncWatch.all(tree.list(cap: SyncWatch.fileCap), folder: root.path, watching: (on: true, limit: nil, folders: nil))
         let named = all.flatMap { HostWire.syncChanged($0)?.paths.map(\.p) ?? [] }
         #expect(Set(named) == kept)
         #expect(SyncWatch.changes([".NCDEX.kore-48d6709b/n.csv", "deep/.kore-copy-77/x.bin"], tree: tree, folder: root.path).isEmpty)
     }
 
-    /// An older box's shell count leaves landings out too.
     @Test func theBoxsShellCountLeavesLandingsOut() async throws {
         let root = tempFolder()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -267,8 +237,6 @@ struct SyncBatchTests {
         #expect(said.out.split(separator: " ").first == "2")
     }
 
-    /// The plan: an older box's list naming landings, and a change inside one, carry and delete
-    /// nothing, and the agreed list drops them.
     @Test func plansLeaveLandingsOut() throws {
         let root = tempFolder()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -290,10 +258,6 @@ struct SyncBatchTests {
         #expect(changes.pulls == 0 && changes.pushes == 0 && changes.deleteMac.isEmpty && changes.deleteBox.isEmpty && changes.updates.isEmpty)
     }
 
-    // MARK: Rig
-
-    /// A pair's sync with its box offline (nothing dials): the Mac folder has `keep.txt`, agreed
-    /// with the box; the box's list adds five files and two landings.
     @MainActor
     final class SyncRig {
         let root = tempFolder()
@@ -337,7 +301,6 @@ struct SyncBatchTests {
         }
     }
 
-    /// A box that never answers.
     final class Offline: HostTransport, @unchecked Sendable {
         let events = AsyncStream<TransportEvent> { $0.finish() }
         struct Down: Error {}

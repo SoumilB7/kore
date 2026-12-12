@@ -8,10 +8,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// Link 1.10 through the windows, on HostClient's engine against a kore-host in this process: a
-/// box window's chat brought here lands in the pair's Mac folder's window, the box tab turns
-/// replica, and Send back puts it in the box window again, live. The session files go by rsync
-/// through a stand-in ssh; every CLI folder is a scratch one (never the real `~/.claude`).
 @MainActor
 @Suite("chat moves through the windows", .serialized)
 struct ChatMoveWindowTests {
@@ -38,11 +34,9 @@ struct ChatMoveWindowTests {
         let mac = root.appendingPathComponent("mac")
         for made in [folder, mac] { try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true) }
         defer { try? FileManager.default.removeItem(at: root) }
-        // Its box chat lands here capped from the box daemon's own threads, outside any test's own store.
         ModeCeilings.put(nil, for: Self.session)
         defer { ModeCeilings.put(nil, for: Self.session) }
 
-        // The box: a kore-host with one chat whose session file is on its scratch CLI folder.
         let paths = HostPaths(environment: [
             "HOME": root.path, "XDG_STATE_HOME": root.appendingPathComponent("state").path,
             "XDG_RUNTIME_DIR": root.appendingPathComponent("run").path, "XDG_CONFIG_HOME": root.appendingPathComponent("config").path,
@@ -59,7 +53,6 @@ struct ChatMoveWindowTests {
         try FileManager.default.createDirectory(at: boxFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(rows(SessionFiles.real(folder.path), count: 20).utf8).write(to: boxFile)
 
-        // This Mac: the link, the engine on a stand-in ssh, a scratch store and CLI folder.
         let socket = paths.socket.path
         let connection = HostConnection(alias: "local", cache: HostCache(alias: "local", root: root.appendingPathComponent("cache"))) {
             MoveDaemonTransport(path: socket, grant: grant)
@@ -96,7 +89,6 @@ struct ChatMoveWindowTests {
             ChatPlaces.shared.use(.shared)
         }
 
-        // The box window, its chat's tab.
         let box = BoxBinding(alias: "local", folder: folder.path)
         let boxWindow = Workspace(folder: box.folderURL, restore: false, box: box)
         box.workspace = boxWindow
@@ -107,7 +99,6 @@ struct ChatMoveWindowTests {
         boxWindow.tabs = [boxTab]
         #expect(TabMenu.items(boxTab, in: boxWindow) {}.map(\.title).contains("Bring to this Mac"))
 
-        // Bring to this Mac: the sheet (its sync a stand-in, settled), then the button.
         ChatMoving.bring(boxTab, in: boxWindow)
         let sheet = try #require(boxWindow.moveSheet)
         #expect(sheet.folder == SyncPairs.shown(mac: mac.path) && sheet.line == nil)
@@ -119,7 +110,6 @@ struct ChatMoveWindowTests {
         #expect(sheet.line == nil)
         #expect(hc.isReplica)
 
-        // Its folder's window opens and takes it as a local chat, marked from the box.
         let canonical = AppModel.canonical(mac)
         #expect(openedLocal == [canonical])
         let local = Workspace.forWindow(canonical, restore: false)
@@ -131,12 +121,10 @@ struct ChatMoveWindowTests {
         let macFile = root.appendingPathComponent("macclaude/projects").appendingPathComponent(ClaudeHistory.projectKey(for: mac))
             .appendingPathComponent("\(Self.session).jsonl")
         #expect(try String(contentsOf: macFile, encoding: .utf8) == rows(SessionFiles.real(mac.path), count: 20))
-        // The box tab: a replica, read-only, with Send back.
         #expect(ChatPlaces.shared.replica(boxTab.chat!) == ChatPlaces.Replica(here: true, name: "this Mac"))
         #expect(ChatView.sendBack(boxTab.chat!, in: boxWindow) != nil)
         #expect(!TabMenu.items(boxTab, in: boxWindow) {}.map(\.title).contains("Bring to this Mac"))
 
-        // Send back from the local tab: it closes, the box window comes forward with the chat.
         let moved = try #require(store.session(Self.session))
         ChatMoving.sendBack(moved, from: local)
         let back = try #require(local.moveSheet)
@@ -154,16 +142,12 @@ struct ChatMoveWindowTests {
         #expect(ChatPlaces.shared.gen("local", hc.id) == 2)
     }
 
-    /// Sync level 2: a box chat shows in the paired Mac folder's window as a mirror tab (dimmed,
-    /// read-only, never saved with the window), its copy brought up to date by a batch that
-    /// follows the chat only for that batch; Continue here moves it here and the mirror gives way.
     @Test func aSyncedBoxChatMirrorsHereAndContinuesHere() async throws {
         let root = URL(fileURLWithPath: "/tmp/kml-\(UUID().uuidString.prefix(6))")
         let folder = root.appendingPathComponent("work")
         let mac = root.appendingPathComponent("mac")
         for made in [folder, mac] { try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true) }
         defer { try? FileManager.default.removeItem(at: root) }
-        // Its box chat lands here capped from the box daemon's own threads, outside any test's own store.
         ModeCeilings.put(nil, for: Self.session)
         defer { ModeCeilings.put(nil, for: Self.session) }
         let paths = HostPaths(environment: [
@@ -202,8 +186,6 @@ struct ChatMoveWindowTests {
             moves.env = ["CLAUDE_CONFIG_DIR": root.appendingPathComponent("macclaude").path, "HOME": root.path]
             return moves
         }
-        // Only this test's folders: the seams are the app's, and other suites' windows (the agent
-        // channel's, beside this one) would take the box chat as a mirror tab of theirs.
         ChatMoving.pairs = { alias, box in alias == pair.alias && box == pair.box ? pair : nil }
         ChatMoving.makeSync = { _, _ in nil }
         ChatMoving.openLocal = { openedLocal.append($0) }
@@ -218,7 +200,6 @@ struct ChatMoveWindowTests {
             ChatPlaces.shared.use(.shared)
         }
 
-        // The Mac folder's window: the box chat as a mirror tab, read-only, with Continue here.
         let local = Workspace(folder: mac, restore: false)
         let mirrorTab = try #require(local.tabs.first { $0.isMirror })
         let chat = try #require(mirrorTab.chat)
@@ -228,13 +209,11 @@ struct ChatMoveWindowTests {
         #expect(!local.saved.tabs.contains { $0.title == "Main-struc" })
         #expect(!connection.isFollowed(hc.id))
 
-        // A batch: the chat followed only for it, its events in this Mac's copy.
         let mirrors = ChatMirrorBatches(link: connection, folder: folder.path) { _ in true }
         #expect(await mirrors.catchUp(hc.id))
         #expect(!connection.isFollowed(hc.id))
         #expect(await until { !connection.cache.events(chat: hc.id).items.isEmpty })
 
-        // Continue here: the move, then the mirror gives way to the chat itself.
         ChatMirrorTabs.continueHere(chat, in: local)
         let sheet = try #require(local.moveSheet)
         sheet.checks?.cancel()
@@ -249,7 +228,6 @@ struct ChatMoveWindowTests {
     }
 }
 
-/// "The box" on this Mac through a stand-in ssh: everything after `--` and the alias runs under `sh -c`.
 @MainActor
 private func moveSSH(_ root: URL) throws -> SyncBox {
     let ssh = root.appendingPathComponent("fake-ssh")
@@ -263,8 +241,6 @@ private func moveSSH(_ root: URL) throws -> SyncBox {
     return SyncBox.via(ssh.path, alias: "local", base: root.path)
 }
 
-/// The client's end of a socket to an in-process kore-host, the hello's proof filled in as
-/// `kore-host attach` fills it.
 final class MoveDaemonTransport: HostTransport, @unchecked Sendable {
     let events: AsyncStream<TransportEvent>
     private let continuation: AsyncStream<TransportEvent>.Continuation

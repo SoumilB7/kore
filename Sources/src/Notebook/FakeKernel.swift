@@ -1,9 +1,6 @@
-#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
+#if canImport(Darwin)
 import Foundation
 
-/// A kernel with no Python, for tests and storylines: each cell's events come from `script`
-/// (matched on the cell's code), else from `fallback`. It counts executions as a kernel does,
-/// waits for `reply(input:)` after an `.inputRequest`, stops on interrupt, and can die on cue.
 @MainActor
 package final class FakeKernel: KernelSession {
     package let id: String
@@ -14,19 +11,14 @@ package final class FakeKernel: KernelSession {
     package var onStateChange: ((KernelState) -> Void)?
     package let widgets = WidgetStore()
 
-    /// Events by code. `.finished` is added when a script leaves it out.
     package var script: [String: [KernelEvent]]
-    /// For code with no script: a cell that prints nothing and returns nothing.
     package var fallback: (String) -> [KernelEvent]
-    /// Time between events; 0 sends them at once (tests on a virtual clock use 0).
     package var pace: Duration
     package var variableRows: [KernelVariable] = []
-    /// `csv(of:)` answers, by variable name.
     package var frames: [String: String] = [:]
     package private(set) var executionCount = 0
-    /// Every code run, in order.
     package private(set) var executed: [String] = []
-    package private(set) var inputsReceived: [String] = []
+    private(set) var inputsReceived: [String] = []
 
     private var running: (continuation: AsyncStream<KernelEvent>.Continuation, task: Task<Void, Never>)?
     private var inputWaiter: CheckedContinuation<String?, Never>?
@@ -86,7 +78,6 @@ package final class FakeKernel: KernelSession {
         inputWaiter = nil
     }
 
-    /// The running cell ends with KeyboardInterrupt, as ipykernel's does.
     package func interrupt() async throws {
         guard let running else { return }
         running.task.cancel()
@@ -118,7 +109,6 @@ package final class FakeKernel: KernelSession {
         state = .dead(nil)
     }
 
-    /// The process dies (out of memory, a segfault): the running cell ends with ✗.
     package func die(_ reason: String = "The kernel died, so its variables are gone.") {
         end(.error)
         state = .dead(reason)
@@ -134,27 +124,20 @@ package final class FakeKernel: KernelSession {
     }
 }
 
-/// An engine that hands out fake kernels: the notebook tab's storylines and tests.
 @MainActor
 package final class FakeNotebookEngine: NotebookEngine {
     package var specs: [KernelSpecInfo]
     package var available: JupyterAvailability
-    /// Called for each kernel it makes, to script it.
     package var prepare: (FakeKernel) -> Void
-    /// Seconds a kernel takes to start (the picker's "Starting python3…").
-    package var startDelay: Duration
+    var startDelay: Duration
     package private(set) var open: [FakeKernel] = []
-    /// What `install()` does: nil succeeds (and makes Jupyter ready), a reason fails with it.
-    package var installFailure: String?
+    var installFailure: String?
     package var others: [KernelSpecInfo] = []
     package private(set) var paths: [String: URL] = [:]
-    /// nil: Kore's own server; else the existing server this fake stands for.
     package var server: URL?
-    /// Existing servers `connect` reaches, by address as typed; with the token each wants ("" for none).
     package var servers: [String: (token: String, engine: FakeNotebookEngine)] = [:]
     package private(set) var known: [URL] = []
-    /// Kernels `close` shut down (it never shuts down one it joined).
-    package private(set) var shutDown: [String] = []
+    private(set) var shutDown: [String] = []
     private var joined: Set<ObjectIdentifier> = []
 
     package init(specs: [KernelSpecInfo] = [KernelSpecInfo(name: "python3", displayName: "Python 3 (ipykernel)", language: "python", interpreter: "python")],
@@ -184,7 +167,6 @@ package final class FakeNotebookEngine: NotebookEngine {
         return kernel
     }
 
-    /// Joins a fake kernel this engine already runs.
     package func open(notebook path: URL, running kernelID: String) async throws -> any KernelSession {
         guard let kernel = open.first(where: { $0.id == kernelID }) else { throw NotebookEngineError("That kernel isn't running anymore.") }
         joined.insert(ObjectIdentifier(kernel))
@@ -212,8 +194,7 @@ package final class FakeNotebookEngine: NotebookEngine {
         askedTrusted.append(trusted)
         return others
     }
-    /// What each "Select another kernel…" said of the folder's trust (storylines).
-    package private(set) var askedTrusted: [Bool] = []
+    private(set) var askedTrusted: [Bool] = []
 
     package func close(_ session: any KernelSession) async {
         if joined.remove(ObjectIdentifier(session)) != nil { return }

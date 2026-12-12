@@ -4,8 +4,6 @@ import KoreTrust
 import Tailnet
 import Testing
 
-/// Step 5b's session pieces: the control-level ping/pong, a stranger held for the owner's Allow
-/// (welcome with the directory, Deny, timeout), and the merging `devices.set`.
 @Suite("net link session")
 struct NetLinkSessionTests {
     @Test func pingIsAnsweredWithPongOnTheControlStream() throws {
@@ -14,7 +12,6 @@ struct NetLinkSessionTests {
         let n = try #require(c.ping())
         Pairing.run(c, s)
         #expect(c.lastPong == n)
-        // The server probes too (a Mac's wake handler); nothing reaches the service above.
         let m = try #require(s.ping())
         let got = Pairing.run(c, s)
         #expect(s.lastPong == m && got.client.isEmpty && got.server.isEmpty)
@@ -40,7 +37,6 @@ struct NetLinkSessionTests {
         #expect(!s.awaitingCursors && s.cursors == nil)
     }
 
-    /// A box that doesn't know the Mac holds its enroll (as the Mac's Add device window holds a phone's).
     func held(_ p: Pairing) throws -> (NetSession, NetSession, DeviceRecord) {
         let (a, b) = try Sockets.pair()
         let local = NetLocal(device: p.box.id, kind: .box, nodeKey: "nodekey:box", signer: p.boxKey)
@@ -65,7 +61,6 @@ struct NetLinkSessionTests {
         let (c, s, record) = try held(p)
         #expect(s.awaitingAllow && s.heldRecord == record)
         if case .handshaking = c.state {} else { Issue.record("the client should still wait") }
-        // The pre-auth 2 s don't end it while it's held (a phone's own wait is 120 s; this client's 20).
         p.clock.advance(10)
         Pairing.run(c, s)
         #expect(s.awaitingAllow)
@@ -100,7 +95,6 @@ struct NetLinkSessionTests {
     }
 }
 
-/// `devices.set{merge}`: an owner Mac sets only what it issued.
 @Suite("device book merge")
 struct DeviceBookMergeTests {
     func book() throws -> (DeviceBook, DeviceRecord, DeviceRecord, VerifiedPeer, SoftwareIdentity) {
@@ -127,7 +121,6 @@ struct DeviceBookMergeTests {
         let before = try book.read().rev
         let next = try book.applyIssued([phone], from: peer)
         #expect(Set(next.devices.map(\.id)) == [mac.id, other.id, phone.id] && next.rev == before + 1)
-        // Setting none takes away only its own.
         let after = try book.applyIssued([], from: peer)
         #expect(Set(after.devices.map(\.id)) == [mac.id, other.id])
     }
@@ -154,7 +147,6 @@ struct DeviceBookMergeTests {
         let next = try book.applyIssued([theirs, second], from: b)
         #expect(next.devices.first { $0.id == phone.id }?.issuedBy == macA.id)
         #expect(next.devices.contains { $0.id == second.id })
-        // Mac A lets it go: Mac B's copy is taken at its next set.
         _ = try book.applyIssued([], from: a)
         let after = try book.applyIssued([theirs, second], from: b)
         #expect(after.devices.first { $0.id == phone.id }?.issuedBy == macB.id)

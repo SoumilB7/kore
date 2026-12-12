@@ -35,10 +35,14 @@ let package = Package(
         // calls and the chat state that has no view code. No SwiftUI, AppKit or Combine, so a
         // headless host can build on it; nothing here imports KoreUI.
         .target(name: "src", dependencies: ["KoreCore", "AgentTools"], swiftSettings: releaseForSize),
+        // The window model without UI (`z-docs/kore-host-replica.md` S3): a folder's History and a
+        // window's tab groups, as the Mac's `Workspace` holds them, so kore-host can hold the same.
+        // No SwiftUI or AppKit; builds wherever kore-host does.
+        .target(name: "KoreModel", dependencies: ["src", "KoreCore", "AgentTools", "LinkProtocol"], swiftSettings: releaseForSize),
         // The app's views and the stores they show, over `src`; `Kore` is its launcher. Other
         // targets in this package reach its `package` declarations.
         .target(
-            name: "KoreUI", dependencies: ["src", "AgentTools", "HostClient", "KoreCore", "KoreTrust", .product(name: "SwiftTerm", package: "SwiftTerm"), .product(name: "SwiftMath", package: "SwiftMath")],
+            name: "KoreUI", dependencies: ["src", "KoreModel", "AgentTools", "HostClient", "KoreCore", "KoreTrust", .product(name: "SwiftTerm", package: "SwiftTerm"), .product(name: "SwiftMath", package: "SwiftMath")],
             // mermaid.js for the diagram preview: bundled, so it never loads from the network.
             resources: [.copy("Resources/mermaid.min.js")], swiftSettings: releaseForSize),
         // The local link (`z-docs/link-protocol.md`): a companion app on the same Mac, allowed by
@@ -46,9 +50,12 @@ let package = Package(
         // socket, timer or observer) until then.
         // The link's protocol: wire types, framing, the HMAC handshake, policy and the projector,
         // over `src`. No UI and no Mac-only parts, so a host without the app can serve it.
+        // zlib, for the link's frame compression (`LinkZip`): the system's on macOS, the static
+        // Linux SDK's `libz.a` for kore-host.
+        .systemLibrary(name: "CZlib", path: "Sources/CZlib"),
         .target(
             name: "LinkProtocol",
-            dependencies: ["src", "KoreCore", "KoreTrust", "AgentTools", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))],
+            dependencies: ["src", "KoreCore", "KoreTrust", "AgentTools", "CZlib", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))],
             swiftSettings: releaseForSize),
         // A Mac window's chats on a box (`kore-host` over SSH): the transport, the link client, the
         // local copy per chat, and the chat backend that runs a `Chat` through the link. No UI;
@@ -66,12 +73,12 @@ let package = Package(
         // Payloads are opaque here: it never imports LinkProtocol.
         .target(name: "KoreNet", dependencies: ["KoreTrust", "Tailnet", "KoreHostSys"], swiftSettings: releaseForSize),
         .target(
-            name: "KoreLink", dependencies: ["KoreUI", "LinkProtocol", "HostClient", "AgentTools", "src", "KoreCore", "KoreTrust", "Tailnet", "KoreNet", "KoreHostSys"], swiftSettings: releaseForSize),
+            name: "KoreLink", dependencies: ["KoreUI", "KoreModel", "LinkProtocol", "HostClient", "AgentTools", "src", "KoreCore", "KoreTrust", "Tailnet", "KoreNet", "KoreHostSys"], swiftSettings: releaseForSize),
         // kore-host: Kore's chats on a headless machine (phase 17), served over the link. It
         // never links KoreUI or KoreLink, and the Mac app never links it.
         // `VERSION` links to the package's own: the version kore-host says (`--version`, the welcome).
         .target(
-            name: "KoreHost", dependencies: ["src", "LinkProtocol", "KoreCore", "KoreHostSys", "AgentTools", "KoreTrust", "Tailnet", "KoreNet"], resources: [.embedInCode("VERSION")],
+            name: "KoreHost", dependencies: ["src", "KoreModel", "LinkProtocol", "KoreCore", "KoreHostSys", "AgentTools", "KoreTrust", "Tailnet", "KoreNet"], resources: [.embedInCode("VERSION")],
             swiftSettings: releaseForSize),
         // kore-host's calls Swift can't make (variadic ones): huge pages off on Linux,
         // and its pseudo-terminals (`forkpty`, `TIOCSWINSZ`, `pidfd_open`).
@@ -88,7 +95,7 @@ let package = Package(
         .target(name: "AgentTools", swiftSettings: releaseForSize),
         // User storylines (phase 12): the engine, steps, scripted CLI and catalogue, and the app
         // with them inside. Neither is part of Kore.app.
-        .target(name: "KoreStorylines", dependencies: ["KoreUI", "src", "KoreCore", "KoreLink", "LinkProtocol", "HostClient", "AgentTools"], swiftSettings: releaseForSize),
+        .target(name: "KoreStorylines", dependencies: ["KoreUI", "KoreModel", "src", "KoreCore", "KoreLink", "LinkProtocol", "HostClient", "AgentTools"], swiftSettings: releaseForSize),
         .executableTarget(name: "kore-storylines", dependencies: ["KoreStorylines", "KoreUI"], swiftSettings: releaseForSize),
         // Plays recorded CLI sessions as `claude` / `codex` for storylines.
         .executableTarget(name: "kore-fake-cli", dependencies: ["KoreCore"], swiftSettings: releaseForSize),
@@ -106,12 +113,12 @@ let package = Package(
         // Each test process's own `UserDefaults.standard` (never the test runner's shared domain).
         .target(name: "KoreTestDefaults", path: "Tests/Support/KoreTestDefaults"),
         .testTarget(name: "KoreCoreTests", dependencies: ["KoreCore", "AgentTools", "kore-fake-cli", "KoreTestDefaults"]),
-        .testTarget(name: "KoreUITests", dependencies: ["KoreUI", "src", "KoreCore", "kore-fake-cli", "KoreTestDefaults"]),
+        .testTarget(name: "KoreUITests", dependencies: ["KoreUI", "KoreModel", "src", "KoreCore", "kore-fake-cli", "KoreTestDefaults"]),
         .testTarget(
             name: "KoreLinkTests",
             dependencies: [
-                "KoreLink", "LinkProtocol", "HostClient", "KoreHost", "AgentTools", "KoreUI", "src", "KoreCore", "kore-host", "KoreTrust", "Tailnet", "KoreNet",
-                "KoreHostSys", "KoreTestDefaults",
+                "KoreLink", "LinkProtocol", "HostClient", "KoreHost", "AgentTools", "KoreUI", "KoreModel", "src", "KoreCore", "kore-host", "KoreTrust", "Tailnet",
+                "KoreNet", "KoreHostSys", "KoreTestDefaults",
             ]),
         .testTarget(name: "KoreHostTests", dependencies: ["KoreHost", "AgentTools", "HostClient", "LinkProtocol", "src", "KoreCore", "kore-host", "KoreTrust", "Tailnet", "KoreNet", "KoreTestDefaults"]),
         .testTarget(name: "HostClientTests", dependencies: ["HostClient", "KoreHost", "LinkProtocol", "src", "KoreCore", "KoreTrust", "Tailnet", "KoreNet", "AgentTools", "kore-command", "KoreTestDefaults"]),

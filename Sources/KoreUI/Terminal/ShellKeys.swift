@@ -1,21 +1,15 @@
 import AppKit
 import SwiftTerm
 
-/// A shell's view in Kore (this Mac's or a box's): whether its line editor is up.
 @MainActor
 protocol KoreShellView: TerminalView {
     var editorReady: Bool { get }
 }
 
-/// A shell's keys and clicks beyond SwiftTerm's own, as Terminal.app and iTerm have them.
 @MainActor
 enum ShellKeys {
     private static var monitor: Any?
 
-    /// Option types what the keyboard layout puts on a key (é, €, # on a UK layout), as
-    /// Terminal.app's default; on the keys that type nothing (arrows, ⌫) it stays Meta, so ⌥←/→
-    /// and ⌥⌫ still move and delete a word. The caret is a steady block, as Terminal.app's (a
-    /// program may still set its own).
     static func prepare(_ view: some KoreShellView) {
         view.optionAsMetaKey = false
         view.optionAsMetaKeyForFunctionalKeys = true
@@ -26,8 +20,6 @@ enum ShellKeys {
         }
     }
 
-    /// ⌘←/⌘→: the line's start and end (^A, ^E); ⌘⌫: the line before the cursor (^U); ⌘K: clears
-    /// the screen and scrollback. Only for a shell's view with the focus.
     static func handle(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
             let view = (event.window ?? NSApp.keyWindow)?.firstResponder as? any KoreShellView
@@ -47,15 +39,11 @@ enum ShellKeys {
         return true
     }
 
-    /// Screen and scrollback cleared, as Terminal.app's ⌘K; a shell at its prompt draws it again
-    /// at the top (^L), a running program is sent nothing.
     static func clear(_ view: some KoreShellView) {
         view.feed(text: "\u{1B}[H\u{1B}[2J\u{1B}[3J")
         if view.editorReady { view.send([0x0C]) }
     }
 
-    /// ⌥-click on the line the cursor is on, at the shell's prompt: the cursor moves there (← or →
-    /// presses, as Terminal.app sends). Elsewhere (output, another line, a running program) nothing.
     static func optionClick(_ event: NSEvent, in view: some KoreShellView) -> Bool {
         guard event.clickCount == 1, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .option
         else { return false }

@@ -5,16 +5,6 @@ import LinkProtocol
 import src
 import SwiftUI
 
-/// A box chat's Account popup is Kore's own, the same design and words; only its logins are the
-/// box's. Each box has an `AccountStore` whose calls go to the box (`account.*`): a sign-in runs
-/// there without a browser (Codex's device code, Claude's page whose code is typed back here),
-/// its page opens in this Mac's browser, and the token stays on the box. Codex keeps one login
-/// on a box. Claude may have several (`account.list`: the default and each folder of the box's
-/// `~/.config/claude-accounts`); each box chat runs on one, picked in the list like this Mac's
-/// logins, and a switch moves that chat alone (and its folder's new chats). Add account makes
-/// another there, signed in by Claude's own sign-in on the box. Nothing of this Mac's
-/// logins is read or written for it, but a box's signed-in emails mark this Mac's logins with
-/// them as on that box. Kore never signs anyone out on a box.
 @MainActor
 package enum BoxAccountStores {
     private static var stores: [String: AccountStore] = [:]
@@ -27,7 +17,6 @@ package enum BoxAccountStores {
         return store
     }
 
-    /// The box's Claude accounts as the popup's rows: the shown chat's active.
     static func logins(_ connection: HostConnection) -> AccountStore.BoxLogins {
         let accounts = connection.accounts
         let alias = connection.alias
@@ -50,15 +39,12 @@ package enum BoxAccountStores {
         }
     }
 
-    /// The CLI's login as the box runs it: the methods a box takes (no key, no platform), and the
-    /// box's own words for who's signed in.
     static func ops(_ provider: String, _ connection: HostConnection) -> AccountOps? {
         guard let base = Registry.provider(provider)?.account else { return nil }
         let methods = base.methods.filter { LinkPolicy.boxSignIns.contains($0.id) }
         return AccountOps(methods: methods, parse: reading, calls: calls(provider, connection), loginFile: base.loginFile, stamp: nil)
     }
 
-    /// A status as the box said it, in the form `reading` parses.
     package nonisolated static func status(_ result: LinkMessage.Result) -> JSONValue {
         var fields: [String: JSONValue] = [:]
         if let signedIn = result.signedIn { fields["signedIn"] = .bool(signedIn) }
@@ -67,7 +53,6 @@ package enum BoxAccountStores {
         {
             fields["account"] = value
         } else if result.signedIn == true, let message = result.message, message.hasPrefix("Signed in as ") {
-            // A box before 1.7 says only the email.
             let email = String(message.dropFirst("Signed in as ".count)).trimmingCharacters(in: CharacterSet(charactersIn: "."))
             fields["account"] = .object(["email": .string(email), "method": .string(""), "changeable": .bool(true)])
         }
@@ -85,7 +70,6 @@ package enum BoxAccountStores {
     private static func calls(_ provider: String, _ connection: HostConnection) -> AccountCalls {
         let alias = connection.alias
         let status: @MainActor @Sendable () async throws -> JSONValue = {
-            // A Claude chat's own account (a box before accounts reads its one login).
             let chatId = provider == "claude" ? connection.accounts.viewing.chatId : nil
             let result = await connection.command {
                 if let chatId { HostWire.refresh(id: $0, provider: provider, chatId: chatId) } else { HostWire.refresh(id: $0, provider: provider) }
@@ -94,15 +78,11 @@ package enum BoxAccountStores {
             return Self.status(result)
         }
         let signIn: @MainActor @Sendable (SignInMethod.Mechanism, SignInContext) async throws -> SignInHandle = { _, context in
-            // The box picks its own way in (`HostDaemon.boxMethod`); a Claude account other than
-            // its default is named, and made there when it's new.
             let login = provider == "claude" ? context.login.flatMap { $0 == LinkAccount.main ? nil : $0 } : nil
             let result = await connection.command { HostWire.signIn(id: $0, provider: provider, login: login) }
             guard result.ok else { throw HostRefusal(message: result.message ?? "Couldn't sign in on \(NodeNames.name(alias))") }
             return handle(HostWire.page(result.message), done: result.id + HostWire.doneSuffix, provider: provider, connection)
         }
-        // Never sent: Kore doesn't sign anyone out on a box (`AccountStore.signOutRefusal`), and
-        // the box refuses it too.
         let signOut: @MainActor @Sendable () async throws -> Void = {
             throw HostRefusal(message: LinkPolicy.boxSignOutRefused)
         }
@@ -110,8 +90,6 @@ package enum BoxAccountStores {
             status: status, signIn: signIn, useKey: { _ in throw HostRefusal(message: "Keys aren't sent to a box") }, signOut: signOut)
     }
 
-    /// A sign-in under way on the box: its page (and device code), its end (`<id>:done`), Cancel,
-    /// and, for a page that shows a code to type back (Claude's), the way to send it.
     private static func handle(_ page: HostWire.Page, done: String, provider: String, _ connection: HostConnection) -> SignInHandle {
         let alias = connection.alias
         let wait: @MainActor @Sendable () async throws -> JSONValue? = {
@@ -126,16 +104,12 @@ package enum BoxAccountStores {
             let result = await connection.command { HostWire.submit(id: $0, provider: provider, input: input) }
             guard result.ok else { throw HostRefusal(message: result.message ?? "\(NodeNames.name(alias)) didn't take that code") }
         }
-        // Codex's device code needs nothing typed back.
         var typedBack: (@Sendable (String) async throws -> Void)?
         if page.code == nil { typedBack = submit }
         return SignInHandle(url: page.url, code: page.code, wait: wait, cancel: cancel, submit: typedBack)
     }
 }
 
-/// One login on the box: its name and what the box says, Sign in; while it runs, the page to
-/// open, its code, and (Claude) the field for the code the page shows. GitHub's, on the Welcome's
-/// box view, and each agent's in Set up agents.
 struct BoxAccountLine: View {
     let title: String
     let key: String
@@ -154,7 +128,6 @@ struct BoxAccountLine: View {
                 Text(status(line)).font(TextStyle.caption).foregroundStyle(Theme.secondary).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: Space.sm)
                 switch line.step {
-                // Signed in already: nothing to press.
                 case .idle where line.signedIn == true: EmptyView()
                 case .idle, .failed: Button("Sign in", action: signIn).smallButton()
                     .storyID(StoryID.Boxes.account(key).part(.signIn))
@@ -218,7 +191,5 @@ struct BoxAccountLine: View {
 }
 
 extension StoryID.Boxes {
-    /// A login's line on the box by its key ("claude", "gh"): `.signIn`, `.cancel`, and Claude's
-    /// pasted code `.field` and its Sign in `.submit` (storylines).
     package static func account(_ key: String) -> StoryID { StoryID(.titlebar, "boxes.account", key: key) }
 }

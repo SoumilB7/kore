@@ -1,0 +1,8 @@
+{
+  "note": "S5: the owner's name for a box. The Mac's push carries it (set.name); the box says it in its welcome (host.named, and host.name) and, when it changes, as box.named. An older box's welcome has no named: a phone keeps its record's name.",
+  "set": {"t": "devices.set", "id": "p1", "rev": 4, "records": [], "merge": true, "name": "build box"},
+  "welcome": {"t": "welcome", "host": {"name": "build box", "koreVersion": "0.3.14", "kind": "box", "named": "build box"}},
+  "older": {"t": "welcome", "host": {"name": "ip-10-0-0-7.ec2.internal", "koreVersion": "0.3.13", "kind": "box"}},
+  "told": {"t": "box.named", "name": "lab box"},
+  "refused": [{"t": "box.named", "name": "   "}, {"t": "box.named", "name": "a\u0007b"}]
+}

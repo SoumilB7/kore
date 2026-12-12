@@ -7,7 +7,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** A Mac's directory, whole, on the phone's book: boxes it stops listing go, another Mac's stay. */
 class DeviceBookTest {
     private val self = UUID.randomUUID()
     private val macA = mac(UUID.randomUUID())

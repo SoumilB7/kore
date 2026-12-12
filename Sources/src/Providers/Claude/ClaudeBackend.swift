@@ -2,7 +2,6 @@ import AgentTools
 import Foundation
 import KoreCore
 
-/// A Claude Code chat: one `claude -p` process (stream-json plus the control protocol).
 @MainActor
 package final class ClaudeBackend: ChatBackend {
     package let events: AsyncStream<ChatEvent>
@@ -10,56 +9,37 @@ package final class ClaudeBackend: ChatBackend {
     private var options: BackendOptions
     private let translator: ClaudeTranslator
     private var session: ClaudeSession?
-    /// The CLI's own auto-compact, off at each launch, on for the rest of a turn that crossed its
-    /// point (`CompactionBackstop`).
     private var backstop = CompactionBackstop()
     private var starting: Task<Void, any Error>?
     private var opening: Task<ClaudeSession, any Error>?
     private var accountClosing: Task<Bool, Never>?
     private var accountBlocked = false
     private var pendingShutdown: PendingCLIShutdown?
-    /// Ownership outlives a watcher: an external agent can finish while its command still runs.
     private var observed: Set<String> = []
     private var pump: Task<Void, Never>?
     private var replayPending: Bool
-    /// The session has a name, or a prompt was sent to make one from.
     private var titled: Bool
-    /// Transcript entries already taken as the cause of a CLI-started turn.
     private var resolvedTurns: Set<String> = []
-    /// Background agents being followed through their transcripts.
     private var tails: [String: Task<Void, Never>] = [:]
-    /// Followed agents another client runs (its CLI process, not this one, hears them end).
     private var alone: Set<String> = []
-    /// Their notifications, read from the chat's transcript as it's written, from `noticesFrom`.
     private var notices: Task<Void, Never>?
     private var noticesFrom: UInt64 = 0
-    /// Agents' transcripts found in another session's folder (a fork's copied history).
     private var agentTranscripts: [String: URL] = [:]
-    /// Where the conversation before what's shown goes on (a compaction's logical parent).
     private var earlierFrom: String?
-    /// A fork's new session got its "(fork)" title.
     private var forkNamed = false
-    /// The source session's transcript, indexed once and kept: later pages read only their lines.
     private var transcript: (id: String, reader: ClaudeTranscript)?
 
     package var sessionId: String? { translator.sessionId }
 
-    /// The session whose transcript holds the history: a fork reads the one it was made from
-    /// until its own exists.
     private var source: String? { sessionId ?? options.fork?.from }
-    /// The message this session is cut back to, until the CLI writes past it: `--resume-session-at`
-    /// leaves the file as it is, and history reads from its newest line (`RollbackPoints`).
+    // --resume-session-at leaves the file unchanged and history reads from its newest line; remember the cut.
     private var rollbackAt: String?
 
-    /// The CLI wrote the session past the cut (a turn's message or a compaction, whatever started
-    /// it): the file shows the branch by itself from here.
     private func forgetRollbackPoint() {
         rollbackAt = nil
         if let sessionId { RollbackPoints.forget(sessionId) }
     }
 
-    /// Events that come only once the CLI has written the session: a turn's messages (its prompt
-    /// went into the file before them) and a compaction's boundary.
     private static func writesSession(_ event: ClaudeEvent) -> Bool {
         switch event {
         case .assistant, .user: true
@@ -68,15 +48,12 @@ package final class ClaudeBackend: ChatBackend {
         }
     }
 
-    /// History pages for `id`, read off the main thread.
     private func page(_ id: String, before: String? = nil, userTurns: Int? = nil) async -> ClaudeHistory.Page {
         let reader = reader(id)
         let before = before ?? rollbackAt
         return shown(await Task.detached(priority: .userInitiated) { reader.page(before: before, userTurns: userTurns) }.value)
     }
 
-    /// A page without the rows Kore wrote into an imported chat (the source's own history shows
-    /// above its divider instead).
     private func shown(_ page: ClaudeHistory.Page) -> ClaudeHistory.Page {
         guard !options.hiddenRows.isEmpty else { return page }
         let hidden = options.hiddenRows
@@ -90,9 +67,6 @@ package final class ClaudeBackend: ChatBackend {
         return reader
     }
 
-    /// The page a resumed chat opens on. A long transcript's is read from its end
-    /// (`ClaudeTranscript.latest`), before the rest of the file, which `launch` then confirms
-    /// it by; a short one's, and a fork's (up to its fork point), whole.
     private func firstPage(_ id: String, before: String?) async -> (page: ClaudeHistory.Page, latest: ClaudeTranscript.Latest?) {
         let reader = reader(id)
         if before == nil, let latest = await Task.detached(priority: .userInitiated, operation: { reader.latest() }).value {
@@ -101,18 +75,14 @@ package final class ClaudeBackend: ChatBackend {
         return (await page(id, before: before), nil)
     }
 
-    /// How many times the CLI was started (a relaunch, or a send after it exited, starts it again).
     private var launches = 0
-    /// Why the next launch happens, when Kore ended the last one.
     private var relaunchReason: String?
     private let log = SessionLog.shared
-    /// The signed-in account's key in the plan snapshot log.
     private var planAccount: String?
 
     package init(_ options: BackendOptions, translator: ClaudeTranslator? = nil) {
         self.options = options
         (events, sink) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
-        // A fork has no session of its own until its first message makes one.
         self.translator = translator ?? ClaudeTranslator(folder: options.folder, sessionId: options.fork == nil ? options.resume?.id : nil)
         replayPending = options.resume != nil
         titled = options.resume != nil
@@ -135,14 +105,8 @@ package final class ClaudeBackend: ChatBackend {
         translator.launching()
         backstop.launched()
         options.mode = ProviderDescriptor.claude.held(options.mode, under: options.modeCeiling, most: options.modeMost)
-        // A resumed session's past is read while the CLI starts, and shown as soon as it's read
-        // (a page takes a fraction of a second, the CLI a second or more).
         let folder = options.folder
-        // A fork not yet made: its history is the original's up to the fork point, and the CLI
-        // makes the new session (`--fork-session`) on the first message.
         let fork = sessionId == nil ? options.fork : nil
-        // Only a first launch reads history: a relaunch (the CLI exited, the next send starts it
-        // again) shows what's already there, and the transcript keeps its rows.
         let past: Task<(page: ClaudeHistory.Page, latest: ClaudeTranscript.Latest?), Never>? =
             if !replayPending {
                 nil
@@ -151,33 +115,25 @@ package final class ClaudeBackend: ChatBackend {
             } else {
                 source.map { id in Task { await firstPage(id, before: fork?.at ?? rollbackAt) } }
             }
-        // Only needed once: the transcript holds it from here.
         options.fork?.history = nil
         var launch = ClaudeSession.Options(
             cwd: options.folder, model: options.model, effort: options.effort,
             permissionMode: ClaudeSession.PermissionMode(rawValue: options.mode) ?? .default,
             fastMode: options.fastMode ?? false, resume: fork?.from ?? sessionId)
         launch.switchModelsOnFlag = RefusalFallback.saved
-        // Every launch (a first one, a resume, a fork, a rollback, a relaunch) can go into Full
-        // access in place, whatever mode it starts in; not as root, where the CLI refuses the flag.
         launch.allowBypass = !options.bypassRefusedAsRoot
-        // Kore's hook rides only an Auto launch with a Run once pass open, or a helper's (`syncAskHook`).
-        launch.askHook = Self.askHook(for: options.mode, pass: stops.openPass, guardFiles: options.guardFiles)
+        launch.askHook = Self.askHook(for: options.mode, pass: stops.openPass, guardFiles: options.guardFiles, agentRules: agentRulesFolder)
         hookOn = launch.askHook
         if let environment = options.environment { launch.environment.merge(try environment()) { $1 } }
         launch.environment.merge(options.guardVariables) { $1 }
-        // A restricted folder's own settings (hooks, status line, key helper, `.mcp.json`'s servers)
-        // stay off: only the user's load. Kore's own (`--settings`) still do.
         launch.extraArgs += Self.trustArguments(restricted: options.restricted?() ?? false)
         if let fork {
             launch.extraArgs += ["--fork-session", "--resume-session-at", fork.at]
-            // The new session takes the id Kore lists the fork under (`KoreForks`) before it exists.
             if let id = fork.id, UUID(uuidString: id) != nil { launch.extraArgs += ["--session-id", id] }
         } else if let rollbackAt {
             launch.extraArgs += ["--resume-session-at", rollbackAt]
         }
         if let pass = options.agentPass {
-            // Kore's own tools for the agent, said in one prompt with an imported chat's instructions.
             let server = options.agentServer ?? KoreReach.mac
             launch.environment.merge(KoreReach.variables(pass: pass, server: server)) { $1 }
             launch.pathFirst = server.pathFolder
@@ -187,7 +143,7 @@ package final class ClaudeBackend: ChatBackend {
         } else if let instructions = options.instructions {
             launch.extraArgs += ["--append-system-prompt-file", instructions.path]
         }
-        // Not on a session the last Kore's CLI may still be on; its past is read and shown meanwhile.
+        // Wait for the previous Kore's CLI to exit before resuming: two processes on one session corrupt it.
         let resumed = sessionId
         let starting = Task { [log] in
             if let resumed { log.waitedOut("claude", chat: resumed, try await LastKore.shared.value.gone()) }
@@ -203,16 +159,11 @@ package final class ClaudeBackend: ChatBackend {
             log.replayStart("claude", chat: source, read: fork?.history != nil ? "fork" : "file")
             let (first, latest) = await past.value
             earlierFrom = first.earlier
-            // Parsed into events off the main thread, on a translator of its own.
             let replayed = await ClaudeTranslator.replayed(first.messages, folder: folder, sessionId: translator.sessionId)
             var carried = replayed.carried
             yield(.replayed(replayed.events + hold(&carried.mode)))
             let shown = Self.ms(ContinuousClock.now - began)
             var corrected = false
-            // A long transcript's page came from its end: the rest of the file is indexed now,
-            // behind the rows on screen, for what's before the page and to confirm the page (it
-            // differs only when the CLI wrote history twice; then it's replaced). Agents' files
-            // are looked up meanwhile.
             var confirming: Task<(earlier: String?, page: ClaudeHistory.Page?), Never>?
             if let latest, let reader = transcript?.reader {
                 confirming = Task.detached(priority: .userInitiated) { reader.confirm(latest) }
@@ -231,7 +182,6 @@ package final class ClaudeBackend: ChatBackend {
             }
             translator.adopt(carried)
             pastMode = carried.mode
-            // Notifications are read from where the page was (a fork's page is another file's).
             if let transcript, transcript.id == sessionId {
                 noticesFrom = transcript.reader.length
             } else if let session = sessionId {
@@ -242,12 +192,9 @@ package final class ClaudeBackend: ChatBackend {
                 "claude", chat: source, read: latest == nil ? "whole" : "tail", lines: first.messages.count,
                 bytes: latest.map { $0.end - $0.from } ?? transcript.map { $0.reader.length },
                 ms: Self.ms(ContinuousClock.now - began), shown: shown, corrected: corrected)
-            // Agents it never saw end: their own files say which ended and which still run.
-            // Looked up after the page shows, so a chat with such agents opens no later.
             let running = settleUnfinished(lookup)
             translator.take().events.forEach(yield)
             for (id, ran) in running {
-                // Its clock goes on from when it began, not from when the chat opened.
                 if let ran { yield(.agentProgress(id: id, AgentProgress(duration: .seconds(ran)))) }
                 yield(.agentResumed(id: id))
                 alone.insert(id)
@@ -279,9 +226,6 @@ package final class ClaudeBackend: ChatBackend {
         self.session = session
         options.started?()
         opening = nil
-        // A resumed chat carries on in the mode its history ended in (the pill shows it), not
-        // the one it launched in. One the CLI refuses (Full access as root) it reports at the
-        // first turn.
         if let mode = pastMode, mode != options.mode, let permission = ClaudeSession.PermissionMode(rawValue: mode) {
             do {
                 try await session.setPermissionMode(permission)
@@ -289,7 +233,6 @@ package final class ClaudeBackend: ChatBackend {
                 await syncAskHook(mode)
             } catch {}
         }
-        // Ends when the process does; `close()` cancels it.
         pump = Task {
             for await event in session.events { self.handle(await Self.locatingEdit(event)) }
         }
@@ -297,16 +240,11 @@ package final class ClaudeBackend: ChatBackend {
         if let fast = await session.fastMode { yield(.fastModeChanged(Self.report(fast))) }
         let remoteOffered = await session.capabilities["remote_control_available"]?.bool
         yield(.remoteControlUnavailable(remoteOffered == false ? Self.remoteUnavailable : nil))
-        // Remote control stays on across a relaunch, on the same remote session.
         if remoteWanted, remoteOffered != false { linkRemote(session) }
-        // The context's fill and window as soon as the CLI is up (a resumed chat's too).
         refreshContext()
     }
 
-    /// The mode its history ended in under the chat's ceiling (else the one it launched in), and the change that says so (the
-    /// replay's last word on it, for every store that follows).
     private func hold(_ mode: inout String?) -> [ChatEvent] {
-        // Above it: the mode it launched in, which is under it (`launch()`).
         guard let ended = mode, ProviderDescriptor.claude.held(ended, under: options.modeCeiling, most: options.modeMost) != ended else { return [] }
         let held = options.mode
         mode = held
@@ -322,7 +260,6 @@ package final class ClaudeBackend: ChatBackend {
         await syncAskHook(options.mode)
     }
 
-    /// Through the running CLI; once it has exited, or before it starts, a short-lived one.
     package func usage() async throws -> PlanReading {
         if let session, let reading = try? await PlanUsage.claude(session) { return reading }
         return try await PlanUsage.claude()
@@ -363,8 +300,6 @@ package final class ClaudeBackend: ChatBackend {
         return controls
     }
 
-    /// The "/" commands as the CLI lists them, without the ones that do nothing useful here
-    /// (`hidden`), and with Kore's /rename (`SlashCommand.withRename`) when the list lacks it.
     package nonisolated static func commands(_ list: [JSONValue]) -> [SlashCommand] {
         SlashCommand.withRename(list.compactMap { json -> SlashCommand? in
             guard let name = json["name"]?.string, !hidden(name, description: json["description"]?.string ?? "") else { return nil }
@@ -374,24 +309,17 @@ package final class ClaudeBackend: ChatBackend {
         })
     }
 
-    /// Entries the CLI lists that are broken or internal headless: its TUI's focus view and
-    /// colour, a heap dump, its own `__` and workflow plumbing, and ones it marks "(removed)".
-    /// (/fast stays: Kore's own fast switch takes it, `Chat.typedControl`.)
-    package nonisolated static let hiddenNames: Set<String> = ["focus", "color", "heapdump", "workflow-launch-exec"]
+    nonisolated static let hiddenNames: Set<String> = ["focus", "color", "heapdump", "workflow-launch-exec"]
 
     package nonisolated static func hidden(_ name: String, description: String) -> Bool {
         hiddenNames.contains(name) || name.hasPrefix("__") || description.localizedCaseInsensitiveContains("(removed)")
     }
 
-    /// The CLI names a model by its version ("Opus 5.5") or, with some of its catalogs, by its
-    /// family alone ("Opus"): the version then comes from the model it resolves to
-    /// (`claude-opus-5-5`), so the picker shows the same either way.
     package nonisolated static func versioned(_ name: String, resolved: String) -> String {
         guard ModelFamily.split(name).version == nil else { return name }
         var parts = resolved.replacingOccurrences(of: "[1m]", with: "").split(separator: "-").map(String.init)
         guard parts.first == "claude" else { return name }
         parts.removeFirst()
-        // A dated id ends in its date: not part of the version.
         if let last = parts.last, last.count == 8, last.allSatisfy(\.isNumber) { parts.removeLast() }
         let numbers = parts.reversed().prefix { $0.count <= 2 && $0.allSatisfy(\.isNumber) }.reversed()
         let family = parts.dropLast(numbers.count).joined(separator: " ")
@@ -399,10 +327,8 @@ package final class ClaudeBackend: ChatBackend {
         return name + " " + numbers.joined(separator: ".")
     }
 
-    /// The CLI lists no 1M-context models, though it takes `opus[1m]` and `sonnet[1m]` (and a
-    /// settings file may start a chat on one): each listed beside its model, "Opus 5.5 · 1M",
-    /// and the one a chat runs on when it's another's.
-    package nonisolated static func withLongContext(_ models: [ModelOption], applied: String?) -> [ModelOption] {
+    // The CLI lists no 1M-context models though it accepts their `[1m]` ids.
+    nonisolated static func withLongContext(_ models: [ModelOption], applied: String?) -> [ModelOption] {
         let suffix = "[1m]"
         var bases: Set<String> = ["opus", "sonnet"]
         if let applied, applied.hasSuffix(suffix), let base = models.first(where: { $0.resolved + suffix == applied }) { bases.insert(base.id) }
@@ -415,15 +341,11 @@ package final class ClaudeBackend: ChatBackend {
         }
     }
 
-    // MARK: - Remote control
-
-    /// Remote control is on for this chat: made again by each launch.
     private var remoteWanted = false
-    /// The remote session claude.ai/code shows (`bridge_session_id`): a relaunch continues it.
     private var remoteSession: String?
-    package static let remotePlace = "claude.ai/code"
+    static let remotePlace = "claude.ai/code"
     package static let remoteUnavailable = "Not available for this login"
-    package static let remotePaused = "paused until the chat runs again"
+    static let remotePaused = "paused until the chat runs again"
 
     package func setRemoteControl(_ on: Bool) async throws {
         if on { try await start() }
@@ -455,7 +377,6 @@ package final class ClaudeBackend: ChatBackend {
         log.remote("claude", chat: sessionId, on: on)
     }
 
-    /// Makes the link again after a launch; a refusal ends it, with the CLI's reason.
     package func endRemoteForAccountChange() {
         guard remoteWanted else { return }
         remoteWanted = false
@@ -464,7 +385,6 @@ package final class ClaudeBackend: ChatBackend {
         yield(.remoteControl(nil))
         yield(.notice(remoteEndedForAccount))
         log.remote("claude", chat: sessionId, on: false)
-        // The old login's link ends with its process anyway; this ends it at once.
         if let session { Task { _ = try? await session.setRemoteControl(false) } }
     }
 
@@ -486,8 +406,6 @@ package final class ClaudeBackend: ChatBackend {
         if let id = answer["bridge_session_id"]?.string { remoteSession = id }
     }
 
-    /// `system/bridge_state`: "ready" and "connected" are up; "failed" says why; an organization's
-    /// policy turns it off for good.
     private func bridge(_ state: String, _ detail: String?) {
         guard remoteWanted else { return }
         switch state {
@@ -505,23 +423,14 @@ package final class ClaudeBackend: ChatBackend {
         }
     }
 
-    // MARK: - Events
-
-    /// What the running CLI wrote to stderr, for its exit line.
     private var stderrTail = StderrTail()
 
-    /// Kore's hook (`KoreAskList`), for a Run once pass: this Mac's `kore` helper; a box's
-    /// kore-host sets its own (`HostAskHook.install`). Nil: none.
     package static var askHook: String? = KoreReach.helper.map { quoted($0.path) + " hook pretool" }
 
-    /// A path as one shell word, single-quoted.
     nonisolated package static func quoted(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
-    /// Auto's refusals this turn, and the card when Claude stopped for one (`ClaudeAutoStops`).
     package let stops = ClaudeAutoStops()
 
-    /// The main agent's calls and their results, as they pass; at the turn's end in Auto, the
-    /// card when the last call was refused.
     private func watchCalls(_ event: ClaudeEvent) {
         switch event {
         case .assistant(_, let blocks, let parent, _) where parent == nil:
@@ -535,7 +444,6 @@ package final class ClaudeBackend: ChatBackend {
         case .turnCompleted:
             let shown = stops.card?.id
             guard let card = stops.turnEnded(cwd: options.folder.path, auto: options.mode == "auto") else { return }
-            // One card at a time: a newer stop takes an older one's place.
             if let shown, shown != card.id { yield(.approvalWithdrawn(shown)) }
             yield(.approvalRequested(card.approval))
         case .exited:
@@ -545,10 +453,7 @@ package final class ClaudeBackend: ChatBackend {
         }
     }
 
-    /// The person's answer to a "Claude stopped" card. Run once: a pass for its command, in
-    /// Kore's hook; Always allow: its rule in the project's local settings, and the same pass for
-    /// the retry (the CLI reloads the file on its own time); Dismiss: nothing runs. The chat's
-    /// "continue" message follows (`Approval.retryMessage`, `Chat.answer`).
+    // The CLI reloads settings files on its own schedule, so the retry also needs a one-time pass.
     private func answerStop(_ id: String, _ decision: Decision) async {
         switch decision {
         case .allow:
@@ -566,7 +471,6 @@ package final class ClaudeBackend: ChatBackend {
         await syncAskHook(options.mode)
     }
 
-    /// Cross-session messages the CLI held: their card and the policy window.
     private let holds = ClaudePeerHolds()
     package private(set) var peerAddress: String?
 
@@ -599,16 +503,12 @@ package final class ClaudeBackend: ChatBackend {
         held(holds.tick())
     }
 
-    /// The plan once this login has gone quiet (`PlanQuietReads`): `get_usage` on this chat's
-    /// own CLI, no model request; kept as the turn's readings are.
     private func quietRead() async {
         guard let session, let usage = try? await session.usage(), let snapshot = PlanSnapshot.claude(usage: usage, account: planAccount) else { return }
         PlanSnapshotLog.shared.append(snapshot)
         options.planWindows?(snapshot)
     }
 
-    /// An Edit ask with its line found in the file on the I/O queue, never the main actor's
-    /// (its card shows where the edit goes); events keep their order.
     private static func locatingEdit(_ event: ClaudeEvent) async -> ClaudeEvent {
         guard case .permissionRequest(var request) = event, request.toolName == "Edit" else { return event }
         let input = request.input
@@ -618,7 +518,6 @@ package final class ClaudeBackend: ChatBackend {
 
     private func handle(_ event: ClaudeEvent) {
         if rollbackAt != nil, Self.writesSession(event) { forgetRollbackPoint() }
-        // The CLI asks about a Run once pass's command (Kore's hook): allowed, no card, pass spent.
         if case .permissionRequest(let r) = event, stops.spend(r) {
             let session = session
             Task {
@@ -630,15 +529,11 @@ package final class ClaudeBackend: ChatBackend {
         switch event {
         case .sessionStarted(let info):
             KoreSessions.shared.record(cli: "claude", session: info.sessionId, folder: options.folder, launch: "started", account: planAccount)
-            // A CLI that says it runs above the chat's ceiling is put back under it.
             if let mode = info.permissionMode, case let held = ProviderDescriptor.claude.held(mode, under: options.modeCeiling, most: options.modeMost), held != mode {
                 Task { try? await setMode(held) }
             }
         case .raw(let json) where json["type"]?.string == "rate_limit_event":
-            // The plan's windows as this turn began: kept for usage attribution, and the usage mark.
             var snapshot = PlanSnapshot.claude(rateLimitEvent: json, account: planAccount)
-            // It comes as this chat's request begins, before it's spent: attribution places that
-            // request after it (`UsageAttribution.split`).
             snapshot?.chat = sessionId
             PlanSnapshotLog.shared.append(snapshot)
             options.planWindows?(snapshot)
@@ -650,7 +545,6 @@ package final class ClaudeBackend: ChatBackend {
         case .stderr(let text):
             stderrTail.append(text)
         case .conversationReset(let id, _):
-            // /clear: a new session, nothing to cut back to; Kore's record follows it.
             if rollbackAt != nil { forgetRollbackPoint() }
             KoreSessions.shared.record(cli: "claude", session: id, folder: options.folder, launch: "cleared", account: planAccount)
         case .bridgeState(let state, let detail):
@@ -674,7 +568,6 @@ package final class ClaudeBackend: ChatBackend {
         if case .turnCompleted(let result) = event, let fast = result.fastMode { yield(.fastModeChanged(Self.report(fast))) }
         if case .sessionStarted(let info) = event, let fast = ClaudeFastMode(info.raw) { yield(.fastModeChanged(Self.report(fast))) }
         if case .exited(let status) = event {
-            // The link went with the process; the next launch makes it again.
             if remoteWanted { yield(.remoteControl(RemoteControl(state: .failed(Self.remotePaused), place: Self.remotePlace))) }
             if let ended = session { logExit(ended, reported: status) }
             session = nil
@@ -683,7 +576,6 @@ package final class ClaudeBackend: ChatBackend {
         }
     }
 
-    /// How the process ended, once it has (one Kore ended takes up to its close grace).
     private func logExit(_ session: ClaudeSession, reported: Int32? = nil) {
         let chat = sessionId
         let log = log
@@ -707,23 +599,18 @@ package final class ClaudeBackend: ChatBackend {
         let (events, followups) = translator.take()
         for event in events {
             yield(event)
-            // A background agent's commands don't reach stdout; its transcript has them.
             if case .agentSpawned(let agent) = event, agent.background { tail(agent.id) }
-            // Run again, it runs in the background: its new entries only (the CLI may have
-            // written its first ones a moment before this came).
             if case .agentResumed(let id) = event {
-                alone.remove(id)  // this CLI explicitly ran the observed agent again
+                alone.remove(id)
                 observed.remove(id)
                 tail(id, since: .now.addingTimeInterval(-Self.resumeLead))
             }
-            // A stop can end background agents too, with no notification: their files say so.
             if case .turnFinished(_, .interrupted, _) = event { recheckAgents(via: "turn interrupt") }
             if let change = backstop.take(event) { switchAutoCompact(change) }
         }
         for followup in followups { run(followup) }
     }
 
-    /// The CLI's own auto-compact on or off (`CompactionBackstop`); a process gone since ignores it.
     private func switchAutoCompact(_ change: CompactionBackstop.Switch) {
         let session = session
         let chat = sessionId
@@ -740,7 +627,6 @@ package final class ClaudeBackend: ChatBackend {
         EventLog.loadAgents(event, from: self)
     }
 
-    /// Asks the CLI how full the context is (`get_context_usage`).
     private func refreshContext() {
         guard let session else { return }
         Task {
@@ -756,18 +642,15 @@ package final class ClaudeBackend: ChatBackend {
         case .contextUsage:
             refreshContext()
         case .peer(let uuid, let turn):
-            // Stdout doesn't carry a peer's message; its transcript entry is written as the
-            // turn starts, so it's retried briefly.
             guard let session = sessionId else { return }
             Task {
                 for _ in 0..<15 {
                     let entry = await Task.detached { ClaudeHistory.entry(uuid: uuid, sessionId: session, in: folder) }.value
                     if let entry {
-                        if let peer = PeerMessage(entry: entry) {  // else e.g. a queued prompt of ours
+                        if let peer = PeerMessage(entry: entry) {
                             yield(.turnOrigin(turn, .peer))
                             yield(.peerMessage(from: peer.from, text: peer.text, turn: turn, id: entry["uuid"]?.string ?? uuid))
                         } else if ClaudeTranslator.origin(entry["turnOrigin"]?.string) == .schedule {
-                            // A cron job fired: stdout says only that a turn began.
                             yield(.turnOrigin(turn, .schedule))
                             translator.cronFired(entry)
                             flush()
@@ -782,7 +665,6 @@ package final class ClaudeBackend: ChatBackend {
             Task {
                 for _ in 0..<15 {
                     let entry = await Task.detached { ClaudeHistory.latestCLITurn(sessionId: session, in: folder) }.value
-                    // Only an entry written for this turn (an older one is a past turn's).
                     if let entry, let uuid = entry["uuid"]?.string, !resolvedTurns.contains(uuid),
                         (ClaudeTranslator.date(entry["timestamp"]) ?? .distantPast) > started.addingTimeInterval(-10),
                         let origin = ClaudeTranslator.origin(entry["turnOrigin"]?.string)
@@ -809,15 +691,12 @@ package final class ClaudeBackend: ChatBackend {
             Task {
                 let changes = await task.value
                 if !changes.isEmpty { yield(.turnChanges(turn, changes)) }
-                // Kept for a resumed chat: the transcript has no record of shell edits.
                 if let key, !changes.isEmpty {
                     Task.detached(priority: .utility) { TurnChangeLog.record(changes, key: key, folder: folder) }
                 }
             }
         }
     }
-
-    // MARK: - Sub-agents
 
     package func agentHistory(_ id: String) async -> [ChatEvent] {
         guard let session = sessionId else { return [] }
@@ -832,14 +711,8 @@ package final class ClaudeBackend: ChatBackend {
 
     private static let resumeLead: TimeInterval = 2
 
-    /// Its meta file marks it finished a moment before its notification (with its result)
-    /// reaches the chat's transcript.
     private static let noticeWait: TimeInterval = 3
 
-    /// Reads a running background agent's transcript as it grows, until the agent finishes;
-    /// `since`, the entries written from then on. One another client runs (`alone`) ends when
-    /// its notification is written to the chat's transcript (`watchNotices`), its meta file
-    /// marks it ended, or its transcript stays quiet past `AgentOutcome.quietLimit`.
     private func tail(_ id: String, since: Date? = nil) {
         guard tails[id] == nil, let session = sessionId else { return }
         let folder = options.folder
@@ -863,7 +736,6 @@ package final class ClaudeBackend: ChatBackend {
                     var (entries, next) = await Task.detached { ClaudeHistory.entries(in: file, from: start) }.value
                     offset = next
                     grew = next > start
-                    // A run again reads its earlier lines first: only what comes after is new.
                     if grew, start > 0 || since == nil { tailsWrote.insert(id) }
                     if let since { entries = entries.filter { (ClaudeTranslator.date($0["timestamp"]) ?? since) >= since } }
                     for event in translator.agentEntries(entries, agent: id, skippingPrompt: start == 0 && since == nil, live: true) {
@@ -871,12 +743,9 @@ package final class ClaudeBackend: ChatBackend {
                     }
                 }
                 if finished { break }
-                // Its own files, read only while it writes nothing.
                 if !grew, let file {
                     let state = await Task.detached { ClaudeHistory.Subagent.read(file) }.value
                     if !alone.contains(id) {
-                        // This CLI runs it: its notification ends it, except after a stop, which
-                        // brings none.
                         if let source = stopSource(id, state) { end(id, .stopped, source: source) }
                     } else {
                         switch state.outcome() {
@@ -886,7 +755,6 @@ package final class ClaudeBackend: ChatBackend {
                             let marked = markedAt ?? .now
                             markedAt = marked
                             if Date.now.timeIntervalSince(marked) >= Self.noticeWait {
-                                // No notification brings its tokens: its transcript's last call has them.
                                 let tokens = await Task.detached { ClaudeHistory.Subagent.span(file)?.tokens }.value
                                 end(id, .completed, tokens: tokens, source: .fileFinished)
                             }
@@ -905,29 +773,21 @@ package final class ClaudeBackend: ChatBackend {
         }
     }
 
-    /// Followed agents' transcripts once found, and when following began.
     private var tailFiles: [String: URL] = [:]
     private var tailsSince: [String: Date] = [:]
-    /// Followed agents whose transcripts grew while followed.
     private var tailsWrote: Set<String> = []
 
-    /// Whether the files of an agent this CLI runs say it was stopped since Kore began following
-    /// it: its transcript's last line is a stop marker (its meta file marks it `stoppedByUser`
-    /// too when the stop killed it). What was there before (a run that was stopped, then run
-    /// again, whose meta file may still say so) doesn't count: it has to have written since.
     private func stopSource(_ id: String, _ state: ClaudeHistory.Subagent) -> AgentLog.Source? {
         Self.stopSource(state, wrote: tailsWrote.contains(id), since: tailsSince[id])
     }
 
-    /// `wrote`: its transcript grew while followed; `since`: when following began.
-    package static func stopSource(_ state: ClaudeHistory.Subagent, wrote: Bool, since: Date?) -> AgentLog.Source? {
+    static func stopSource(_ state: ClaudeHistory.Subagent, wrote: Bool, since: Date?) -> AgentLog.Source? {
         guard state.interrupted, wrote, let modified = state.modified,
             modified >= (since ?? .distantPast).addingTimeInterval(-resumeLead)
         else { return nil }
         return state.stoppedByUser ? .fileStoppedByUser : .fileStopMarker
     }
 
-    /// Why its files say it ended (`ClaudeHistory.Subagent.outcome`).
     package static func source(of state: ClaudeHistory.Subagent) -> AgentLog.Source {
         if state.stoppedByUser { return .fileStoppedByUser }
         if state.finished { return .fileFinished }
@@ -935,9 +795,7 @@ package final class ClaudeBackend: ChatBackend {
         return .fileStaleness
     }
 
-    /// After a stop: every followed agent's files, read at once and again shortly after (the CLI
-    /// writes its marks a moment after the turn's result), so one the stop ended leaves the
-    /// running agents now, not at its tail's next quiet look.
+    // The CLI writes agent stop marks a moment after the turn's result; read the files again shortly after.
     private func recheckAgents(via: String) {
         guard !tails.isEmpty else { return }
         Task {
@@ -962,8 +820,6 @@ package final class ClaudeBackend: ChatBackend {
         flush()
     }
 
-    /// A replay's agents it never saw end, and what their own files say (read off the main
-    /// thread).
     private struct UnfinishedLookup {
         var open: [(id: String, background: Bool)] = []
         var found: [String: ClaudeHistory.Subagent] = [:]
@@ -985,10 +841,6 @@ package final class ClaudeBackend: ChatBackend {
         return UnfinishedLookup(open: open, found: found, spans: spans)
     }
 
-    /// After a replay: what became of the agents it never saw end, from their own files (see
-    /// `ClaudeHistory.Subagent.outcome`). Those marked ended end (their events wait in the
-    /// translator), with the time their transcripts span and their tokens; the background ones
-    /// still running are returned, to follow, with how long they've run.
     private func settleUnfinished(_ lookup: UnfinishedLookup) -> [(id: String, ran: TimeInterval?)] {
         let (open, found, spans) = (lookup.open, lookup.found, lookup.spans)
         guard let session = sessionId, !open.isEmpty else { return [] }
@@ -1009,17 +861,15 @@ package final class ClaudeBackend: ChatBackend {
             case .running where background:
                 running.append((id, spans[id].map { Date.now.timeIntervalSince($0.start) }))
                 log.resumed("claude", chat: session, agent: id, via: "replay, files still written")
-            case .running:  // the replay stops it
+            case .running:
                 log.status("claude", chat: session, agent: id, to: "stopped", source: .replay, via: "foreground")
-            case .stopped:  // the replay stops it
+            case .stopped:
                 log.status("claude", chat: session, agent: id, to: "stopped", source: Self.source(of: agent), via: "replay")
             }
         }
         return running
     }
 
-    /// The chat's transcript, read as it's written while agents another client runs are
-    /// followed: their notifications end them, with their results.
     private func watchNotices() {
         guard notices == nil, let session = sessionId else { return }
         let file = ClaudeHistory.transcript(sessionId: session, in: options.folder)
@@ -1036,10 +886,6 @@ package final class ClaudeBackend: ChatBackend {
         }
     }
 
-    // MARK: - Fork and earlier history
-
-    /// The history before the user message, as a fork the CLI makes on its first message
-    /// (`--fork-session --resume-session-at` the message before it, as the extension does).
     package func fork(message id: String?, text: String) async throws -> ForkStart {
         guard let source else { return .fresh }
         let (found, target) = try await find(id, text, in: source)
@@ -1051,17 +897,12 @@ package final class ClaudeBackend: ChatBackend {
         return .pending(ForkPoint(from: source, at: at, history: history))
     }
 
-    /// The page through a message, and its place in it. By its id, in whichever page holds it; an
-    /// id the file doesn't hold (a row from before an earlier rollback, a message the CLI never
-    /// wrote) reads nothing, and the message is looked for by its text along the current history.
     private func find(_ id: String?, _ text: String, in source: String) async throws -> (page: ClaudeHistory.Page, at: Int) {
         var found = await page(source, before: id)
         if id != nil, found.messages.isEmpty { found = await page(source) }
         return (found, try Self.message(id, text, in: found.messages))
     }
 
-    /// A message by its id, else by its text where only one message has it: of two "yes", the
-    /// text can't say which was meant.
     package static func message(_ id: String?, _ text: String, in messages: [JSONValue]) throws -> Int {
         if let id, let found = messages.lastIndex(where: { $0["uuid"]?.string == id }) { return found }
         guard !text.isEmpty else { throw ForkError.notFound }
@@ -1071,8 +912,6 @@ package final class ClaudeBackend: ChatBackend {
         return match
     }
 
-    /// `sent` is a message whose row reads `text`: the same, or that with Kore's notes of its
-    /// attached files after it (`Attachments.claudeContent`).
     private static func sent(_ sent: String, as text: String) -> Bool {
         guard sent != text else { return true }
         guard sent.hasPrefix(text + "\n\n") else { return false }
@@ -1080,10 +919,7 @@ package final class ClaudeBackend: ChatBackend {
         return notes.hasPrefix("@") || Attachments.isFileNote(String(notes))
     }
 
-    /// Cut back in place: the CLI starts again at the message before (`--resume-session-at`,
-    /// no `--fork-session`), so the same session goes on from there.
     package func rollback(message id: String?, text: String) async throws -> (events: [ChatEvent], more: Bool) {
-        // One at a time (two devices at once): `rollbackAt` and the history adopted stay one cut's.
         let left = try await rollbacks.run { [self] in try await cutBack(message: id, text: text) }
         if let session = sessionId {
             if let id { FileHistory.of(session).cut(message: id) } else { FileHistory.of(session).forgetCut() }
@@ -1094,13 +930,10 @@ package final class ClaudeBackend: ChatBackend {
     package func restorePlan() async -> FileRestorePlan? { await TurnFiles.plan(session: sessionId, folder: options.folder) }
     package func restoreFiles() async -> FileRestorePlan? { await TurnFiles.restore(session: sessionId, folder: options.folder) }
 
-    /// Rollbacks in the order asked (`rollback`).
     private let rollbacks = OneAtATime()
 
     private func cutBack(message id: String?, text: String) async throws -> (events: [ChatEvent], more: Bool) {
-        // A CLI still starting would come up holding the whole history: its launch (and the
-        // history it shows) ends first, and the relaunch below starts it again from the cut. One
-        // not running takes the cut with its next launch.
+        // A CLI still starting would come up holding the whole history: let its launch end before cutting.
         if let starting { _ = try? await starting.value }
         guard let sessionId else { throw ForkError.notSaved }
         let (found, target) = try await find(id, text, in: sessionId)
@@ -1111,9 +944,6 @@ package final class ClaudeBackend: ChatBackend {
         rollbackAt = at
         RollbackPoints.set(at, for: sessionId)
         replayPending = false
-        // What the cut turns started and still runs (a background shell, a monitor) ends before
-        // the CLI starts again at the cut: it would go on into a history that no longer has it,
-        // as Codex's revert ends its terminals first. Its whole process tree, waited for.
         await end(reason: "rollback", wholeTree: true)
         if remoteWanted { Task { try? await start() } }
         let replayed = await ClaudeTranslator.replayed(Array(messages[...before]), folder: options.folder, sessionId: sessionId)
@@ -1122,8 +952,6 @@ package final class ClaudeBackend: ChatBackend {
         return (replayed.events, found.earlier != nil)
     }
 
-    /// Through the last message of the current history (`--resume-session-at` takes an
-    /// assistant's uuid as well as a user's).
     package func forkAtEnd() async throws -> ForkStart {
         guard let source else { return .fresh }
         let found = await page(source)
@@ -1140,8 +968,6 @@ package final class ClaudeBackend: ChatBackend {
         return await earlierMessages(before: from, in: source)
     }
 
-    /// Only a session of its own: its file holds the message's id once the CLI has written it.
-    /// `earlier` is the entry before the message, as for any page that ends at a message.
     package func unloadPoint(message id: String?, text: String) async -> UnloadPoint? {
         guard let id, let sessionId, options.hiddenRows.isEmpty else { return nil }
         let found = await page(sessionId, before: id, userTurns: 1)
@@ -1154,7 +980,6 @@ package final class ClaudeBackend: ChatBackend {
     private func earlierMessages(before from: String, in source: String) async -> [EarlierMessage] {
         let reader = reader(source)
         let said = await Task.detached(priority: .userInitiated) { reader.prompts(before: from) }.value
-        // Back to the turn each is in: one sent during a turn comes in with that turn's start.
         var turns = 0
         var messages: [EarlierMessage] = []
         for message in said.reversed() {
@@ -1165,7 +990,6 @@ package final class ClaudeBackend: ChatBackend {
         return messages.reversed()
     }
 
-    /// A page read as `earlier(turns:)` reads it, nothing adopted or moved.
     package func history(before cursor: String?, turns: Int) async -> HistoryPage? {
         guard let from = cursor ?? earlierFrom, let source else { return nil }
         let older = await page(source, before: from, userTurns: turns)
@@ -1177,16 +1001,11 @@ package final class ClaudeBackend: ChatBackend {
         guard let from = earlierFrom, let source else { return nil }
         let older = await page(source, before: from, userTurns: turns)
         earlierFrom = older.earlier
-        // An older page is history only: it starts from no mode and leaves the live one alone.
         let replayed = await ClaudeTranslator.replayed(older.messages, folder: options.folder, sessionId: source)
         translator.adopt(replayed.carried, history: true)
         return (replayed.events, older.earlier != nil)
     }
 
-    // MARK: - Context
-
-    /// `/compact` as the CLI's own command (as Claude's VS Code extension sends it): no user
-    /// message in the transcript; "compacting", then the boundary, come from the CLI.
     package func compact(instructions: String) async throws {
         try await start()
         guard let session else { return }
@@ -1199,19 +1018,12 @@ package final class ClaudeBackend: ChatBackend {
         }
     }
 
-    // MARK: - Actions
-
     package func send(_ text: String, files: [Attachments.File], queued: String?, id: String?) async throws -> Bool {
         try await start()
         guard let session else { return false }
-        // A new message: a "Claude stopped" card goes, and an expired pass leaves the hook.
         if let card = stops.dismiss() { yield(.approvalWithdrawn(card)) }
         await syncAskHook(options.mode)
         if text.trimmingCharacters(in: .whitespaces) == "/compact" { translator.compactRequested = true }
-        // A message sent while a turn runs: stamped with Kore's id, so its echo (mid-turn, at the
-        // next tool boundary) or its `command_lifecycle` start (as the next turn) says where it went.
-        // Any other goes with its row's id, which the CLI keeps as its uuid: a fork or a rollback
-        // finds it by that.
         let midTurn = queued != nil && translator.turn != nil
         let uuid = midTurn ? queued : translator.ownSend(id ?? UUID().uuidString.lowercased())
         if let queued, midTurn {
@@ -1221,13 +1033,9 @@ package final class ClaudeBackend: ChatBackend {
         } else {
             translator.openTurn(.user)
         }
-        // The turn's message, where a rollback to it finds the turn's files (`FileHistory`).
         if !midTurn, let uuid { translator.files.mark(message: uuid) }
         flush()
-        // Snapshot before the CLI can edit anything.
         await translator.files.ready()
-        // Kore's note goes as a text block before the user's: Kore reads a message's last text
-        // block as what the user said (`ClaudeTranslator.sentText`).
         let note = turnNote.map(Self.noteBlock)
         turnNote = nil
         do {
@@ -1236,7 +1044,6 @@ package final class ClaudeBackend: ChatBackend {
             } else if files.isEmpty {
                 try await session.send(text, uuid: uuid)
             } else {
-                // Reading and encoding files can take a moment; keep it off the main actor.
                 let folder = options.folder
                 let content = await Task.detached {
                     Attachments.claudeContent(text: text, files: files, folder: folder, media: await AttachedMedia.read(files))
@@ -1252,14 +1059,11 @@ package final class ClaudeBackend: ChatBackend {
             flush()
             throw error
         }
-        // A fork's session exists from its first message: give it its "(fork)" title.
         if let title = options.forkTitle, !forkNamed {
             forkNamed = true
             translator.askedTitles.append(title)
             try? await session.rename(title)
         }
-        // Headless sessions don't name themselves; ask, as the VS Code extension does. Not
-        // awaited: the next message (sent mid-turn) shouldn't wait on it.
         if !titled && !text.isEmpty && !text.hasPrefix("/") {
             titled = true
             Task { if let title = try? await session.generateTitle(from: text) { yield(.titleChanged(title)) } }
@@ -1267,18 +1071,14 @@ package final class ClaudeBackend: ChatBackend {
         return true
     }
 
-    /// Arsenal's change, for the next message (`send`).
     private var turnNote: String?
 
-    /// Kore's note as the text block before the user's, ending in a blank line: text blocks read as
-    /// one text run together, and the note mustn't run into what the user typed.
     package static func noteBlock(_ note: String) -> JSONValue {
         .object(["type": "text", "text": .string(note.hasSuffix("\n") ? note : note + "\n\n")])
     }
 
     package func noteNextTurn(_ note: String) { turnNote = note }
 
-    /// Also drops messages queued behind the turn (Stop gives their text back to the composer).
     package func interrupt() async {
         translator.interruptRequested()
         try? await session?.interrupt(cancelQueued: !translator.pendingQueued.isEmpty)
@@ -1295,36 +1095,27 @@ package final class ClaudeBackend: ChatBackend {
         try? await session.respond(to: request, Self.decision(decision, for: request, in: options.folder))
     }
 
-    /// What an answer tells the CLI. Always allow hands the CLI its rule, which the CLI keeps in
-    /// the project's `.claude/settings.local.json` (its folder: the box's on a box chat).
     package static func decision(_ decision: Decision, for request: PermissionRequest, in folder: URL) -> PermissionDecision {
         switch decision {
         case .allow: .allow
-        // A person-only ask keeps the kind its card showed (`ClaudeTranslator.alwaysRule`), and so
-        // does one Auto's rails stopped while planning (`PlanAllowRails`).
         case .allowAlways where request.personOnly || railed(request, in: folder):
             ClaudeTranslator.alwaysRule(request, in: folder).map { .allowRule($0) } ?? .allow
         case .allowAlways: .allowAlways
         case .deny: .deny(message: ClaudeTranslator.deniedCall)
-        // Several picked go as one line, as Claude Code's own picker sends them.
         case .answers(let answers): .answers(answers.mapValues { $0.joined(separator: ", ") })
         case .approvePlan(let autoAcceptEdits): autoAcceptEdits ? .allowSettingMode("acceptEdits") : .allow
         case .keepPlanning: .deny(message: "The user wants to keep planning. Ask what to change.")
         }
     }
 
-    /// A Bash call Auto's rails stop (`PlanAllowRails.railed`).
     static func railed(_ request: PermissionRequest, in folder: URL) -> Bool {
         guard request.toolName == "Bash", let command = request.input["command"]?.string else { return false }
         return PlanAllowRails.railed(command, cwd: folder.path)
     }
 
     package func setMode(_ id: String) async throws {
-        // As root the CLI launched with no bypass flag and won't take it: Full access isn't offered.
         if id == ClaudeModes.fullAccess, options.bypassRefusedAsRoot { throw FullAccessRefused(description: Self.fullAccessAsRoot) }
         options.mode = id
-        // One still starting comes up in the mode it was started in: this waits for it, then
-        // switches it in place (every launch can go into Full access, mid-turn too).
         if id == ClaudeModes.fullAccess, let starting { _ = try? await starting.value }
         guard let session, let mode = ClaudeSession.PermissionMode(rawValue: id) else { return }
         translator.requestMode(id)
@@ -1338,8 +1129,6 @@ package final class ClaudeBackend: ChatBackend {
         await syncAskHook(id)
     }
 
-    /// Why Full access isn't there: Kore runs as root (a box's kore-host can), and Claude refuses
-    /// bypassPermissions as root.
     package nonisolated static let fullAccessAsRoot = "Full access isn't available here: Claude refuses it when running as root."
 
     package struct FullAccessRefused: Error, CustomStringConvertible {
@@ -1347,25 +1136,24 @@ package final class ClaudeBackend: ChatBackend {
         package init(description: String) { self.description = description }
     }
 
-    /// What a launch adds for its folder's trust: restricted, the user's settings only.
-    package static func trustArguments(restricted: Bool) -> [String] { restricted ? ["--setting-sources", "user"] : [] }
+    static func trustArguments(restricted: Bool) -> [String] { restricted ? ["--setting-sources", "user"] : [] }
 
-    /// The hook a chat in `mode` runs: Kore's, in Auto with a Run once pass open, or in any mode
-    /// for a helper's deletes (`guardFiles`); none otherwise (a hook process runs for each Bash call).
-    package static func askHook(for mode: String, pass: KoreAskList.Pass?, guardFiles: Bool = false) -> String? {
+    package static func askHook(for mode: String, pass: KoreAskList.Pass?, guardFiles: Bool = false, agentRules: String? = nil) -> String? {
         guard let askHook else { return nil }
         let once = mode == "auto" ? pass : nil
-        guard once != nil || guardFiles else { return nil }
+        guard once != nil || guardFiles || agentRules != nil else { return nil }
         return askHook + (guardFiles ? " " + HelperFileGuard.flag : "") + (once.map { " --once " + $0.argument } ?? "")
+            + (agentRules.map { " \(AgentRules.flag) " + AgentRules.argument($0) } ?? "")
     }
 
-    /// The hook in this process's flag settings.
+    private var agentRulesFolder: String? { AgentRules.has(folder: options.folder.path) ? options.folder.path : nil }
+
+    package func agentRulesChanged() async { await syncAskHook(options.mode) }
+
     private var hookOn: String?
 
-    /// Kore's hook as the mode and the pass are: on in Auto while a pass is open, off once it's
-    /// spent, expired, or the mode changes (the user's pick, or the CLI's own switch).
     private func syncAskHook(_ mode: String) async {
-        let want = Self.askHook(for: mode, pass: stops.openPass, guardFiles: options.guardFiles)
+        let want = Self.askHook(for: mode, pass: stops.openPass, guardFiles: options.guardFiles, agentRules: agentRulesFolder)
         guard want != hookOn, let session else { return }
         let was = hookOn
         hookOn = want
@@ -1377,17 +1165,14 @@ package final class ClaudeBackend: ChatBackend {
     package func setModel(_ id: String) async throws {
         options.model = id
         try await session?.setModel(id)
-        // The new model's window at once, not after the next turn.
         refreshContext()
     }
 
     package func setEffort(_ level: String) async {
-        // Kept for a launch again: a relaunch (an account change, a retry) starts on it.
         options.effort = level
         try? await session?.setEffort(level)
     }
 
-    /// Kept for a launch again. The CLI says whether it took with the next turn's result.
     package func setFastMode(_ on: Bool) async throws {
         guard let session else { throw ClaudeSession.Failure.notRunning }
         try await session.setFastMode(on)
@@ -1413,7 +1198,6 @@ package final class ClaudeBackend: ChatBackend {
     }
 
     package func rename(_ title: String) async throws {
-        // A fork not sent yet has no session to rename: it takes the name with its first message.
         if options.forkTitle != nil, !forkNamed {
             options.forkTitle = title
             titled = true
@@ -1429,8 +1213,6 @@ package final class ClaudeBackend: ChatBackend {
         guard let task = translator.taskId(forAgent: id) else { return }
         try? await session?.stopTask(task)
     }
-
-    // MARK: - Commands
 
     package func stopCommand(_ id: String) async throws {
         guard let session else { throw ClaudeSession.Failure.notRunning }
@@ -1448,7 +1230,6 @@ package final class ClaudeBackend: ChatBackend {
     package func backgroundCommand(_ id: String) async throws {
         guard let session else { throw ClaudeSession.Failure.notRunning }
         guard let call = translator.commands.toolId(of: id) else { return }
-        // False: it ended, or was moved, meanwhile; its own events say which.
         _ = try await session.backgroundTask(toolUseId: call)
     }
 
@@ -1458,8 +1239,6 @@ package final class ClaudeBackend: ChatBackend {
 
     package var observedAgents: Set<String> { observed }
 
-    /// Coalesced across rapid switches; cancellation of an obsolete chat task never skips
-    /// waiting for its old child, and external file observers keep their actual lifecycle.
     package func relaunchAfterAccountChange() async -> Bool {
         if let accountClosing { return await accountClosing.value }
         let task = Task { await stopForAccountChange() }
@@ -1509,7 +1288,6 @@ package final class ClaudeBackend: ChatBackend {
 
     package func relaunch(reason: String) async {
         await end(reason: reason)
-        // A chat that's remotely controlled comes back at once, for its remote side.
         if remoteWanted { Task { try? await start() } }
     }
 
@@ -1519,28 +1297,19 @@ package final class ClaudeBackend: ChatBackend {
         return true
     }
 
-    /// The process ends, saying nothing to the chat: the next `start()` launches it again.
-    /// `wholeTree`: what it started in groups of its own (background shells, monitors) ends
-    /// before this returns, not seconds after its exit.
     private func end(reason: String, wholeTree: Bool = false) async {
         guard let session else { return }
         log.relaunch("claude", chat: sessionId, reason: reason)
-        // Its shells, and the agents it ran, end with its process.
         translator.relaunched()
         flush()
-        // Its exit isn't the chat's news: the pump goes first.
         pump?.cancel()
         pump = nil
         self.session = nil
-        // Killed at 5 s if it hasn't ended by then (`StdioProcess.waitForExit`).
         if wholeTree { _ = await session.close(waiting: .seconds(6)) } else { await session.close(awaitingExit: .seconds(2)) }
         await endOwnAgents()
         logExit(session)
     }
 
-    /// The CLI's process is gone: the agents it ran end. Each one's tail reads what it wrote
-    /// last, then stops, as for any finished agent; what those lines started ends too. Another
-    /// client's agents, and theirs, go on.
     private func endOwnAgents() async {
         let owned = tails.filter { !observed.contains($0.key) }
         translator.cliExited(observed: observed)

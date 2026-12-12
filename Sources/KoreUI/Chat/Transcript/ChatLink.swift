@@ -2,16 +2,11 @@ import AppKit
 import KoreCore
 import LinkProtocol
 
-/// What a link names, read as a path where it can be: a file that's there (at the line the
-/// link names, `path:42`, `#L42`), a folder, or anything else (`system`: the web, mail, another
-/// scheme, a path that isn't there). A plain or relative path is `folder`'s. Where each goes is
-/// `SafeOpen`'s.
 enum ChatLink: Equatable {
     case file(URL, line: Int?)
     case folder(URL)
     case system(URL)
 
-    /// Schemes that are never a path, however their text reads.
     private static let web: Set<String> = ["http", "https", "mailto"]
 
     init(_ url: URL, folder: URL?) {
@@ -26,7 +21,6 @@ enum ChatLink: Equatable {
             self = .system(url)
             return
         default:
-            // `notes.md:12` reads as a scheme (`notes.md`) to URL: the whole text is the path.
             let text = url.absoluteString.removingPercentEncoding ?? url.absoluteString
             let parts = text.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
             path = String(parts[0])
@@ -35,7 +29,6 @@ enum ChatLink: Equatable {
         self = Self.existing(path, line: line, folder: folder) ?? .system(url)
     }
 
-    /// The path as it stands, else without a `:line` or `:line:column` at its end.
     private static func existing(_ path: String, line: Int?, folder: URL?) -> ChatLink? {
         guard !path.isEmpty else { return nil }
         if let found = find(path, folder: folder) { return found.directory ? .folder(found.url) : .file(found.url, line: line) }
@@ -59,7 +52,6 @@ enum ChatLink: Equatable {
         return (resolved, directory.boolValue)
     }
 
-    /// `a.swift:42` → (`a.swift`, 42); `a.swift:42:7` → (`a.swift`, 42).
     static func trailingLine(_ path: String) -> (String, Int)? {
         var rest = Substring(path)
         var numbers: [Int] = []
@@ -71,7 +63,6 @@ enum ChatLink: Equatable {
         return (String(rest), first)
     }
 
-    /// `L42`, `L42-L50`, `L42C3`: line 42. Any other fragment names no line.
     static func line(fragment: String?) -> Int? {
         guard let fragment, fragment.first == "L" || fragment.first == "l" else { return nil }
         let digits = fragment.dropFirst().prefix { $0.isASCII && $0.isNumber }
@@ -80,10 +71,7 @@ enum ChatLink: Equatable {
 }
 
 extension Workspace {
-    /// Opens a link clicked in one of this window's chats, as `SafeOpen` says.
     func openLink(_ url: URL, from chatFolder: URL?) {
-        // A box's paths are on the box: a file there opens in its tab, read over the link; a web
-        // link opens here; another scheme asks first, as on the Mac; nothing else does.
         if let box {
             if SafeOpen.web.contains(url.scheme?.lowercased() ?? "") {
                 StoryHost.open(url)
@@ -100,8 +88,6 @@ extension Workspace {
         follow(url, base: chatFolder ?? folder, source: .chat)
     }
 
-    /// A link's box file and line: a stand-in under the window's folder (a change's path), a
-    /// box path in its folder, or a path relative to it; a `:line` or `#L` names the line.
     static func boxFile(_ url: URL, box: BoxBinding) -> (String, Int?)? {
         let scheme = url.scheme?.lowercased()
         var text: String

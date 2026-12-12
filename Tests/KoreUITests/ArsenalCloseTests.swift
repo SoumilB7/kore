@@ -5,8 +5,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// `chat.close` (the owner, 2026-11-17): a chat closes as its tab's close closes it, and only when
-/// nothing in it would be lost; each hold is refused, never asked.
 @MainActor
 @Suite("Arsenal close", .serialized)
 struct ArsenalCloseTests {
@@ -42,7 +40,6 @@ struct ArsenalCloseTests {
             hold[keyPath: flag] = true
             #expect(hold.refusal?.contains(says) == true, "\(says)")
         }
-        // The first says why: a running turn before a draft.
         var both = ArsenalCloseHold()
         both.turn = true
         both.draft = true

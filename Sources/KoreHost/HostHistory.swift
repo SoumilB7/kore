@@ -3,16 +3,11 @@ import KoreCore
 import LinkProtocol
 import src
 
-/// The box's own titles and archive for its CLIs' past sessions that aren't box chats (1.9):
-/// `history.json` in the box's state (0600). The CLIs' own lists aren't touched.
 struct HostHistoryKept: Codable, Sendable, Equatable {
     var titles: [String: String] = [:]
     var archived: Set<String> = []
 }
 
-/// Link 1.9: a folder's history on the box, as a Mac window's History shows a folder's: the
-/// chats open and closed there, and the past sessions each CLI on the box keeps for that folder. Opened,
-/// renamed and archived from any client.
 extension HostDaemon {
     private var historyURL: URL { paths.state.appendingPathComponent("history.json") }
 
@@ -31,16 +26,10 @@ extension HostDaemon {
         }
     }
 
-    /// The box chat that is, or holds, `id`: by its own id, or by its CLI's session.
     func boxChat(_ id: String) -> HostChat? {
         chats.first { $0.id == id || $0.record.session == id } ?? closedChats.first { $0.id == id || $0.record.session == id }
     }
 
-    /// A folder's history, newest first, as a Mac window's History lists its folder's: its open
-    /// chats (`open`), its closed ones, and its CLIs' past sessions that aren't a box chat's;
-    /// archived ones only when `archived` (an open chat never is: archiving closes it). An open
-    /// chat is as recent as its session's last write, else its last use. Codex lists through its
-    /// app-server, so a list may take a moment; nothing runs until a client asks.
     func history(windowId: String, query: String?, archived: Bool) async -> [HistorySession] {
         guard let folder = folder(windowId: windowId) else { return [] }
         let words = query?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
@@ -71,7 +60,6 @@ extension HostDaemon {
                         archived: isArchived, open: false))
             }
         }
-        // Still open now (none closed while the CLIs listed).
         for hc in open where chats.contains(where: { $0 === hc }) {
             let at = hc.record.session.flatMap { updated[$0] } ?? hc.lastUsed
             out.append(
@@ -80,9 +68,6 @@ extension HostDaemon {
         return out.sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    /// `history.open`, `history.rename`, `history.archive`: a closed box chat, or a past session of
-    /// the folder's CLIs. The result of an open names the chat (`chatId`, `windowId`). A phone's
-    /// open, or a grant's without full control, starts no freer than Auto (T3).
     func historyOp(
         _ kind: ControlKind, _ args: ControlArgs, id: String, phone: Bool = false, full: Bool = true,
         reply: @escaping @MainActor (LinkMessage.Result) -> Void
@@ -90,10 +75,10 @@ extension HostDaemon {
         func fail(_ code: ResultCode, _ message: String) -> LinkMessage.Result { .init(id: id, ok: false, code: code, message: message) }
         guard let session = args.sessionId else { return fail(.invalid, "Name the chat.") }
         let hc = boxChat(session)
-        switch kind {
+        guard case .history(let op) = kind.route else { return fail(.invalid, LinkPolicy.notTaken) }
+        switch op {
         case .historyOpen:
-            // A ceiling with it only ever lowers one.
-            let cap = phone || !full ? LinkPolicy.raiseCap.rawValue : nil
+            let cap = !phone && !full ? LinkPolicy.raiseCap.rawValue : nil
             let ceiling = [args.settings?.modeCeiling, cap].compactMap { $0 }.min()
             func answer(_ outcome: Result<(HostChat, OpenOutcome), OpenRefusal>) -> LinkMessage.Result {
                 switch outcome {
@@ -107,8 +92,6 @@ extension HostDaemon {
             }
             guard let folder else { return fail(.goneWindow, "Name the folder it's in.") }
             Task {
-                // A past session of the folder's CLI: a box chat resuming it, made once the list
-                // says it's there, by what the box holds then (`commitOpen`).
                 guard let (provider, listed) = await pastSession(session, named: args.provider, folder: folder) else {
                     return reply(fail(.goneSession, "That chat isn't in this folder's history."))
                 }
@@ -129,7 +112,6 @@ extension HostDaemon {
         case .historyArchive:
             let on = args.on ?? true
             if let hc {
-                // An open chat archived closes, as a Mac window's tab does.
                 if on, chats.contains(where: { $0 === hc }) { close(hc) }
                 hc.setArchived(on)
             } else if on {
@@ -138,26 +120,14 @@ extension HostDaemon {
                 kept.archived.remove(session)
             }
             return .init(id: id, ok: true)
-        default:
-            return fail(.invalid, LinkPolicy.notTaken)
         }
     }
 
-    /// Whether a past chat is archived now: a box chat's record, or the box's own list for a CLI's
-    /// session.
     func pastArchived(_ session: String) -> Bool {
         if let hc = boxChat(session) { return hc.record.archived == true }
         return kept.archived.contains(session)
     }
 
-    /// One open of a past chat for every caller (a viewer's History, a phone's, a box chat's
-    /// agent), done at one moment on the main actor after any wait (CX2-1, CX2-3): the chat open
-    /// on its session already (`alreadyOpen`, nothing applied to it), its kept box chat back
-    /// (`reopened`), or its CLI's session resumed in a new one (`created`); never a second chat on
-    /// one session, nor one that runs on another device now. `terms` judges the caller then, by the
-    /// chat as it is then, and gives what it starts with (nil: as kept), written with its record in
-    /// the one write that opens it, before it shows or starts (RB1-16). `ceiling` only lowers.
-    /// `unarchives`: a viewer's open puts an archived chat back; an agent's is refused.
     func commitOpen(
         _ session: String, provider: String?, folder: String?, title: String?, ceiling: Int?, unarchives: Bool,
         terms: (ChatRecord?) -> Result<OpenTerms?, OpenRefusal>
@@ -179,7 +149,6 @@ extension HostDaemon {
             hc.reshape { record in
                 given?.apply(to: &record)
                 if let ceiling { Self.lower(&record, to: ceiling, provider: cli) }
-                // Opened, it's no longer archived.
                 record.archived = nil
             }
             guard let open = reopen(hc.id) else { return .failure(OpenRefusal(.goneSession, .noChat, "That chat isn't kept any more.")) }
@@ -208,8 +177,6 @@ extension HostDaemon {
         return .success((made, .created))
     }
 
-    /// A ceiling an open came with: it only ever lowers the chat's, and puts its mode under it (no
-    /// higher than Auto where Auto fits).
     static func lower(_ record: inout ChatRecord, to ceiling: Int, provider: ProviderDescriptor) {
         let level = min(record.modeCeiling ?? .max, ceiling)
         record.modeCeiling = level
@@ -217,11 +184,6 @@ extension HostDaemon {
         record.mode = provider.held(LinkPolicy.cappedMode(mode, provider: provider.id), under: level)
     }
 
-    /// A chat resuming a session the box never logged: its newest page read in without a CLI
-    /// (`HostChat.readIn`), so it opens with its history rather than empty until a send. Once
-    /// per chat at a time; a chat with a log, a fork, or one moved away is left as it is. One that
-    /// gave nothing waits `pastRetry`. Codex's reader starts a process, so a watch-only client
-    /// (`watch`) never starts it; Claude's only reads a file.
     func readInPast(_ hc: HostChat, watch: Bool = false) {
         guard let session = hc.record.session, hc.ownedHere, hc.neverLogged, !watch || hc.record.provider == "claude" else { return }
         if let failed = pastFailed[hc.id], now().timeIntervalSince(failed) < pastRetry { return }
@@ -244,8 +206,6 @@ extension HostDaemon {
         }
     }
 
-    /// The CLI that lists a past session for the folder, and the session as listed: the CLI
-    /// named, else each in turn (Claude's list is a file read; Codex is asked only after).
     func pastSession(_ session: String, named: String?, folder: String) async -> (String, SessionSummary)? {
         let url = URL(fileURLWithPath: folder)
         let list = pastSessions

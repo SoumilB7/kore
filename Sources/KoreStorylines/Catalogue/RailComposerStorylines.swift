@@ -1,8 +1,6 @@
 import AppKit
 import KoreUI
 
-/// The message rail stays where it is as the composer grows and shrinks: a file attached and
-/// taken off, then a draft of many lines and cleared.
 final class RailStaysAsComposerGrows: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript { CLIScript(turns: (1...4).map { CLIScript.reply("Answer \($0)") }) }
@@ -45,7 +43,6 @@ final class RailStaysAsComposerGrows: ChatStoryline {
     }
 }
 
-/// A value a storyline's steps keep between them.
 final class Remembered<Value>: @unchecked Sendable {
     var value: Value?
 }

@@ -8,13 +8,9 @@ import Testing
 @testable import KoreCore
 @testable import src
 
-/// Always allow in a box chat driven by a Mac with full control: the card keeps its button, the
-/// answer reaches the box's chat as `.allowAlways`, and the box's CLI keeps the rule there (a CLI
-/// ask's Always allow; a "Claude stopped" card's is `AutoStopTests`).
 @Suite("box always allow", .serialized)
 @MainActor
 struct BoxAlwaysAllowTests {
-    /// A Mac chat on the rig's box with one message sent, so the box has its chat and CLI.
     func started(_ rig: BoxRig, provider: ProviderDescriptor = .claude) async throws -> (Chat, HostConnection, HostChat) {
         let connection = rig.connection()
         connection.retain()
@@ -35,7 +31,6 @@ struct BoxAlwaysAllowTests {
         defer { connection.release() }
         #expect(connection.caps.contains(LinkPolicy.alwaysAllowCap))
 
-        // The CLI's ask, as the box's chat shows it.
         let command = "sudo apt install jq"
         let request = PermissionRequest(
             id: "r1",
@@ -47,7 +42,6 @@ struct BoxAlwaysAllowTests {
             ])
         var card = Approval(id: "ap1", title: "Run apt", detail: nil, body: command, canAlwaysAllow: true, questions: [])
         card.alwaysRule = "sudo apt install *"
-        // The box's CLI keeps what an answer tells it, in its folder (the box chat's), as claude does.
         let box = try #require(hc.chat).folder
         rig.cli.answered = { _, decision in
             let told = ClaudeBackend.decision(decision, for: request, in: box).payload(for: request)
@@ -58,7 +52,6 @@ struct BoxAlwaysAllowTests {
         }
         rig.cli.sink.yield(.approvalRequested(card))
 
-        // This Mac's card is a Mac chat's: the button, its rule, its tooltip.
         #expect(await until { chat.approvals.pending.first?.id == "ap1" })
         let shown = try #require(chat.approvals.pending.first)
         #expect(shown.canAlwaysAllow && shown.alwaysAllowNote == nil && shown.alwaysHelp == "Always allow `sudo apt install …`")
@@ -108,7 +101,6 @@ struct BoxAlwaysAllowTests {
         rig.cli.sink.yield(.approvalRequested(card))
         #expect(await until { chat.approvals.pending.first?.id == "ap3" })
         chat.answer(try #require(chat.approvals.pending.first), .allowAlways)
-        // Refused: the card comes back with the box's words, and the CLI heard nothing.
         #expect(await until { chat.transcriptView.entries.contains { $0.text.contains(LinkPolicy.boxCriticalAlwaysLine) } })
         #expect(await until { chat.approvals.pending.first?.id == "ap3" })
         #expect(rig.cli.answers.isEmpty)
@@ -116,7 +108,6 @@ struct BoxAlwaysAllowTests {
     }
 
     @Test func anOldBoxOrAnActGrantKeepsItOff() async throws {
-        // An act grant: no full control, so no Always allow here.
         let rig = try BoxRig(control: .act)
         defer { rig.finish() }
         let connection = rig.connection()
@@ -126,7 +117,6 @@ struct BoxAlwaysAllowTests {
         let act = LinkChatBackend(connection: connection, provider: .claude, folder: rig.folder.path, chatId: nil)
         #expect(act.alwaysRefused == LinkPolicy.boxAlwaysAllowFull)
 
-        // A full grant on a kore-host from before `alwaysAllow`: stripped, and says why.
         let (client, host) = FakeHost.pair()
         let old = HostConnection(alias: "old", cache: HostCache(alias: "old", root: rig.root.appendingPathComponent("old"))) { client }
         old.retain()
@@ -137,7 +127,6 @@ struct BoxAlwaysAllowTests {
         #expect(backend.alwaysRefused == LinkPolicy.boxAlwaysAllowOld)
     }
 
-    /// Adds `rules` to the project's local settings, as the CLI does for a `localSettings` update.
     static func keep(_ rules: [String], in folder: URL) {
         let file = folder.appendingPathComponent(".claude/settings.local.json")
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

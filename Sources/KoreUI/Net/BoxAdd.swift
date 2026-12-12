@@ -3,19 +3,9 @@ import HostClient
 import Observation
 import SwiftUI
 
-// Adding a box, wherever it's asked for: the Devices popup's "Add a box" and the Welcome
-// switcher's "+". One set of choices and one set of pieces, so the two never drift: the
-// kore-host boxes found on the tailnet (KoreNet on), Use SSH… (the alias field with the SSH
-// config's hosts, then the box's set-up line), and New box… (only while the latest release
-// carries `kore-host.sh`: never a dead line).
-
-/// What adding a box offers now.
 package struct BoxAddChoices: Equatable, Sendable {
-    /// Tailnet peers that run kore-host and aren't this Mac's yet (KoreNet on only).
     package var found: [ClaimPeer]
-    /// New box…: the release's install line, then `kore-host join` and its claim.
     package var newBox: Bool
-    /// Use SSH…: always (it works with KoreNet off, and pushes this Mac's own kore-host).
     package var ssh: Bool { true }
 
     package init(found: [ClaimPeer] = [], newBox: Bool = false) {
@@ -23,26 +13,18 @@ package struct BoxAddChoices: Equatable, Sendable {
         self.newBox = newBox
     }
 
-    /// `release`: the latest release has `kore-host.sh` (nil: not known yet, so not offered).
     package static func make(net: DevicesPicture.Net, found: [ClaimPeer], release: Bool?) -> BoxAddChoices {
         BoxAddChoices(found: net == .running ? found : [], newBox: release == true)
     }
 
-    /// Only Use SSH… to offer: the field opens at once.
     package var sshOnly: Bool { found.isEmpty && !newBox }
 }
 
-/// Whether the latest release carries `kore-host.sh` (New box…'s install line): asked once, when
-/// the add-box choices first open, and kept for the run. Offline, it isn't kept: the next opening
-/// asks again. Never on a timer.
 @MainActor @Observable
 package final class HostRelease {
     package static let shared = HostRelease()
 
-    /// Nil until GitHub has answered.
-    package private(set) var hasScript: Bool?
-    /// GitHub's answer for the latest release: its status and body; nil when it didn't answer
-    /// (storylines: never asked unless a storyline says what to answer).
+    private(set) var hasScript: Bool?
     @ObservationIgnored package var fetch: @Sendable () async -> (status: Int, data: Data)?
     @ObservationIgnored private var asking: Task<Void, Never>?
 
@@ -54,7 +36,6 @@ package final class HostRelease {
         self.fetch = fetch ?? { story ? nil : await Self.ask() }
     }
 
-    /// Asks once a run (a check under way is the one waited on).
     package func check() async {
         if hasScript != nil { return }
         if let asking { return await asking.value }
@@ -68,11 +49,9 @@ package final class HostRelease {
         asking = nil
     }
 
-    /// Forgets the answer (tests, storylines).
     package func forget() { hasScript = nil }
 
-    /// 200: whether its assets name `kore-host.sh`; 404 (no release yet): false; else unknown.
-    nonisolated package static func hasScript(status: Int, data: Data) -> Bool? {
+    nonisolated static func hasScript(status: Int, data: Data) -> Bool? {
         switch status {
         case 200:
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
@@ -91,12 +70,9 @@ package final class HostRelease {
     }
 }
 
-/// The box list as adding a box uses it (Kore: `BoxList`; storylines: a script): the SSH config's
-/// hosts, listing a box and asking it once, its one line and that line's action.
 @MainActor
 package protocol BoxAdding: AnyObject {
     func suggestions(_ typed: String) -> [String]
-    /// Listed from now on (its Devices row, its Welcome chip), then asked about once.
     func addBox(_ alias: String)
     func note(_ alias: String) -> BoxList.Note?
     func act(_ action: BoxFix, on alias: String) async
@@ -112,19 +88,14 @@ extension BoxList: BoxAdding {
     package func note(_ alias: String) -> Note? { box(alias)?.note }
 }
 
-/// The choices, as rows: the boxes found on the tailnet (probed as the rows show, at no other
-/// time), then Use SSH… and New box…. Picking a found box brings up its claim card.
 struct BoxAddChoicesList: View {
     let net: DevicesPicture.Net
     let useSSH: @MainActor () -> Void
     let newBox: @MainActor () -> Void
-    /// A box claimed: its key.
     let ready: @MainActor (String) -> Void
-    /// Its claim card came up.
     var asked: @MainActor () -> Void = {}
     @StateObject private var peers = Local<[ClaimPeer]>([])
     @StateObject private var refused = Local<[String: String]>([:])
-    /// While the tailnet is probed (once, as the rows show): one quiet line, so boxes don't just pop in.
     @StateObject private var looking = Local(false)
 
     var body: some View {
@@ -150,14 +121,10 @@ struct BoxAddChoicesList: View {
                 BoxAddRow(glyph: nil, title: "New box…", detail: nil, story: StoryID.Net.newBox, action: newBox)
             }
         }
-        // The rows move only when the choices change, never in an animation: the "Looking" line's
-        // spinner starts as the rows shift, and its endless turn must not take them along.
         .transaction { $0.animation = nil }
         .task(id: net == .running) {
             async let release: Void = HostRelease.shared.check()
             if net == .running {
-                // "Looking" only while nothing is known yet: a second look never blanks the rows,
-                // and the same boxes (in one order, however the probes answered) change nothing.
                 if peers.value.isEmpty { looking.value = true }
                 peers.value = (await Devices.shared.claims?.peers() ?? []).sorted { ($0.name, $0.id) < ($1.name, $1.id) }
                 looking.value = false
@@ -176,7 +143,6 @@ struct BoxAddChoicesList: View {
     }
 }
 
-/// One choice: its glyph column, title and quiet detail, lit under the pointer.
 struct BoxAddRow: View {
     let glyph: NetGlyph.Kind?
     let title: String
@@ -206,8 +172,6 @@ struct BoxAddRow: View {
     }
 }
 
-/// Use SSH…: the alias field, and up to five SSH config hosts that match what's typed (plain
-/// aliases, never a node's id). Return or a host adds it; Esc gives up.
 struct BoxAliasEntry: View {
     @Binding var text: String
     let story: StoryID
@@ -233,13 +197,8 @@ struct BoxAliasEntry: View {
     }
 }
 
-/// New box…'s body: the one line to run on the box, Copy, and the wait for it. Waiting opens the
-/// Add device window too, so its countdown is the same 10 minutes; a box that ran `kore-host join`
-/// brings up its claim card. KoreNet off: the line, and "KoreNet is off · Turn on" in the wait's
-/// place (a claim needs the tailnet).
 struct NewBoxBody: View {
     let ready: @MainActor (String) -> Void
-    /// The claim card came up.
     let asked: @MainActor () -> Void
     @StateObject private var copied = Local(false)
     @StateObject private var refusal = Local<String?>(nil)

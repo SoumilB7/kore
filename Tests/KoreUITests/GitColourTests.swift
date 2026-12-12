@@ -5,7 +5,6 @@ import Testing
 @testable import KoreCore
 @testable import KoreUI
 
-/// Porcelain states reach the existing semantic palette, including inherited folder states.
 @MainActor @Suite("Git colours")
 struct GitColourTests {
     private enum Hue { case green, blue, red }

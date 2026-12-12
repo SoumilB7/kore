@@ -5,7 +5,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// Running the box: paths, config, the unit, journal lines, `status`, and `attach`'s exit codes.
 @Suite("kore-host ops", .serialized)
 struct OpsTests {
     private static func scratch() throws -> URL {
@@ -13,8 +12,6 @@ struct OpsTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
     }
-
-    // MARK: Paths
 
     @Test func theRuntimeFolderFallsBackToRunUserAndSaysWhyWhenItCant() throws {
         let root = try Self.scratch()
@@ -42,8 +39,6 @@ struct OpsTests {
     }
 
     @Test(.enabled(if: binary != nil)) func installAndUninstallTouchOnlyTheOverriddenHome() throws {
-        // The real binary, a fake home, and systemctl/loginctl stand-ins first on PATH: nothing
-        // outside the scratch folder is written, and no real service manager is asked.
         let root = try Self.scratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let bin = root.appendingPathComponent("bin")
@@ -74,7 +69,6 @@ struct OpsTests {
     }
 
     @Test func theServicesFoldersStayOnTheCLIsPathAfterTheLoginShells() {
-        // A login profile that resets PATH keeps the unit's folders after its own.
         let service = HostService.searchPath.replacingOccurrences(of: "%h", with: "/home/u")
         let path = CLIExecutable.joined("/usr/local/bin:/usr/bin:/bin:/usr/games", service)
         #expect(path == "/usr/local/bin:/usr/bin:/bin:/usr/games:/home/u/.local/bin:/home/u/.npm-global/bin:/home/u/.bun/bin")
@@ -89,11 +83,8 @@ struct OpsTests {
         try HostPaths.privateFile(Data("two".utf8), to: file)
         #expect(try String(contentsOf: file, encoding: .utf8) == "two")
         #expect((try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int) == 0o600)
-        // No temp file is left beside it.
         #expect(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path) == ["meta.json"])
     }
-
-    // MARK: Config
 
     @Test func configPathsAreNormalisedAndRelativeOnesSkipped() throws {
         let root = try Self.scratch()
@@ -127,7 +118,6 @@ struct OpsTests {
         config.folders.append("/srv/other")
         #expect(throws: HostConfigError.self) { try config.save(file) }
         #expect(try Data(contentsOf: file) == typo)
-        // A good one is written 0600.
         try HostConfig(folders: ["/srv/app"]).save(file)
         #expect((try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int) == 0o600)
         #expect(HostConfig.load(file).folders == ["/srv/app"])
@@ -137,20 +127,16 @@ struct OpsTests {
         let rig = try HostRig()
         defer { rig.finish() }
         let home = NSHomeDirectory()
-        // `~` is this box's home: a folder there that exists is served by its absolute path.
         let added = rig.host.addFolder("~")
         #expect(added == URL(fileURLWithPath: home).standardizedFileURL.path)
         #expect(rig.host.addFolder("~/no-such-folder-\(UUID().uuidString)") == nil)
         #expect(rig.host.addFolder("relative") == nil)
-        // A served folder that goes away stays, said missing.
         try FileManager.default.removeItem(at: rig.folder)
         let listed = rig.host.folders.first { $0.path == rig.folder.path }
         #expect(listed?.missing == true)
         #expect(rig.host.folders.first { $0.path == added }?.missing == nil)
         #expect(rig.host.windows.count == 2)
     }
-
-    // MARK: The unit
 
     @Test func theUnitRunsTheRealPathQuotedWithTheCLIsOnPath() throws {
         let unit = try HostService.unit(executable: "/home/a b/50%$x/kore-host")
@@ -237,8 +223,6 @@ struct OpsTests {
         #expect(!FileManager.default.fileExists(atPath: paths.config.path))
     }
 
-    // MARK: launchd and on demand
-
     private static func paths(_ root: URL) -> HostPaths {
         HostPaths(environment: [
             "HOME": root.path, "XDG_STATE_HOME": root.appendingPathComponent("state").path,
@@ -253,7 +237,6 @@ struct OpsTests {
         #expect(HostService.kind(environment: [:]) { _ in HostRan(status: 127) } == .launchd)
         #else
         #expect(HostService.kind(environment: [:]) { _ in HostRan(status: 0) } == .systemd)
-        // systemctl there, but no user manager answers (a container): on demand.
         #expect(HostService.kind(environment: [:]) { _ in HostRan(status: 1, output: "Failed to connect to bus") } == .onDemand)
         #endif
     }
@@ -265,7 +248,6 @@ struct OpsTests {
         let ran = Lines()
         let lines = try HostService.install(.launchd, executable: "/Users/u/.local/bin/kore-host", home: home, user: "u", paths: paths) { args in
             ran.add(args.joined(separator: " "))
-            // No desktop session (an ssh login): the user's own domain.
             return HostRan(status: args.starts(with: ["launchctl", "print"]) ? 113 : 0)
         }
         let uid = getuid()
@@ -301,7 +283,6 @@ struct OpsTests {
         #expect(lines.first?.hasPrefix("launchd refused kore-host") == true)
         #expect(lines.contains("no service manager here: kore-host starts when Kore connects"))
         #expect(HostService.installed(paths) == .onDemand)
-        // Started now, detached, its lines in the state folder.
         let spawned = try #require(ran.all.last)
         #expect(spawned.hasPrefix("sh -c "))
         #expect(spawned.contains("nohup \"$0\" run"))
@@ -323,7 +304,6 @@ struct OpsTests {
         #expect(HostService.start(.onDemand, executable: "/opt/kore-host", home: home, paths: paths, run: record))
         #expect(HostService.start(nil, executable: "/opt/kore-host", home: home, paths: paths, run: record))
         #expect(ran.all == ["sh -c", "sh -c", "systemctl --user"])
-        // A systemd install over it forgets the on-demand kind.
         _ = try HostService.install(.systemd, executable: "/opt/kore-host", home: home, user: "u", paths: paths) { _ in HostRan(status: 0, output: "yes") }
         #expect(HostService.installed(paths) == nil)
     }
@@ -341,9 +321,7 @@ struct OpsTests {
             try? FileManager.default.removeItem(at: root)
         }
         #expect(try Self.run(["install-service"], env: env).0 == 0)
-        // Started detached: a busy Mac starts it later than the 5 s an attach waits.
         #expect(HostService.waitForDaemon(paths, seconds: 30))
-        // Stopped by hand: the next attach starts it again.
         let pid = try #require(Int32(String(contentsOf: paths.pid, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
         kill(pid, SIGTERM)
         for _ in 0..<50 where HostLock.held(paths.lock) { usleep(100_000) }
@@ -390,8 +368,6 @@ struct OpsTests {
         #expect(HostServices.machine == "a Linux machine")
         #endif
     }
-
-    // MARK: Journal and status
 
     @Test @MainActor func theJournalSaysStartConnectRefusalAndStopWithoutSecrets() async throws {
         let lines = Lines()
@@ -442,9 +418,6 @@ struct OpsTests {
         #expect(HostVersion.string.first?.isNumber == true)
     }
 
-    // MARK: attach
-
-    /// `kore-host`, built beside the test bundle (a test dependency).
     private static let binary: URL? = {
         let url = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appendingPathComponent("kore-host")
         return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
@@ -466,9 +439,6 @@ struct OpsTests {
         return (process.terminationStatus, String(decoding: said, as: UTF8.self))
     }
 
-    /// A SIGHUP (`kore-host net on|off`, a Mac's upgrade) while the daemon is still starting, its
-    /// pid already there: it doesn't end the daemon, and its config is read once start returns.
-    /// The start is held at that moment (FIFOs: no sleeps), the signal sent, the start let go.
     @Test(.enabled(if: binary != nil), .timeLimit(.minutes(1))) func aSighupWhileStartingIsAppliedOnceItsUp() throws {
         let root = try Self.scratch()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -491,13 +461,11 @@ struct OpsTests {
             if daemon.isRunning { daemon.terminate() }
             daemon.waitUntilExit()
         }
-        // Held in its start: its pid written, no socket yet.
         close(open(hold + ".reached", O_RDONLY))
         let pid = try #require(Int32(String(contentsOf: paths.pid, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
         #expect(pid == daemon.processIdentifier)
         #expect(!FileManager.default.fileExists(atPath: paths.socket.path))
         kill(pid, SIGHUP)
-        // Let go: the start finishes, then the reload it was sent runs.
         close(open(hold, O_WRONLY))
         close(open(reloaded, O_RDONLY))
         #expect(daemon.isRunning && kill(pid, 0) == 0)
@@ -524,7 +492,6 @@ struct OpsTests {
     }
 }
 
-/// Lines gathered from any thread.
 final class Lines: @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [String] = []

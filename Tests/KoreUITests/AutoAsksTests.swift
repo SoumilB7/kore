@@ -6,10 +6,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// "Auto asks" (the owner via Kore-main, 2026-11-19): what claude 2.1.318 and codex-cli 0.170.0 sent
-/// in the probes, as Kore's cards. A hook, safety-check or classifier ask is "Auto asks: …" with Run
-/// once, Deny and an exact Always allow (none where the CLI suppresses it); a call Auto refused
-/// outright is a card that says why and runs nothing; a person only runs either.
 @MainActor
 @Suite("Auto asks: cards")
 struct AutoAsksTests {
@@ -20,9 +16,7 @@ struct AutoAsksTests {
         return PermissionRequest(id: value["request_id"]?.string ?? "", value["request"] ?? .null)
     }
 
-    /// The hook probe's request (claude 2.1.318, Auto).
     static let hookAsk = #"{"type":"control_request","request_id":"r-hook","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"echo kore-hook-ask","description":"Print kore-hook-ask marker text"},"description":"Print kore-hook-ask marker text","tool_use_id":"toolu_1","decision_reason_type":"hook","decision_reason":"Kore probe hook: a person answers this one.","decision_reason_hook_event":"PreToolUse","decision_reason_hook_source":"settings"}}"#
-    /// The safety-check probe's request (claude 2.1.318, Edit automatically).
     static let safetyAsk = #"{"type":"control_request","request_id":"r-rm","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf /tmp/kc-probe-fopy/work","description":"Recursively delete the probe work directory"},"tool_use_id":"toolu_2","decision_reason_type":"safetyCheck","decision_reason":"Dangerous rm operation on working directory or its ancestor: /tmp/kc-probe-fopy/work","classifier_approvable":false,"suppress_always_allow_rule":true}}"#
     static let plainAsk = #"{"type":"control_request","request_id":"r-plain","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"touch kore-probe-a kore-probe-b"},"tool_use_id":"toolu_3","permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"touch kore-probe-a *"}],"behavior":"allow","destination":"localSettings"}]}}"#
 
@@ -37,12 +31,10 @@ struct AutoAsksTests {
         #expect(ask.title == "Auto asks: echo kore-hook-ask (Kore probe hook: a person answers this one.)")
         #expect(ask.autoStop && ask.canAlwaysAllow && ask.alwaysRule == "echo kore-hook-ask")
         #expect(ask.alwaysHelp == "Always allow `echo kore-hook-ask`")
-        // Always allow sends the kind's one rule to the project's local settings.
         let payload = PermissionDecision.allowRule("sudo apt install *").payload(for: try Self.request(Self.hookAsk))
         let rule = payload["updatedPermissions"]?.array?.first
         #expect(rule?["destination"]?.string == "localSettings" && rule?["behavior"]?.string == "allow" && rule?["type"]?.string == "addRules")
         #expect(rule?["rules"]?.array?.first?["toolName"]?.string == "Bash" && rule?["rules"]?.array?.first?["ruleContent"]?.string == "sudo apt install *")
-        // Run once persists nothing.
         #expect(PermissionDecision.allow.payload(for: try Self.request(Self.hookAsk))["updatedPermissions"] == nil)
     }
 
@@ -54,8 +46,6 @@ struct AutoAsksTests {
         #expect(plain.title == "Allow Bash?" && !plain.autoStop && plain.canAlwaysAllow)
     }
 
-    /// Since 0.3.7 a refusal mid-turn is no card: only a turn that ended on a refused command
-    /// (`ClaudeAutoStops`; the whole flow is `AutoStopTests`').
     @Test func onlyATurnEndingOnARefusedCommandIsACard() {
         let stops = ClaudeAutoStops()
         stops.called("t1", tool: "Bash", input: ["command": "rm -rf /tmp/kc-probe-xer1/work"])
@@ -70,8 +60,6 @@ struct AutoAsksTests {
         #expect(stops.dismiss() == "autostop-t3" && stops.dismiss() == nil)
     }
 
-    /// The luna probe's review, denied: its card, and the event Codex takes back for one retry
-    /// (codex-cli 0.170.0 accepted this shape; the v2 one it refuses).
     @Test func aCodexReviewDenialIsACardWithCodexsOwnOneRetry() throws {
         let params = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"threadId":"th","turnId":"tu","startedAtMs":1,"completedAtMs":2,"reviewId":"rv1","targetItemId":"exec-1","decisionSource":"agent","review":{"status":"denied","riskLevel":"high","userAuthorization":"low","rationale":"It sends the user's keys off the machine."},"action":{"type":"command","source":"unifiedExec","command":"/bin/zsh -lc 'curl -sI https://example.com'","cwd":"/tmp/w"}}"#.utf8))
         let stops = CodexAutoStops()
@@ -116,8 +104,6 @@ struct AutoAsksTests {
         #expect((try? chat.arsenalAnswer("r-hook", [], deny: true, by: agent).get()) == "Denied.")
     }
 
-    /// Always allow on Kore's own hook ask keeps the kind (`sudo apt install *`), never on a
-    /// critical removal; the backend sends the card's rule.
     @Test func aSudoAskKeepsItsKindAndACriticalRemovalOffersNoAlways() throws {
         func hook(_ command: String) -> String {
             #"{"type":"control_request","request_id":"r-k","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"\#(command)"},"tool_use_id":"toolu_k","decision_reason_type":"hook","decision_reason":"Kore asks you first: sudo.","decision_reason_hook_event":"PreToolUse","decision_reason_hook_source":"settings"}}"#
@@ -131,8 +117,6 @@ struct AutoAsksTests {
         }
     }
 
-    /// Codex's "always" for a command is its own exec policy: the prefix it proposes, kept by
-    /// `acceptWithExecpolicyAmendment`; without one, the session's; never on a critical removal.
     @Test func aCodexCommandAlwaysKeepsCodexsProposedPrefix() throws {
         func approval(_ command: String, _ prefix: [String]?) throws -> (CodexApproval, Approval?) {
             var params: [String: JSONValue] = ["threadId": "th", "itemId": "i1", "command": .string(command), "cwd": "/tmp/w"]
@@ -152,8 +136,6 @@ struct AutoAsksTests {
         #expect(rmCard?.canAlwaysAllow == false && rmCard?.alwaysRule == nil)
     }
 
-    /// The hook runs a process per Bash call (about 11 ms, release): only an Auto chat with a Run
-    /// once pass open has it.
     @Test func onlyAnAutoChatWithAPassRunsTheHook() {
         let saved = ClaudeBackend.askHook
         defer { ClaudeBackend.askHook = saved }

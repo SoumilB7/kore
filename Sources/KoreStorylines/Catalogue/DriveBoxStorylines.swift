@@ -7,17 +7,6 @@ import KoreUI
 import LinkProtocol
 import src
 
-// Box windows' controls, each driven once (`--tag drive`): the box explorer and its Search here;
-// the link-down card, Sync's options, a move's sheet and a synced Mac folder's cue in
-// DriveBoxWindowStorylines; the Welcome's folder browser and the agents card's logins in
-// DriveBoxWelcomeStorylines. Each talks to a scripted box over pipes (`ScriptedDriveBox`) that
-// notes what it was asked, and checks what the window shows.
-
-// MARK: - The box explorer
-
-/// A file's click opens it in a tab (read from the box) and chooses its row; a folder's click
-/// lists it on the box and shows its files; the folder's name in the header, and a click under
-/// the rows, clear the choice.
 final class DriveBoxTreeClicks: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -52,8 +41,6 @@ final class DriveBoxTreeClicks: Storyline {
     }
 }
 
-/// The tree's keys: ↓ moves the choice, Return renames (the name field: ⌘A, a new name, Return,
-/// renamed on the box), ⌘⌫ moves the chosen row to the box's trash after one question.
 final class DriveBoxTreeKeys: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -92,7 +79,6 @@ final class DriveBoxTreeKeys: Storyline {
     }
 }
 
-/// An empty box folder's New File: the name field, a name, Return: made on the box and opened.
 final class DriveBoxEmptyNewFile: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -115,8 +101,6 @@ final class DriveBoxEmptyNewFile: Storyline {
     }
 }
 
-/// An empty box folder's New Folder: the name field, a name, Return: made on the box, its row in
-/// the tree.
 final class DriveBoxEmptyNewFolder: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -138,9 +122,6 @@ final class DriveBoxEmptyNewFolder: Storyline {
     }
 }
 
-// MARK: - The box's Search
-
-/// Search: its field takes a query, the box is asked for it, and a hit's line opens its file.
 final class DriveBoxSearch: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -167,8 +148,6 @@ final class DriveBoxSearch: Storyline {
     }
 }
 
-/// Find in Folder… on a folder's row scopes Search to it; the scope's × searches the whole folder
-/// again.
 final class DriveBoxSearchScope: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -199,10 +178,6 @@ final class DriveBoxSearchScope: Storyline {
     }
 }
 
-// MARK: - The scripted box
-
-/// What a drive box holds: its name, the folder its window shows, folders and files (absolute;
-/// their parents are folders too), welcome caps beyond the usual, and the chats open in the folder.
 struct DriveBoxSpec: Sendable {
     var alias: String
     var folder: String
@@ -210,23 +185,12 @@ struct DriveBoxSpec: Sendable {
     var files: [String: String] = [:]
     var caps: [String] = []
     var chats: [DriveBoxChat] = []
-    /// Its user's home.
     var home = "/home/me"
-    /// Its windows name folders under its home from `~` ("~", "~/site"), as kore-host's do.
     var tilde = false
-    /// Its files are on this Mac too, at the same paths, so a carry from it (rsync over a
-    /// stand-in ssh that runs here) finds them.
     var onDisk = false
-    /// Its chats talk over the link: `chat.new` makes one, its follow gets its events, and each
-    /// message is a scripted turn (`ScriptedDriveBox.turn`). Else a follow goes unanswered.
     var talking = false
-    /// The models each of its CLIs lists, when it talks.
     var models: [String] = []
-    /// The `chat.call`s its Claude chats take beyond a message (`ProviderInfo.calls`); none listed
-    /// when empty, as a box from before 1.5. "setOpener": it keeps a helper's opener, and a
-    /// helper's "delete" message asks the owner first, as kore-host's guarded CLI does.
     var calls: [String] = []
-    /// Its folders' last work (`fs.work`), by path; none for the rest.
     var work: [String: LastWorkSeen] = [:]
 }
 
@@ -235,39 +199,24 @@ struct DriveBoxChat: Sendable {
     var title: String
 }
 
-/// The storyline's drive box, made on first use.
 @MainActor func driveBox(_ story: StoryContext, _ spec: DriveBoxSpec) -> ScriptedDriveBox {
     story.stash(ScriptedDriveBox.self) { ScriptedDriveBox(story, spec) }
 }
 
-/// A box for one storyline, over pipes: each dial's hello gets a welcome and a snapshot (one
-/// window per folder it serves, the spec's chats in the first); `fs.*` is answered from the
-/// folders and files it holds (list, read, create, rename, delete, mkdir, search, watch);
-/// `folders.list` and `folder.add` from what it serves; a login's refresh, sign-in, pasted code
-/// and cancel as a box's CLI answers them. While `down`, a dial gets a link that ends at once.
-/// A box that talks (`DriveBoxSpec.talking`) also makes chats (`chat.new`), sends each one's
-/// events to the Mac that follows it, and runs a scripted turn per message (`turn`).
 @MainActor
 final class ScriptedDriveBox: StoryFinishing {
     static let owner = "owner@example.com"
     static let page = "https://claude.ai/oauth/authorize?box=drive"
-    /// A device sign-in's page and its code (any CLI but Claude here).
     static let devicePage = "https://example.com/device"
     static let deviceCode = "DRVE-4242"
 
     let alias: String
     let folder: String
     let connection: HostConnection
-    /// What it was asked, in order: "fs.list <path>" ("~" for its home), "fs.read <path>",
-    /// "fs.create [folder ]<path>", "fs.rename <from> → <to>", "fs.delete <path>", "fs.mkdir <path>",
-    /// "fs.search <root> <query>", "folder.add <path>", "account.<kind> <provider or code>"…
     private(set) var asked: [String] = []
     private(set) var dials = 0
-    /// A count a storyline keeps (the dials before a press).
     var mark = 0
-    /// Dials meet a box that isn't there.
     var down = false
-    /// The window keys and typing go to (the Welcome); else its box window.
     weak var front: NSWindow?
     private var dirs: Set<String>
     private var files: [String: String]
@@ -275,31 +224,23 @@ final class ScriptedDriveBox: StoryFinishing {
     private let caps: [String]
     private let chats: [DriveBoxChat]
     private var signedIn: Set<String> = []
-    /// Each CLI's sign-in waiting for its end, by its command's id.
     private var signIns: [String: String] = [:]
-    /// `fs.stat` answers wait until `releaseStat` (a pairing seen while it checks).
     var holdStat = false
     private var heldStats: [@MainActor () -> Void] = []
     private var rev = 1
     private var transport: PipeTransport?
     private var pump: Task<Void, Never>?
-    /// Its user's home, and how its windows and files go (`DriveBoxSpec`).
     let home: String
     private let tilde: Bool
     private let onDisk: Bool
     private let talking: Bool
     private let models: [String]
     private let calls: [String]
-    /// Its folders' last work, by path (`fs.work`).
     private let work: [String: LastWorkSeen]
-    /// The chats made over the link, in order.
     private var talks: [Talk] = []
-    /// Kore's own seams as they were before `connect` changed them, put back at `finish`.
     private var restores: [@MainActor () -> Void] = []
     private var held = false
 
-    /// A chat made over the link: what it was made with, its log as a Mac follows it, and the
-    /// turn it runs.
     private final class Talk {
         let id: String
         let provider: String
@@ -311,10 +252,8 @@ final class ScriptedDriveBox: StoryFinishing {
         var items: [StreamItem] = []
         var followed = false
         var turns = 0
-        /// The turn it runs now, and the card it waits on in that turn (the card's id, the message).
         var turn: String?
         var card: (id: String, text: String)?
-        /// The chat an Arsenal chat opened it from, as the Mac said it (`setOpener`).
         var opener: ArsenalOpener?
 
         init(id: String, provider: String, folder: String, model: String?, mode: String) {
@@ -327,9 +266,7 @@ final class ScriptedDriveBox: StoryFinishing {
         }
     }
 
-    /// The chats made over the link: their ids on the box, and the model and mode each has now.
     var talked: [(id: String, model: String?, mode: String)] { talks.map { ($0.id, $0.model, $0.mode) } }
-    /// Each chat's opener as the box keeps it, by its id.
     func opener(_ id: String) -> ArsenalOpener? { talks.first { $0.id == id }?.opener }
 
     init(_ story: StoryContext, _ spec: DriveBoxSpec) {
@@ -369,14 +306,12 @@ final class ScriptedDriveBox: StoryFinishing {
         HostConnection.adopt(connection)
     }
 
-    /// The storyline's keys and typing go to this box's windows (or `front`).
     func drive(_ story: StoryContext) {
         _ = story.stash(InputDriver.self) { InputDriver(window: { [weak self] in self?.inputWindow }, real: nil) }
     }
 
     var inputWindow: NSWindow? { front ?? (try? workspace())?.window }
 
-    /// Opens its folder's window as the Welcome's row does, and waits for the link.
     func open(_ story: StoryContext) async throws {
         drive(story)
         guard let model = AppModel.shared else { throw StoryFailure.other("the app model isn't up") }
@@ -389,9 +324,6 @@ final class ScriptedDriveBox: StoryFinishing {
         try await story.idle()
     }
 
-    /// Linked with no window of its own yet, as a box in Kore's list is (an agent's `chat.new`
-    /// opens its window): Kore knows it by its name, and, with its files on disk, a carry from
-    /// it goes by rsync through a stand-in ssh that runs the box's side here.
     func connect(_ story: StoryContext) async throws {
         let names = ArsenalWindows.boxNames
         let (alias, name) = (alias, NodeNames.name(alias))
@@ -403,7 +335,6 @@ final class ScriptedDriveBox: StoryFinishing {
         _ = try await story.wait("the box, linked") { () -> Bool? in self.connection.isOnline ? true : nil }
     }
 
-    /// The stand-in ssh beside its home: what follows `--` and the alias runs under `sh -c` here.
     private func carries() throws {
         let ssh = URL(fileURLWithPath: home + ".ssh")
         try Data(
@@ -427,7 +358,6 @@ final class ScriptedDriveBox: StoryFinishing {
         }
     }
 
-    /// Its latest open window.
     func workspace() throws -> Workspace {
         guard let workspace = Workspace.all.allObjects.last(where: { !$0.isClosed && $0.boxAlias == alias }) else {
             throw StoryFailure.modelMissing("\(alias)'s box window")
@@ -435,7 +365,6 @@ final class ScriptedDriveBox: StoryFinishing {
         return workspace
     }
 
-    /// Its window's tab for a chat, by its title.
     func tab(_ title: String) throws -> ChatTab {
         guard let tab = try workspace().tabs.first(where: { $0.chat?.title == title }) else {
             throw StoryFailure.modelMissing("the “\(title)” tab in \(alias)'s window")
@@ -443,12 +372,9 @@ final class ScriptedDriveBox: StoryFinishing {
         return tab
     }
 
-    // MARK: The link
-
     private func dial() -> any HostTransport {
         dials += 1
         if down {
-            // A link that ends as it starts (reading /dev/null never says so).
             let ended = Pipe()
             try? ended.fileHandleForWriting.close()
             return PipeTransport(input: ended.fileHandleForReading, output: .nullDevice)
@@ -471,10 +397,8 @@ final class ScriptedDriveBox: StoryFinishing {
 
     private func send(_ message: LinkMessage) { transport?.send((try? message.encoded()) ?? Data()) }
 
-    /// The box's end of the link closes (it went away mid-link).
     func hangUp() { transport?.close() }
 
-    /// Something with no window keeps the link too (a kept sync), until the storyline ends.
     func keep() {
         connection.retain(.keep)
         restores.append { [connection] in connection.release(.keep) }
@@ -499,7 +423,6 @@ final class ScriptedDriveBox: StoryFinishing {
         snapshot()
     }
 
-    /// Its Claude CLI, with the calls it takes, when it lists any.
     private func providers() -> [ProviderInfo] {
         guard !calls.isEmpty else { return [] }
         let claude = ProviderDescriptor.claude
@@ -522,7 +445,6 @@ final class ScriptedDriveBox: StoryFinishing {
                 id: chat.id, provider: "claude", title: chat.title, state: .idle, mode: .init(id: "default", level: .manual), modeIds: ["default"],
                 allowedModeIds: ["default"], model: "default", queued: 0, running: false, cards: [], can: .init(send: true, stop: false))
         }
-        // A talking chat's meta says only what it was made with, so the Mac's controls stay as they are.
         metas += talks.map { talk in
             var meta = ChatMeta(
                 id: talk.id, provider: talk.provider, title: "", state: talk.card != nil ? .needsYou : talk.turn != nil ? .working : .idle,
@@ -531,7 +453,6 @@ final class ScriptedDriveBox: StoryFinishing {
             meta.opener = talk.opener
             return meta
         }
-        // The models its CLIs list, for a new chat's model.
         let clis = talking
             ? ["claude", "codex"].map { cli in
                 CLIState(
@@ -541,7 +462,6 @@ final class ScriptedDriveBox: StoryFinishing {
         send(.snapshot(rev: rev, windows: windows, chats: metas, extras: clis.map { LinkExtras(clis: $0) }))
     }
 
-    /// A folder as its windows name it: from `~` under its home when `tilde`.
     private func shown(_ path: String) -> String {
         guard tilde else { return path }
         if path == home { return "~" }
@@ -640,7 +560,6 @@ final class ScriptedDriveBox: StoryFinishing {
             let answer: @MainActor () -> Void = { [weak self] in self?.stat(id, at) }
             if holdStat { heldStats.append(answer) } else { answer() }
         default:
-            // A chat's follow and the rest go unanswered: nothing here needs them.
             asked.append(kind)
         }
     }
@@ -666,7 +585,6 @@ final class ScriptedDriveBox: StoryFinishing {
         send(FilesResult(id: id, ok: true, path: path, kind: .text, size: Int64(text.utf8.count), text: text, mtime: 5))
     }
 
-    /// The held `fs.stat` answers, sent now.
     func releaseStat() {
         holdStat = false
         let held = heldStats
@@ -674,7 +592,6 @@ final class ScriptedDriveBox: StoryFinishing {
         for answer in held { answer() }
     }
 
-    /// A folder's files, their bytes and 10 GB free; gone when it isn't a folder here.
     private func stat(_ id: String, _ path: String) {
         guard dirs.contains(path) else { return send(FilesResult.refused(id, .goneFile, "Not there on this box.")) }
         let under = files.filter { $0.key.hasPrefix(path + "/") }
@@ -701,9 +618,6 @@ final class ScriptedDriveBox: StoryFinishing {
         send(FilesResult(id: id, ok: true, more: false, hits: hits))
     }
 
-    /// A file's bytes, or a folder's files and bytes, as a carry counts them.
-    /// A folder's Info, as kore-host counts it: a total on the way (an `fs.usage` event), then
-    /// the whole of it.
     private func usage(_ id: String, _ path: String) {
         asked.append("fs.usage " + path)
         guard dirs.contains(path) else { return send(FilesResult.refused(id, .goneFile, "Not a folder on this box.")) }
@@ -737,11 +651,6 @@ final class ScriptedDriveBox: StoryFinishing {
         send(answer)
     }
 
-    // MARK: Its chats, when it talks
-
-    /// `chat.new` in a folder it serves (absolute, or from `~`): a chat with the model and mode
-    /// asked, answered with its id, then listed in the folder's window. A model its CLIs don't
-    /// list is refused, as kore-host refuses one.
     private func newChat(_ id: String, _ cmd: [String: Any]) {
         let given = cmd["folder"] as? String ?? ""
         let path = given == "~" ? home : given.hasPrefix("~/") ? home + given.dropFirst() : given
@@ -761,8 +670,6 @@ final class ScriptedDriveBox: StoryFinishing {
         snapshot()
     }
 
-    /// A Mac follows a chat: its whole log so far (a reset, where the catch-up ends), then, at
-    /// its first follow, its CLI's start.
     private func follow(_ chatId: String) {
         asked.append("chat.follow " + chatId)
         guard let talk = talks.first(where: { $0.id == chatId }) else {
@@ -774,8 +681,6 @@ final class ScriptedDriveBox: StoryFinishing {
         if first { add(talk, [.sessionIdentified("s-" + talk.id)]) }
     }
 
-    /// One backend call on a chat. A message's turn is sent before its answer, as kore-host's
-    /// chat streams its CLI's events while the call runs; any call not named here is done at once.
     private func call(_ data: Data) {
         guard let call = try? JSONDecoder().decode(ChatCall.self, from: data) else { return }
         func answer(_ ok: Bool = true, _ code: ResultCode? = nil, _ value: CallValue? = nil) {
@@ -807,7 +712,7 @@ final class ScriptedDriveBox: StoryFinishing {
             talk.model = model
             answer()
             snapshot()
-        case .setOpener(let opener) where calls.contains("setOpener"):
+        case .setOpener(let opener, _) where calls.contains("setOpener"):
             asked.append("chat.opener \(talk.id) \(opener?.by ?? "-")")
             talk.opener = opener
             answer()
@@ -817,8 +722,6 @@ final class ScriptedDriveBox: StoryFinishing {
         }
     }
 
-    /// A message's scripted turn: "echo: <text>" at once, or, for a message that says "card", a
-    /// permission card the turn waits on.
     private func turn(_ talk: Talk, _ text: String) {
         talk.turns += 1
         let turn = "\(talk.id)-t\(talk.turns)"
@@ -829,7 +732,6 @@ final class ScriptedDriveBox: StoryFinishing {
             talk.card = (card, text)
             add(talk, [.approvalRequested(Approval(id: card, title: "Run ls", detail: "ls", body: nil, canAlwaysAllow: false, questions: []))])
         } else if text.contains("delete"), talk.opener != nil {
-            // A helper's `rm`: Kore's hook on the box asks, and the CLI's card says what goes.
             let command = "rm -rf old"
             let card = ScriptedBackend.deleteCard(
                 command, reason: HelperFileGuard.reason(HelperFileGuard.deletes(command, cwd: talk.folder) ?? []), folder: URL(fileURLWithPath: talk.folder))
@@ -842,7 +744,6 @@ final class ScriptedDriveBox: StoryFinishing {
         snapshot()
     }
 
-    /// Its card answered: the turn ends with its answer.
     private func answered(_ talk: Talk, _ card: String) {
         guard let turn = talk.turn, let held = talk.card, held.id == card else { return }
         talk.card = nil
@@ -851,7 +752,6 @@ final class ScriptedDriveBox: StoryFinishing {
         snapshot()
     }
 
-    /// Its turn stopped: its card withdrawn, the turn ended as interrupted.
     private func stop(_ talk: Talk) {
         guard let turn = talk.turn else { return }
         let card = talk.card?.id
@@ -861,7 +761,6 @@ final class ScriptedDriveBox: StoryFinishing {
         snapshot()
     }
 
-    /// Events into a chat's log, numbered on, and to the Mac that follows it.
     private func add(_ talk: Talk, _ events: [ChatEvent]) {
         var items: [StreamItem] = []
         for event in events { items += StreamItem.items(event, seq: &talk.seq) }
@@ -880,14 +779,10 @@ final class ScriptedDriveBox: StoryFinishing {
         }
         for restore in restores.reversed() { restore() }
         restores = []
-        // Its files on disk were this storyline's own, in a folder of its own under /tmp.
         if onDisk, home.hasPrefix("/tmp/") { try? FileManager.default.removeItem(atPath: home) }
     }
 }
 
-// MARK: - Shared steps
-
-/// Presses, clicks or right-clicks an element named only as the step runs (a box chat's tab).
 struct DriveTap: Step {
     enum Way { case press, click, rightClick }
     let label: String
@@ -910,8 +805,6 @@ struct DriveTap: Step {
     }
 }
 
-/// A click inside an element near its left edge, off whatever sits in its middle (a dimmed
-/// window's scrim, its sheet in the centre).
 struct DriveClickBeside: Step {
     let label: String
     let target: StoryID
@@ -925,7 +818,6 @@ struct DriveClickBeside: Step {
     }
 }
 
-/// Kore's questions ("trash") answered yes while the storyline runs, and counted.
 @MainActor
 final class DriveConfirms: StoryFinishing {
     private(set) var asked: [String] = []

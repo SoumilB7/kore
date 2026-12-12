@@ -3,17 +3,10 @@ import KoreLink
 import KoreUI
 import src
 
-/// Chat to chat (the owner, 2026-11-17, `z-docs/design/arsenal-ask.html`): a asks b by its id; the
-/// question reaches b as its next message, marked "From a · Arsenal", with Kore's note on how to
-/// answer that only b's agent reads. While b answers it asks no one (one hop). b answers with a
-/// file from its folder; a's wait gets the answer and the file in a's `.kore/inbox/`, and both
-/// chats show one quiet line. a fetches a file the same way (a taken name gets " 2"); a secret,
-/// a folder no window has, a title, and a chat below Window are refused with a line.
 final class ArsenalAsk: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript {
         CLIScript(turns: [
-            // Each chat's own turns, in order: hello, the first ask, "list it" (a card), the second ask.
             CLIScript.reply("Ready."), CLIScript.reply("Looking."),
             [.startTurn, .approval(AgentChannelAll.card, allow: Beat.answer("Listed."), deny: []), .finishTurn(.completed)],
             CLIScript.reply("OK."),
@@ -22,7 +15,6 @@ final class ArsenalAsk: ChatStoryline {
 
     @MainActor private final class Past { var ask = "" }
 
-    /// `kore <arguments>` as `role`, with the ask's id where `{ask}` stands.
     private struct As: Step {
         let role: String
         let arguments: [String]
@@ -74,7 +66,6 @@ final class ArsenalAsk: ChatStoryline {
             Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             CastChat("b"), SendTo("b", "hello"), TurnsDone("b", 1),
         ] + full("b") + [
-            // Refused, each with a line in a's chat.
             As(role: "a", arguments: ["ask", "{b}", question], what: "b below Window") { status, out in status == 1 && out.contains("isn't at Window or above") },
             Do("b at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("b")) },
             As(role: "a", arguments: ["ask", "hello", question], what: "by a title (both chats have it)") { status, out in
@@ -86,7 +77,6 @@ final class ArsenalAsk: ChatStoryline {
                     && rows.contains { $0.kind == "notice" && $0.text.contains("never a title") }
             },
 
-            // Asked: b's next message, with who asked and Kore's note for its agent.
             As(role: "a", arguments: ["ask", "{b}", question], what: "asks b") { status, out in status == 0 && out.contains("Asked") },
             Do("the ask's id") { story in
                 story.stash(Past.self) { Past() }.ask = ArsenalAsks.shared.asks.values.first { $0.open }?.id ?? ""
@@ -106,10 +96,8 @@ final class ArsenalAsk: ChatStoryline {
                 return !ask.isEmpty && notes.contains { $0.contains("Arsenal ask from the chat") && $0.contains("ask \(ask)") }
             },
 
-            // One hop: b, answering, asks no one.
             As(role: "b", arguments: ["ask", "{a}", "and you?"], what: "b asks back while answering") { status, out in status == 1 && out.contains("one hop") },
 
-            // The answer, with a file from b's folder.
             As(role: "b", arguments: ["reply", "{ask}", answer, "db/0007_users.sql"], what: "b answers with a file") { status, out in
                 status == 0 && out.contains("Answered")
             },
@@ -123,7 +111,6 @@ final class ArsenalAsk: ChatStoryline {
             Expect("the file in a's inbox") { story in FileManager.default.fileExists(atPath: inbox(story) + "/0007_users.sql") },
             As(role: "b", arguments: ["reply", "{ask}", "again"], what: "answered once") { status, out in status == 1 && out.contains("answered already") },
 
-            // Fetch: the same file again (a name taken: " 2"), and the refusals.
             As(role: "a", arguments: ["fetch", "db/0007_users.sql"], what: "fetched, a free name") { status, out in
                 status == 0 && out.contains("Fetched 0007_users.sql from this Mac → .kore/inbox/0007_users 2.sql")
             },
@@ -136,7 +123,6 @@ final class ArsenalAsk: ChatStoryline {
                     && rows.contains { $0.kind == "notice" && $0.text == "⊘ Not fetched: .env looks like a secret" }
             },
 
-            // Never mid-turn: b held on a card, the ask waits for its turn to end.
             As(role: "a", arguments: ["send", "{b}", "list it"], what: "b runs into a card") { status, out in status == 0 && out.contains("Sent") },
             Expect("b held on its card") { story in try AgentCast.of(story).chat("b").pendingApprovals.contains { $0.id == AgentChannelAll.card.id } },
             As(role: "a", arguments: ["ask", "{b}", "And the sessions table?"], what: "asks b mid-turn") { status, out in status == 0 && out.contains("Asked") },

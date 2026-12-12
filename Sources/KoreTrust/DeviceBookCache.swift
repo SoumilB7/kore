@@ -7,10 +7,6 @@ import Glibc
 import Musl
 #endif
 
-/// A book's contents for readers that ask often (a title-row icon, a popup's rows): read again
-/// only when its file changed (every write replaces it, so its inode changes), else one `stat`.
-/// A read that fails keeps the last good contents: a book that can't be read now hasn't removed
-/// anyone. The file form only (a box's folder form reads one record per check).
 package final class DeviceBookCache: @unchecked Sendable {
     package let book: DeviceBook
     private let lock = NSLock()
@@ -26,8 +22,6 @@ package final class DeviceBookCache: @unchecked Sendable {
 
     package init(_ book: DeviceBook) { self.book = book }
 
-    /// The book now: from memory while its file is unchanged; the last good read when it can't
-    /// be read; empty before anything was ever read.
     package func read() -> DeviceBook.Contents {
         lock.lock()
         defer { lock.unlock() }
@@ -43,7 +37,6 @@ package final class DeviceBookCache: @unchecked Sendable {
         }
     }
 
-    /// Drops what's kept (a write of ours that should show at once is caught by the stamp anyway).
     package func forget() {
         lock.lock()
         defer { lock.unlock() }

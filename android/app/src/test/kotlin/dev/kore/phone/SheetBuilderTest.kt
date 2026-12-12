@@ -5,17 +5,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * A Sheet's builder runs inside show(), before show() returns. So in
- * `lateinit var s: Sheet; s = Sheet(a).show { … }`, the builder may only read `s` inside a lambda
- * it hands on (a tap, a callback); reading it at the builder's own level throws
- * UninitializedPropertyAccessException. That was the 0.3.0 crash on the device screen's ＋
- * (`chatHalf(s, …)`). Read straight from the sources: no Robolectric.
- */
 class SheetBuilderTest {
     private val ui = listOf(File("src/main/kotlin/dev/kore/phone/ui"), File("app/src/main/kotlin/dev/kore/phone/ui")).first { it.isDirectory }
 
-    /** Every place a lateinit sheet is read at its own builder's level, as "File.kt:line name". */
     private fun eagerReads(name: String, source: String): List<String> {
         val found = ArrayList<String>()
         for (decl in Regex("""lateinit var (\w+): Sheet\b""").findAll(source)) {
@@ -44,7 +36,6 @@ class SheetBuilderTest {
         assertEquals(emptyList<String>(), reads)
     }
 
-    /** The check sees the 0.3.0 ＋ sheet's read, and passes reads that wait for a tap. */
     @Test fun theCheckCatchesTheCrashOf030() {
         val crashed = """
             lateinit var s: Sheet

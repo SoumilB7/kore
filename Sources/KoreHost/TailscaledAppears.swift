@@ -8,11 +8,8 @@ import Glibc
 import Musl
 #endif
 
-/// Hears installed Tailscale's daemon come back while Kore's own carries the box: its socket's
-/// folder changing (systemd makes `/run/tailscale` again, tailscaled binds its socket there).
-/// inotify on Linux (the folder and its parent, since the unit's `RuntimeDirectory` goes with the
-/// daemon), a vnode source on a Mac box. Nothing polls; the closure it gives back stops it.
-package enum TailscaledAppears {
+// systemd deletes tailscaled's RuntimeDirectory when it stops, so watch the parent folder too.
+enum TailscaledAppears {
     package static func watch(socket: String = BoxOS.here == .macos ? LocalAPIDiscovery.macSocket : LocalAPIDiscovery.linuxSocket, _ changed: @escaping @Sendable () -> Void) -> (@Sendable () -> Void)? {
         let folder = (socket as NSString).deletingLastPathComponent
         #if canImport(Darwin)
@@ -30,8 +27,6 @@ package enum TailscaledAppears {
 }
 
 #if !canImport(Darwin)
-/// The socket's folder and its parent under inotify; any entry made, moved in or removed calls
-/// `changed`, and the folder is watched again once it's made.
 private final class InotifyFolders: @unchecked Sendable {
     private static let create: UInt32 = 0x100, movedTo: UInt32 = 0x80, delete: UInt32 = 0x200, onlyDir: UInt32 = 0x0100_0000
     private static let mask = create | movedTo | delete | onlyDir
@@ -44,7 +39,6 @@ private final class InotifyFolders: @unchecked Sendable {
     private var source: DispatchSourceRead?
 
     init(folder: String, changed: @escaping @Sendable () -> Void) {
-        // `/var/run` is a link to `/run`: watched where it really is.
         let real = (folder as NSString).resolvingSymlinksInPath
         self.folder = real
         parent = (real as NSString).deletingLastPathComponent
@@ -77,7 +71,6 @@ private final class InotifyFolders: @unchecked Sendable {
             any = true
         }
         guard any else { return }
-        // Made again (the daemon's start): its socket's folder is watched from now on.
         if folderWatch < 0 || !FileManager.default.fileExists(atPath: folder + "/.") { folderWatch = inotify_add_watch(fd, folder, Self.mask) }
         changed()
     }

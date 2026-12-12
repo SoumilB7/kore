@@ -1,25 +1,15 @@
 import Foundation
 import KoreCore
 
-/// What keeps an agent from closing a chat (the owner, 2026-11-17): a close loses nothing, or it's
-/// the user's. Each is refused, never asked, first one first.
 package struct ArsenalCloseHold: Equatable, Sendable {
-    /// A turn runs, it compacts, or messages wait to go.
     package var turn = false
-    /// A message waits for the network.
     package var network = false
-    /// A question or approval card waits.
     package var card = false
-    /// Text (or a command) in its composer, not sent.
     package var draft = false
     package var attachments = false
     package var agents = false
-    /// Background commands (a dev server, a scheduled job) run under its CLI.
     package var commands = false
-    /// A box chat whose box isn't reachable: the box would keep it open, with no tab here.
     package var boxAway = false
-    /// Its window's last tab, in a window the caller may not close (one with a tab it didn't open,
-    /// below Device): the user's ⌘W there closes the window, which stays theirs.
     package var lastTab = false
 
     package init() {}
@@ -41,7 +31,6 @@ package struct ArsenalCloseHold: Equatable, Sendable {
 }
 
 extension Chat {
-    /// What in the chat itself holds a close.
     package var arsenalCloseHold: ArsenalCloseHold {
         var hold = ArsenalCloseHold()
         hold.turn = isBusy || queuedCount > 0

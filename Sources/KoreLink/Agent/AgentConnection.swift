@@ -3,13 +3,8 @@ import Foundation
 import LinkProtocol
 import Tailnet
 
-/// One caller's connection: lines in and out on the channel's queue. What Kore sends is queued,
-/// and a caller more than `backlogMax` behind is dropped, so Kore never waits on it. One batch of
-/// lines is with the main thread at a time: the reader stays suspended until it's done, so a
-/// caller sending too fast fills its own socket and nothing of Kore's.
 final class AgentConnection: @unchecked Sendable {
     static let backlogMax = 4 * 1024 * 1024
-    /// The most a batch holds, in lines and in bytes (a longer line goes alone).
     static let batchLines = 32
     static let batchBytes = AgentProto.lineMax
 
@@ -20,11 +15,8 @@ final class AgentConnection: @unchecked Sendable {
     private var inbox = Data()
     private var outbox = Data()
     private var closed = false
-    /// A batch is with the main thread: the reader is suspended.
     private var waiting = false
-    /// `onMoved` has run.
     private var toldMoved = false
-    /// The peer's token as now, to compare: nil once it has gone.
     private let peerToken: @Sendable (Int32) -> Data?
     private let token: Data
     private let onLines: @Sendable ([Data]) -> Void
@@ -32,8 +24,6 @@ final class AgentConnection: @unchecked Sendable {
     private let onClose: @Sendable () -> Void
     private let onGone: @Sendable () -> Void
 
-    /// `token`: whose this connection is. `onLines` ends with `batchDone()`. `onMoved`: another
-    /// process is using it, once. `onClose`: it ended by itself. `onGone`: it ended, either way, once.
     init(
         fd: Int32, queue: DispatchQueue, token: Data, peerToken: @escaping @Sendable (Int32) -> Data?,
         onLines: @escaping @Sendable ([Data]) -> Void, onMoved: @escaping @Sendable () -> Void,
@@ -73,7 +63,6 @@ final class AgentConnection: @unchecked Sendable {
         if n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK) { shut() }
     }
 
-    /// The next batch to the main thread, if there's a whole line and none is there already.
     private func deliver() {
         guard !waiting, !closed else { return }
         var lines: [Data] = []
@@ -88,13 +77,10 @@ final class AgentConnection: @unchecked Sendable {
             start = end + 1
         }
         inbox.removeSubrange(inbox.startIndex..<start)
-        // Out of whole lines: what's left is one line so far.
         if lines.count < Self.batchLines, bytes < Self.batchBytes, inbox.count > AgentProto.lineMax { return shut() }
         guard !lines.isEmpty else { return }
         waiting = true
         reader?.suspend()
-        // The kernel names the last process to use the socket: it has to be still the one that
-        // connected, and alive.
         switch peerToken(fd) {
         case token: onLines(lines)
         case nil: shut()
@@ -104,7 +90,6 @@ final class AgentConnection: @unchecked Sendable {
         }
     }
 
-    /// The batch is done with (any thread): reading goes on.
     func batchDone() {
         queue.async { [self] in
             guard waiting, !closed else { return }
@@ -114,8 +99,6 @@ final class AgentConnection: @unchecked Sendable {
         }
     }
 
-    /// Queues one line, made on this connection's queue (from any thread), in the order asked. A
-    /// caller that only reads, a follower, is checked here: reading names it to the kernel too.
     func send(_ line: @escaping @Sendable () -> Data) {
         queue.async { [weak self] in
             guard let self, !self.closed else { return }
@@ -150,8 +133,7 @@ final class AgentConnection: @unchecked Sendable {
 
     private func waitWritable() {
         guard writer == nil else { return }
-        // Its own copy of the descriptor, closed as it's cancelled: the reader's cancel closes
-        // `fd`, and nothing says this one's cancel has finished by then.
+        // The watcher needs its own dup'd fd: the reader's cancel closes fd before this source's cancel may finish.
         guard let watched = Sockets.duplicate(fd) else { return shut() }
         let writer = DispatchSource.makeWriteSource(fileDescriptor: watched, queue: queue)
         writer.setCancelHandler { Sockets.closeFD(watched) }
@@ -165,8 +147,6 @@ final class AgentConnection: @unchecked Sendable {
         writer.resume()
     }
 
-    /// Sends `last` after what's queued, then closes, without telling `onClose` (any thread).
-    /// The socket's end is `SocketEnd`'s: a caller still writing gets `last`, and reads to its end.
     func finish(after last: Data? = nil) {
         queue.async { [self] in
             guard !closed else { return }
@@ -187,7 +167,6 @@ final class AgentConnection: @unchecked Sendable {
         closed = true
         writer?.cancel()
         writer = nil
-        // A suspended source never runs its cancel handler, which closes the descriptor.
         if waiting { reader?.resume() }
         waiting = false
         if let reader { reader.cancel() } else { Darwin.close(fd) }

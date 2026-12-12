@@ -11,7 +11,6 @@ import Testing
 struct AttachedMediaTests {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-media-\(UUID().uuidString)")
 
-    /// A plain 8-second H.264 movie, 64×48, one colour a second.
     func movie() async throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent("clip.mov")

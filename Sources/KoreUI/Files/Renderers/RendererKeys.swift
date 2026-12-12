@@ -1,10 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Window keys for a renderer while it's on screen: ⌘= ⌘- ⌘0 zoom the file instead of the
-/// app's text, ⌘F finds in it, and so on. The handler gets the event's characters (lowercased)
-/// and modifiers, and returns true when it used the key. Keys typed into another text field
-/// (the explorer's rename, the chat composer) are left alone, except Esc and Return.
 struct RendererKeys: ViewModifier {
     let handle: (_ key: String, _ flags: NSEvent.ModifierFlags, _ code: UInt16) -> Bool
     @StateObject private var monitor = Held<Any?>(nil)
@@ -31,13 +27,11 @@ struct RendererKeys: ViewModifier {
             }
     }
 
-    /// Storylines: the renderers taking keys now, by their anchor (its window known, the monitor on).
     @MainActor private static let armed = NSHashTable<NSView>.weakObjects()
     @MainActor private func arm() {
         guard StoryHost.installed, monitor.value != nil, let view = anchor.value else { return }
         Self.armed.add(view)
     }
-    /// Storylines: a renderer in `window` takes its keys.
     @MainActor static func storyTakesKeys(in window: NSWindow?) -> Bool {
         Self.armed.allObjects.contains { $0.window != nil && $0.window === window }
     }
@@ -49,7 +43,6 @@ extension View {
     }
 }
 
-/// Reports the NSView it's backed by, for its window.
 private struct AnchorView: NSViewRepresentable {
     let found: (NSView) -> Void
 
@@ -62,7 +55,6 @@ private struct AnchorView: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
-/// Storylines: a file renderer in `window` takes its keys now (⌘C, ⌘=, ⌘F).
 @MainActor package enum StoryRendererKeys {
     package static func taken(in window: NSWindow?) -> Bool { RendererKeys.storyTakesKeys(in: window) }
 }

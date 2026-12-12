@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// The question card's data (question-card.html, B "Steps"): the CLIs' `header` and `preview`
-/// read in, tab names, and the answers sent back in the format the CLIs always got.
 @MainActor
 @Suite("Question card")
 struct QuestionCardTests {
@@ -20,7 +18,6 @@ struct QuestionCardTests {
         #expect(questions.map(\.header) == ["Layout", ""])
         #expect(questions[0].options.map(\.preview) == ["A │ B", nil])
         #expect(questions.map(\.multiple) == [false, true])
-        // Claude always takes a typed answer.
         #expect(questions.allSatisfy { $0.other })
     }
 
@@ -31,7 +28,6 @@ struct QuestionCardTests {
         #expect(question.id == "color" && question.header == "Colour" && question.text == "Which colour?")
         #expect(!question.other)
         #expect(question.options.map(\.label) == ["Red"])
-        // isOther not sent: Other shown; no options: only a typed answer.
         let open = CodexTranslator.question(try json(#"{"id":"a","question":"Why?","options":[{"label":"x","description":""}]}"#))
         #expect(open.other)
         let free = CodexTranslator.question(try json(#"{"id":"b","question":"Name?","isOther":false,"isSecret":true,"options":null}"#))
@@ -47,8 +43,6 @@ struct QuestionCardTests {
         #expect(q("Supercalifragilisticexpialidocious words").tabName(0) == "Supercalifragilisticexpialidocious")
     }
 
-    /// Each question's picks in the options' order, then what was typed; an Other left empty
-    /// leaves its question unanswered.
     @Test func answersKeepTheirFormat() {
         let questions = [
             Approval.Question(id: "Which layout?", text: "Which layout?", options: [.init(label: "Grid", description: ""), .init(label: "List", description: "")]),
@@ -64,12 +58,9 @@ struct QuestionCardTests {
         picks.typed["Which colours?"] = "  Green \n"
         #expect(picks.answers(questions) == ["Which layout?": ["Grid"], "Which colours?": ["Red", "Blue", "Green"]])
         #expect(!QuestionPicks(options: ["Which layout?": ["Grid"]]).complete(questions))
-        // Claude gets each answer as one string, joined as before.
         #expect(picks.answers(questions).mapValues { $0.joined(separator: ", ") } == ["Which layout?": "Grid", "Which colours?": "Red, Blue, Green"])
     }
 
-    /// One question of each CLI's shape: Claude's (its text its id, Other always there) and
-    /// Codex's (an id of its own, isOther).
     private func oneOf(_ cli: String, multiple: Bool = false) throws -> Approval.Question {
         if cli == "claude" {
             return try #require(
@@ -81,8 +72,6 @@ struct QuestionCardTests {
             try json(#"{"id":"layout","header":"Layout","question":"Which layout?","isOther":true,"options":[{"label":"Tabs","description":""},{"label":"Sidebar","description":""}]}"#))
     }
 
-    /// A one-of holds one pick: an option then Other leaves Other; Other (typed into) then an
-    /// option leaves the option, and the words stay for Other but aren't sent.
     @Test(arguments: ["claude", "codex"]) func oneOfHoldsOnePick(_ cli: String) throws {
         let question = try oneOf(cli)
         #expect(question.other && !question.multiple)
@@ -103,18 +92,14 @@ struct QuestionCardTests {
         #expect(picks.answered(question) && picks.text(question) == nil)
         #expect(picks.answers([question]) == [id: ["Sidebar"]])
 
-        // Other again: the words back, the option gone.
         let again = picks.pickOther(in: question)
         #expect(again)
         #expect(picks.options[id] == [] && picks.answers([question]) == [id: ["Tabs in a sidebar"]])
-        // Other unpicked: nothing picked, nothing sent.
         let closed = picks.pickOther(in: question)
         #expect(!closed)
         #expect(!picks.answered(question) && picks.answers([question]) == [id: []])
     }
 
-    /// An any-of (Claude's multiSelect; Codex has none) keeps Other as one more box: options and
-    /// Other's words go together.
     @Test func anyOfKeepsOtherBeside() throws {
         let question = try oneOf("claude", multiple: true)
         #expect(question.multiple)
@@ -130,7 +115,6 @@ struct QuestionCardTests {
         #expect(picks.answers([question]) == [id: ["Tabs", "Sidebar"]])
     }
 
-    /// A question with no options takes only words, Other or not.
     @Test func noOptionsSendsTheWords() {
         let question = Approval.Question(id: "name", text: "Name?", options: [])
         var picks = QuestionPicks()

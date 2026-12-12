@@ -2,16 +2,9 @@ import HostClient
 import src
 import SwiftUI
 
-// A message's sender in the transcript (arsenal-messages.html, message-sender-tag.html): a small
-// tag after the box of a message from another chat, and a one-line chip in place of the box for
-// Kore's report of a chat's work. The CLI reads the full text; only the view changes.
-
 extension MessageSender {
-    /// "11:02 PM".
     var timeShown: String { at.formatted(date: .omitted, time: .shortened) }
 
-    /// Its glyph, seen from a chat on `viewer` (a box's alias; nil: this Mac): a chat bubble on
-    /// the same device, else that device's (the Mac, or a box).
     func glyph(seenFrom viewer: String?) -> String {
         if isService { return "gearshape" }
         return switch place(seenFrom: viewer) {
@@ -21,8 +14,6 @@ extension MessageSender {
         }
     }
 
-    /// Its name, seen from a chat on `viewer`: with its device's after it when that's another
-    /// ("Kore-main · Mac", "Deploy · mybox").
     func label(seenFrom viewer: String?) -> String {
         switch place(seenFrom: viewer) {
         case .same: name
@@ -32,15 +23,12 @@ extension MessageSender {
     }
 }
 
-/// "Kore-main" with the chat glyph, after a message's first line; under the pointer it reads
-/// "Kore-main · 11:02 PM" in place (no card over the text). A click shows that chat's tab.
 struct SenderTag: View {
     let entry: TranscriptStore.Entry
     let sender: MessageSender
     let actions: TranscriptActions
     @StateObject private var hovered = Local(false)
 
-    /// 20 pt at 100%.
     static var height: CGFloat { 20 * Zoom.shared.scale }
 
     var body: some View {
@@ -53,14 +41,11 @@ struct SenderTag: View {
             .storyID(StoryID.Transcript.sender(entry.id), press: { show(sender) })
     }
 
-    /// "Sent by Kore-main (10ea5a9b) via Arsenal, 11:02 PM": its short id only here.
     static func spoken(_ sender: MessageSender, viewer: String?) -> String {
         "Sent by \(sender.label(seenFrom: viewer)) (\(sender.short)) via Arsenal, \(sender.timeShown)"
     }
 }
 
-/// The tag's look, also where the rail's card starts with it: glyph and name, and the time after
-/// them while `hovered`.
 struct SenderTagLabel: View {
     let sender: MessageSender
     let viewer: String?
@@ -83,12 +68,8 @@ struct SenderTagLabel: View {
     }
 }
 
-/// A message's box with its sender's tag: beside the box's first line while there's room for the
-/// box beside it (its text's width, or `roomBeside`), else just above the box at its left.
 struct TagBeside: SwiftUI.Layout {
-    /// The box keeps at least this much width beside the tag before the tag moves above it.
     static let roomBeside: CGFloat = 320
-    /// The tag's top, beside the box: level with the box's first line.
     var firstLine: CGFloat = Inset.userBox.top
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -121,22 +102,14 @@ struct TagBeside: SwiftUI.Layout {
     }
 }
 
-/// Kore's report of a chat's work, a whisper: one line, never a box. The sender's glyph, the
-/// chat's name and how its work ended, then its last line faint and cut. A card waiting is amber
-/// with a dot, a CLI that ended red with one; the others neutral. Under the pointer the whole line
-/// and its time show in place; a click shows that chat's tab. Narrow, the last line gives way
-/// first, then the outcome; the name always shows.
 package struct ReportChip: View {
     let entry: TranscriptStore.Entry
     let report: MessageSender
-    /// Its place among its row's chips (a wake carries several).
     let index: Int
-    /// In a group: the group draws the ground.
     var grouped = false
     let actions: TranscriptActions
     @StateObject private var hovered = Local(false)
 
-    /// The outcome's colour: storylines read it here, not from pixels.
     package enum Tone: String, Sendable { case neutral, warning, danger }
 
     package static func tone(_ outcome: MessageSender.Outcome?) -> Tone {
@@ -180,7 +153,6 @@ package struct ReportChip: View {
                 Text(outcome.rawValue).foregroundStyle(toneColor).lineLimit(1).truncationMode(.tail).layoutPriority(2)
             }
             if open {
-                // The whole line and the time, in place: it wraps rather than covering anything.
                 Text(([report.last].compactMap { $0 } + [report.timeShown]).map { "· " + $0 }.joined(separator: " "))
                     .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
             } else if let last = report.last {
@@ -197,7 +169,6 @@ package struct ReportChip: View {
         .contentShape(Rectangle())
     }
 
-    /// The chip's height (22 pt at 100%).
     static var height: CGFloat { 22 * Zoom.shared.scale }
 
     static func spoken(_ report: MessageSender, viewer: String?) -> String {
@@ -207,7 +178,6 @@ package struct ReportChip: View {
     }
 }
 
-/// A Kore row's whispers: the one report a row is, or a wake's several as one tight group.
 struct ReportChips: View {
     let entry: TranscriptStore.Entry
     let actions: TranscriptActions

@@ -3,27 +3,22 @@ import KoreUI
 import LinkProtocol
 import src
 
-/// A command carried out in Kore, after the policy allows it against the chat as it is now (not
-/// as the client last saw it).
 @MainActor
 enum LinkActions {
     struct Outcome {
         var ok: Bool
         var code: ResultCode?
         var message: String?
-        /// A `chat.new`'s chat and window.
         var newChat: Chat?
         var newWindowId: String?
-        /// A `board.new`'s board.
         var newTabId: String?
 
         static let done = Outcome(ok: true)
         static func failed(_ code: ResultCode, _ message: String) -> Outcome { Outcome(ok: false, code: code, message: message) }
     }
 
-    /// `files`: a send's blobs, already saved where Kore keeps attachments.
-    static func apply(_ command: LinkCommand, chat: Chat?, files: [URL] = [], control: LinkControlLevel = .standard) -> Outcome {
-        if case .deny(let code, let message) = LinkPolicy.check(command, chat.map(LinkSnapshot.facts), control: control) {
+    static func apply(_ command: LinkCommand, chat: Chat?, files: [URL] = [], control: LinkControlLevel = .standard, fullAccess: Bool = false) -> Outcome {
+        if case .deny(let code, let message) = LinkPolicy.check(command, chat.map(LinkSnapshot.facts), control: control, fullAccess: fullAccess) {
             return .failed(code, message)
         }
         switch command {
@@ -44,7 +39,6 @@ enum LinkActions {
             case .allow: decision = .allow
             case .deny: decision = .deny
             case .approvePlan: decision = .approvePlan(autoAcceptEdits: false)
-            // Only full control gets here with it (`LinkPolicy`).
             case .approvePlanAcceptEdits: decision = .approvePlan(autoAcceptEdits: true)
             case .keepPlanning: decision = .keepPlanning
             case .submitAnswers: decision = .answers(answers ?? [:])
@@ -68,15 +62,12 @@ enum LinkActions {
             guard let chat = workspace.startChatFromLink(provider: provider) else { return .failed(.invalid, "No such CLI.") }
             return Outcome(ok: true, newChat: chat, newWindowId: windowId)
         case .control:
-            // Carried out by `LinkControlActions`, which may wait (a fork, a history rename).
             return .failed(.invalid, "Kore doesn't know that command.")
         case .unknown:
             return .failed(.invalid, "Kore doesn't know that command.")
         }
     }
 
-    /// Codex's "Implement this plan?": implementing leaves plan and asks for the work, as Kore's
-    /// own button does, without touching the draft in Kore.
     private static func planReady(_ chat: Chat, _ choice: LinkCommand.PlanChoice) -> Outcome {
         guard chat.approvals.offerImplementPlan else { return .failed(.goneCard, "No plan is waiting.") }
         switch choice {

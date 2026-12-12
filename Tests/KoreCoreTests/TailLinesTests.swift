@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// `TailLines` against a forward split of the same bytes, at every chunk size small enough to
-/// put each line edge (and each byte of a multi-byte character) at a chunk's edge.
 @Suite("Reading lines from a file's end")
 struct TailLinesTests {
     private func file(_ bytes: [UInt8]) throws -> URL {
@@ -13,7 +11,6 @@ struct TailLinesTests {
         return url
     }
 
-    /// The whole non-empty lines, newest first, with their offsets: what a forward read finds.
     private func expected(_ bytes: [UInt8]) -> [(UInt64, [UInt8])] {
         guard let last = bytes.lastIndex(of: 0x0A) else { return [] }
         var lines: [(UInt64, [UInt8])] = []
@@ -59,7 +56,6 @@ struct TailLinesTests {
         try check("{\"a\":1}\r\n{\"b\":2}\r\n\r\n{\"c\":3}\r\n")
     }
 
-    /// A line still being written (no newline yet) is left out, as a forward read leaves it.
     @Test func aPartialLastLineIsLeftOut() throws {
         try check("{\"a\":1}\n{\"b\":2}\n{\"c\":")
         try check("{\"only\": \"partial\"")
@@ -81,8 +77,6 @@ struct TailLinesTests {
     }
 }
 
-/// The newest page read from a transcript's end is the page the whole file gives, or `confirm`
-/// says it isn't and gives that one.
 @Suite("The newest page from a transcript's end")
 struct LatestPageTests {
     private func write(_ entries: [[String: Any]]) throws -> URL {
@@ -110,7 +104,6 @@ struct LatestPageTests {
         ]
     }
 
-    /// Lines no page reads, as long transcripts have between entries.
     private let filler: [String: Any] = ["type": "api-request", "body": String(repeating: "z", count: 300)]
 
     private func uuids(_ page: ClaudeHistory.Page) -> [String] { page.messages.compactMap { $0["uuid"]?.string } }
@@ -131,12 +124,9 @@ struct LatestPageTests {
         #expect(confirmed.page == nil)
         #expect(confirmed.earlier == whole.earlier)
         #expect(confirmed.earlier == "a1")
-        // Indexed up to where the page ended: what's written after is new.
         #expect(reader.length == latest.end)
     }
 
-    /// A boundary off the branch (another branch's) doesn't end the read: it goes back to the
-    /// branch's own.
     @Test func aBoundaryOffTheBranchIsReadPast() throws {
         let entries: [[String: Any]] = [
             boundary("b1", logical: nil), user("u1", "b1", "kept"), answer("a1", "u1", "yes"),
@@ -152,8 +142,6 @@ struct LatestPageTests {
         #expect(reader.confirm(latest).page == nil)
     }
 
-    /// History written twice: the end's copy of an entry isn't the one the whole file keeps, so
-    /// `confirm` gives the whole file's page.
     @Test func historyWrittenTwiceIsCorrected() throws {
         let entries: [[String: Any]] = [
             boundary("b1", logical: nil), user("u1", "b1", "hello"), answer("a1", "u1", "hi", meta: "first copy"),
@@ -207,7 +195,6 @@ struct TimestampTests {
         }
     }
 
-    /// Other forms are the formatter's to read.
     @Test func otherFormsAreNil() {
         for text in [
             "2026-10-20T08:43:46Z", "2026-10-20T08:43:46.741+05:30", "2026-10-20T08:43:46.741123Z", "2026-02-30T08:43:46.741Z",

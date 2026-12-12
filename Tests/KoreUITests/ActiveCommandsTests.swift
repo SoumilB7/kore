@@ -5,14 +5,10 @@ import Testing
 
 @testable import KoreUI
 
-/// Background shells, long foreground commands, monitors and scheduled jobs: each CLI's events
-/// as `ChatEvent`s (shapes from the 2026-10-25 probes), and the store the map and panes read.
 @MainActor
 @Suite("Active commands")
 struct ActiveCommandsTests {
     static let folder = URL(fileURLWithPath: "/tmp/kore-tests-commands")
-
-    // MARK: - Store
 
     @Test func theMarkCountsLiveRowsOnTheirNearestOwnerOnly() {
         let store = CommandsStore()
@@ -42,8 +38,6 @@ struct ActiveCommandsTests {
         #expect(store.summary == CommandsStore.Summary())
     }
 
-    /// A failed agent stays in sight under the chat, but it has ended: what it left running
-    /// counts on its own row and on the foot line alike.
     @Test func aFailedAgentsCommandCountsAsOutlived() {
         let store = CommandsStore()
         store.apply(.commandStarted(Self.shell("c1", owner: .sub("A"))))
@@ -82,8 +76,6 @@ struct ActiveCommandsTests {
         #expect(buffer.lines(2) == ["line 498", "line 499"])
         #expect(buffer.lines(1000).count < 40)
     }
-
-    // MARK: - Claude
 
     @Test func aClaudeBackgroundShellStartsAndIsStoppedByKore() throws {
         let t = ClaudeTranslator(folder: Self.folder, sessionId: "s1")
@@ -145,7 +137,6 @@ struct ActiveCommandsTests {
         #expect(Self.ends(moved) == [.failed(exit: 1)])
     }
 
-    /// Its own timeout sends a command to the background (it isn't killed): a shell from its start.
     @Test func aClaudeBashTimeoutIsABackgroundShell() throws {
         let t = ClaudeTranslator(folder: Self.folder, sessionId: "s1")
         let events = try Self.claude(
@@ -250,8 +241,6 @@ struct ActiveCommandsTests {
         #expect(Self.ends(events) == [.deleted(by: .agent)])
     }
 
-    /// Read back after Kore restarted: only what the history records, every row finished; one
-    /// with no recorded end ended with its CLI.
     @Test func aClaudeReplayShowsNothingLive() async throws {
         let lines = [
             #"{"type":"user","uuid":"u1","timestamp":"2026-10-21T10:00:00.000Z","message":{"role":"user","content":"Start them."}}"#,
@@ -270,8 +259,6 @@ struct ActiveCommandsTests {
         #expect(store.command("b2")?.state == .ended)
     }
 
-    // MARK: - Codex
-
     @Test func aCodexCommandStillRunningAtItsTurnsEndBecomesARow() {
         let t = CodexTranslator(folder: Self.folder)
         Self.codex(t, "turn/started", #"{"turn":{"id":"t1"}}"#)
@@ -286,16 +273,12 @@ struct ActiveCommandsTests {
         #expect(rows.first?.output == .stream)
         #expect(rows.first?.process?.id == "12")
         #expect(events.contains { if case .commandOutput("i-bg", "Forwarding\n") = $0 { true } else { false } })
-        // Its later output is the command's, not the tool row's.
         #expect(!events.contains { if case .toolOutput("i-bg", _, _) = $0 { true } else { false } })
         t.stopRequested("i-bg")
         Self.codex(t, "item/completed", Self.codexItem("i-bg", "failed", process: "12", exit: -1))
         #expect(Self.ends(t.take().events) == [.stopped(by: .user)])
     }
 
-    /// A revert (Codex's rollback) stops what the reverted turns started and still runs, and only
-    /// that (`CodexBackend.revert`): a terminal an earlier turn left running goes on, one that
-    /// ended is left alone.
     @Test func aCodexRevertTakesTheTerminalsItsTurnsLeftRunning() {
         let t = CodexTranslator(folder: Self.folder)
         Self.codex(t, "turn/started", #"{"turn":{"id":"t1"}}"#)
@@ -359,7 +342,6 @@ struct ActiveCommandsTests {
         #expect(Self.ends(t.take().events) == [.ended])
     }
 
-    /// A thread read back: an item that ran longer than its turn outlived it, a finished row.
     @Test func aCodexReplayShowsOutlivedItemsFinished() {
         let t = CodexTranslator(folder: Self.folder)
         let turn = Self.json(
@@ -375,8 +357,6 @@ struct ActiveCommandsTests {
         #expect(abs((store.command("long")?.duration ?? 0) - 6.933) < 0.001)
         #expect(store.command("killed")?.state == .stopped(by: .unknown))
     }
-
-    // MARK: - Helpers
 
     static func agent(_ id: String, parent: AgentID) -> AgentInfo {
         AgentInfo(id: id, parent: parent, toolId: id, name: id, type: nil, model: nil, prompt: nil, background: false)

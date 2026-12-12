@@ -5,10 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Background agents read back from a chat's transcript (`Fixtures/transcripts`, trimmed from a
-/// real session another client ran): two spawned in the background, the turn ending before them,
-/// and their notifications coming later, one taken mid-turn and one written to the transcript
-/// only. A fork's copy of the history kept only the second call's result.
 @MainActor
 @Suite("Background agents")
 struct BackgroundAgentsTests {
@@ -17,7 +13,6 @@ struct BackgroundAgentsTests {
         .appendingPathComponent("Fixtures/transcripts/claude-background-agents.jsonl")
 
     private let lines: [JSONValue]
-    /// Up to the turn's end: neither agent has finished.
     private var spawned: [JSONValue] { Array(lines.prefix(6)) }
 
     init() throws {
@@ -44,7 +39,6 @@ struct BackgroundAgentsTests {
         #expect(open.allSatisfy { $0.background })
     }
 
-    /// The backend runs on the one whose files still grow; its notification ends it later.
     @Test func oneStillRunningIsFollowedToItsEnd() {
         let translator = translator()
         let script = Script()
@@ -67,7 +61,6 @@ struct BackgroundAgentsTests {
         #expect(script.store.agentSummary.running.isEmpty)
     }
 
-    /// Read back whole, both end, each as its notification says, and neither shows as a message.
     @Test func theirNotificationsEndThemOnReadBack() {
         let translator = translator()
         let script = Script()
@@ -79,8 +72,6 @@ struct BackgroundAgentsTests {
         #expect(!script.lines.contains { $0.contains("task-notification") })
     }
 
-    /// Its meta file can say it finished before the notification comes: that ends it once, and
-    /// the notification still brings the status and result.
     @Test func endedByItsFilesThenByItsNotification() {
         let translator = translator()
         _ = translator.replay(spawned)
@@ -93,8 +84,6 @@ struct BackgroundAgentsTests {
         #expect(ends == ["toolu_bgB completed -", "toolu_bgB failed The publish step timed out."])
     }
 
-    /// Its card's avatar, the Agents button's stack and the map's row all know it runs in the
-    /// background (their rings are dashed).
     @Test func aBackgroundAgentCarriesTheCue() {
         let script = Script()
         script.on(.replayed(translator().replay(lines)))
@@ -106,9 +95,6 @@ struct BackgroundAgentsTests {
         #expect(script.store.agentSummary.first.allSatisfy { $0.background })
     }
 
-    /// The map groups agents by state: every running one, of both kinds, and every failed one,
-    /// under its nearest ancestor among them or the chat; the done and the stopped in their
-    /// groups, each under its nearest ancestor there, newest first; each group counts its kinds.
     @Test func theMapGroupsAgentsByState() {
         let script = Script()
         script.send("Go")
@@ -123,23 +109,18 @@ struct BackgroundAgentsTests {
             .agentFinished(id: "gone", .stopped, result: nil))
         _ = script.sections
         let map = script.store.agentTree()
-        // The failed one stays out with its running child.
         #expect(names(map.running) == ["helper", "scout", ".reader", "broke", ".left"])
-        // Each runs behind the chat: it, or an agent above it, is a background one.
         #expect(map.running.allSatisfy { $0.background })
         #expect(names(map.done) == ["writer", "done", ".note"])
         #expect(map.done.map(\.background) == [false, true, true])
         #expect(names(map.stopped) == ["gone"])
-        // The split counts.
         #expect(AgentMapRows.label(.done, map.done) == "Done 3 · 1 foreground · 2 background")
         #expect(AgentMapRows.label(.stopped, map.stopped) == "Stopped 1 · 1 background")
         #expect(AgentMapRows.split(map.done.filter { !$0.background }) == "1 foreground")
         #expect(AgentMapRows.split([]) == "")
-        // Counted as the agents that did work, as before.
         #expect(script.store.agentSummary.count == 8)
         #expect(script.store.agentSummary.stopped == 1)
 
-        // Run again, it's back among the running in its place; its done agent stays in Done.
         script.on(.agentResumed(id: "done"))
         _ = script.sections
         let resumed = script.store.agentTree()
@@ -157,9 +138,6 @@ struct BackgroundAgentsTests {
         nodes.map { String(repeating: ".", count: $0.depth) + $0.id }
     }
 
-    /// One its own files say ended, with no notification in the transcript (a fork's copy of
-    /// the call, its notification in the session it came from): it ends with the time its
-    /// transcript spans, not the moment the chat was read back.
     @Test func oneEndedByItsFilesKeepsItsTime() {
         let translator = translator()
         let script = Script()
@@ -173,8 +151,6 @@ struct BackgroundAgentsTests {
         #expect(names(script.store.agentTree().done) == ["toolu_bgB", "toolu_bgA"])
     }
 
-    /// Its tokens, read from its transcript's last model call, are marked approximate; a
-    /// notification's own count, read later, is exact.
     @Test func oneEndedByItsFilesHasApproximateTokens() {
         let translator = translator()
         let script = Script()
@@ -191,8 +167,6 @@ struct BackgroundAgentsTests {
         #expect(script.store.agent("toolu_bgA").flatMap(AgentMeter.tokens(of:)) == "241k")
     }
 
-    // MARK: Codex
-
     private func activity(_ kind: String, _ id: String, thread: String = "child") -> CodexItem {
         CodexItem(.object([
             "id": .string(id), "type": .string("subAgentActivity"), "kind": .string(kind),
@@ -208,8 +182,6 @@ struct BackgroundAgentsTests {
         CodexEvent(notification: "turn/completed", params: turnParams(id, status))
     }
 
-    /// A Codex child thread that finished within its parent's turn (its end an item of that
-    /// turn) is no background agent: it folds into Done as a foreground one, with its totals.
     @Test func aCodexChildThatFinishedInItsTurnIsDoneInTheForeground() {
         let translator = CodexTranslator(folder: URL(fileURLWithPath: "/tmp"))
         let script = Script()
@@ -234,8 +206,6 @@ struct BackgroundAgentsTests {
         #expect(script.store.agent("child")?.tokens == 900)
     }
 
-    /// A child's activity naming the thread above it (the chat's own, at /root) adds no agent:
-    /// once it did, as one that ran forever, under the child that named it.
     @Test func aCodexChildNamingItsParentAddsNoAgent() {
         let translator = CodexTranslator(folder: URL(fileURLWithPath: "/tmp"))
         translator.translate(.threadStarted(threadId: "main", model: nil, raw: .null))
@@ -248,9 +218,6 @@ struct BackgroundAgentsTests {
         #expect(translator.unfinishedAgents() == ["child"])
     }
 
-    /// One still running when its parent's turn ends runs on in the background, as a Claude agent
-    /// run in the background does: running under the chat, a background one, ended by its own
-    /// turn, then in Done.
     @Test func aCodexChildRunningAtItsTurnsEndRunsInTheBackground() {
         let translator = CodexTranslator(folder: URL(fileURLWithPath: "/tmp"))
         let script = Script()
@@ -286,9 +253,6 @@ struct BackgroundAgentsTests {
         #expect(script.store.agent("child")?.result == "Found it.")
     }
 
-    /// Read back, the same: a child whose end the turn's items hold stays in the tree; one whose
-    /// end comes in a later turn ran on in the background. A turn stopped, or still running in
-    /// another client, leaves its children as they are.
     @Test func aCodexReadBackMarksTheSameChildrenBackground() {
         func turn(_ id: String, _ status: String, _ items: [CodexItem]) -> JSONValue {
             .object(["id": .string(id), "status": .string(status), "items": .array(items.map(\.raw))])
@@ -313,8 +277,6 @@ struct BackgroundAgentsTests {
         #expect(map.done.map(\.id).contains("quick"))
     }
 
-    /// A child thread another client runs outlives its parent's turn: its rollout says it still
-    /// runs until its turn's end is written there, with its last answer.
     @Test func aCodexChildIsReadFromItsRollout() throws {
         let translator = CodexTranslator(folder: URL(fileURLWithPath: "/tmp"))
         let item = CodexItem(.object([

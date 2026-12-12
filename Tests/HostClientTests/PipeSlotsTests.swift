@@ -4,9 +4,6 @@ import LinkProtocol
 import Synchronization
 import Testing
 
-/// This Mac's copies over a box's pipes: two at once (the box's own cap), the rest in turn, each
-/// told how many are ahead, each starting by itself as a slot frees (2026-12-05: six chats pasted
-/// at once, three failed with the box's refusal).
 @MainActor
 @Suite("pipe slots")
 struct PipeSlotsTests {
@@ -26,22 +23,17 @@ struct PipeSlotsTests {
             })
             await settle()
         }
-        // Four waiting: 2, 3, 4 and 5 ahead of each.
         #expect(slots.running("mybox") == 2 && slots.waiting("mybox") == 4)
         #expect(places[3]?.last == 2 && places[4]?.last == 3 && places[5]?.last == 4 && places[6]?.last == 5)
-        // Another box isn't held up.
         #expect(await slots.take("otherbox"))
-        // One ends: the first waiting starts, the others move up.
         slots.give("mybox")
         #expect(await waiters[0].value)
         await settle()
         #expect(started == [3] && places[4]?.last == 2 && places[6]?.last == 4)
-        // One waiting is cancelled: it leaves the line, the ones behind move up.
         waiters[1].cancel()
         #expect(await waiters[1].value == false)
         await settle()
         #expect(slots.waiting("mybox") == 2 && places[5]?.last == 2 && places[6]?.last == 3)
-        // The rest start as slots free, in order; all of them in the end.
         for _ in 0..<4 { slots.give("mybox"); await settle() }
         #expect(started == [3, 5, 6] && slots.running("mybox") == 0 && slots.waiting("mybox") == 0)
     }
@@ -53,7 +45,6 @@ struct PipeSlotsTests {
         #expect(PipeSlots.waitingLine(1) == "Waiting · 1 copy ahead" && PipeSlots.waitingLine(2) == "Waiting · 2 copies ahead")
     }
 
-    /// Over a pipe, rsync's "unexpected end of file" is the pipe's end: never "over SSH".
     @Test func aPipesEndIsNeverSaidAsSSH() {
         let said = "rsync: unexpected end of file"
         #expect(BoxCopyWords.why(status: 255, said: said, overPipe: false) == .unreachable)
@@ -62,8 +53,6 @@ struct PipeSlotsTests {
         #expect(BoxCopyWords.why(status: 255, said: "kore pipe: Two copies to this box are running already", overPipe: true) == .busy)
     }
 
-    /// A box-to-box send waits on the sender's two pipes into the receiver, apart from this Mac's
-    /// two there and from the reverse direction's.
     @Test func boxToBoxSendsWaitOnTheirOwnPair() async {
         let slots = PipeSlots(perBox: 2)
         let mac1 = await slots.take("b"), mac2 = await slots.take("b")

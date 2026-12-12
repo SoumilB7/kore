@@ -2,9 +2,6 @@ import AppKit
 import KoreUI
 import src
 
-/// "@" in the composer opens one search over the folder's files, the models and the rest:
-/// "@Read" and Return attach README.md as a chip, the "@Read" gone; "@hai" and Return switch the
-/// chat to Haiku with nothing typed left behind.
 final class AtMentionPicks: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {

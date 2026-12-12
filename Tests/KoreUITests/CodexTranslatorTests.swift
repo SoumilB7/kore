@@ -5,7 +5,6 @@ import KoreCore
 
 @testable import KoreUI
 
-/// Recorded app-server runs (gpt-6-luna) through `CodexTranslator`, fed as `CodexBackend` feeds it.
 @MainActor
 @Suite("Codex translator")
 struct CodexTranslatorTests {
@@ -18,7 +17,6 @@ struct CodexTranslatorTests {
             ])
     }
 
-    /// `turn/steer` joins the running turn: one turn, the message placed after the command.
     @Test func aSteeredMessage() throws {
         let events = try Drive.codex("codex-steer")
         let delivered = events.compactMap { if case .queuedMessage(let id, .inTurn(let after)) = $0 { (id, after) } else { nil } }
@@ -31,8 +29,7 @@ struct CodexTranslatorTests {
         #expect(shape.last == "turnFinished completed")
     }
 
-    /// Stop: the turn ends interrupted at once. Codex's unified exec keeps the command running,
-    /// and its item completes later on its own.
+    // After turn/interrupt, Codex unified exec keeps the command running and completes its item later.
     @Test func aStoppedTurn() throws {
         let shape = shape(try Drive.codex("codex-stop"))
         let stopped = try #require(shape.firstIndex(of: "turnFinished interrupted"))
@@ -40,9 +37,7 @@ struct CodexTranslatorTests {
         #expect(shape[stopped...].contains("toolFinished"))
     }
 
-    /// A compaction Codex can't run (the thread's model isn't the account's): one line with the
-    /// API's message, not its JSON, and no second line for its turn (Codex's `error`
-    /// notification and the failed turn both carry it).
+    // Codex reports a failure both as an error notification and on the failed turn; show it once.
     @Test func aFailedCompactionIsOneParsedLine() throws {
         let events = try Drive.codex("codex-compact-failed")
         let failures = events.compactMap { if case .compactionFailed(let reason) = $0 { reason } else { nil } }
@@ -50,16 +45,13 @@ struct CodexTranslatorTests {
         #expect(shape(events).suffix(3) == ["compactionStarted false", "compactionFailed", "turnFinished completed"])
     }
 
-    /// Moved to the fallback model first, it compacts: the divider, then the context it left.
     @Test func aCompactionOnTheFallbackModel() throws {
         let events = try Drive.codex("codex-compact-fallback")
         #expect(shape(events).suffix(3) == ["compactionStarted false", "compacted", "turnFinished completed"])
         let used = events.compactMap { if case .contextUsage(let usage) = $0 { usage.used } else { nil } }
         #expect(used.last == 5482)
     }
-    /// `turn/interrupt` during a compaction: its turn ends "interrupted" with the item never
-    /// completed. Kore's own compaction turn adds no line; one Codex ran in the user's turn
-    /// stops that turn.
+    // turn/interrupt during a Codex compaction ends the turn "interrupted" with the item never completed.
     @Test(arguments: [true, false])
     func anInterruptedCompaction(requested: Bool) {
         let translator = CodexTranslator(folder: URL(fileURLWithPath: "/tmp/compact-stop"))

@@ -1,30 +1,20 @@
 import Foundation
 import src
 
-/// The readings behind a notebook's outputs (design §2), kept apart from the views so they're
-/// tested as plain values: which MIME type shows, terminal text as a terminal leaves it,
-/// traceback colours and a DataFrame's HTML as a table (LaTeX is typeset: `NotebookMath`).
 enum NotebookOutputKit {}
 
-// MARK: - The richest MIME type
-
-/// What one display_data / execute_result shows: the richest type it carries, as VS Code and
-/// Jupyter pick it (image, SVG, HTML, Markdown, LaTeX, then text).
 enum NotebookRich: Equatable, Sendable {
     static func pick(_ bundle: MimeBundle) -> NotebookRich { pick { bundle.text($0) } }
 
     case image(Data)
     case svg(String)
-    /// A DataFrame (or any HTML table), read into rows.
     case table(NotebookTable)
-    /// Other HTML: its text/plain when there is one, else its text without tags.
     case html(String, plain: String)
     case markdown(String)
     case latex(String)
     case text(String)
     case nothing
 
-    /// From a MIME bundle (nbformat `data`): `text` reads a type's value (lists of lines joined).
     static func pick(_ text: (String) -> String?) -> NotebookRich {
         for type in ["image/png", "image/jpeg", "image/gif", "image/webp"] {
             if let encoded = text(type), let bytes = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters) { return .image(bytes) }
@@ -42,16 +32,11 @@ enum NotebookRich: Equatable, Sendable {
     }
 }
 
-// MARK: - Terminal text
-
 enum NotebookTerminal {
-    /// nbformat keeps the trailing newline of the last line.
     static func trimmed(_ text: String) -> String {
         text.hasSuffix("\n") ? String(text.dropLast()) : text
     }
 
-    /// Stream text as a terminal leaves it: a carriage return starts its line again (tqdm's bar
-    /// redraws in place), a backspace takes the character before it.
     static func settled(_ text: String) -> String {
         guard text.contains("\r") || text.contains("\u{8}") else { return text }
         var lines: [String] = []
@@ -76,7 +61,6 @@ enum NotebookTerminal {
         return lines.joined(separator: "\n")
     }
 
-    /// The first `count` lines and how many there are in all.
     static func head(_ text: String, lines count: Int) -> (shown: String, total: Int)? {
         var total = 1
         var cut: String.Index?
@@ -89,9 +73,6 @@ enum NotebookTerminal {
     }
 }
 
-// MARK: - ANSI colours
-
-/// A traceback's terminal colours, as runs Kore colours with its own palette (design §2e).
 struct NotebookANSI: Equatable, Sendable {
     enum Tone: Equatable, Sendable { case plain, red, green, yellow, blue, magenta, cyan, dim }
 
@@ -101,7 +82,6 @@ struct NotebookANSI: Equatable, Sendable {
         var bold: Bool
     }
 
-    /// SGR sequences read; any other escape is dropped.
     static func runs(_ text: String) -> [Run] {
         var runs: [Run] = []
         var tone = Tone.plain
@@ -159,7 +139,6 @@ struct NotebookANSI: Equatable, Sendable {
             case 35, 95: tone = .magenta
             case 36, 96: tone = .cyan
             case 38:
-                // 38;5;n or 38;2;r;g;b: the nearest of the eight.
                 if index + 2 < codes.count, codes[index + 1] == 5 {
                     tone = Self.tone(of256: codes[index + 2])
                     index += 2
@@ -197,10 +176,6 @@ struct NotebookANSI: Equatable, Sendable {
     static func stripped(_ text: String) -> String { runs(text).map(\.text).joined() }
 }
 
-// MARK: - HTML tables (DataFrames)
-
-/// An HTML table as pandas writes a DataFrame: header rows, then body rows whose first cells
-/// may be `th` (the index). The note pandas adds under a cut frame ("5 rows × 3 columns").
 struct NotebookTable: Equatable, Sendable {
     struct Cell: Equatable, Sendable {
         var text: String
@@ -216,7 +191,6 @@ struct NotebookTable: Equatable, Sendable {
             let tableEnd = html.range(of: "</table>", options: [.caseInsensitive, .backwards])
         else { return nil }
         let table = String(html[tableStart.lowerBound..<tableEnd.upperBound])
-        // Nothing but the table and a note: other HTML (a styled report) isn't a frame.
         let outside = stripTags(String(html[..<tableStart.lowerBound]) + String(html[tableEnd.upperBound...]))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard outside.count < 80, !table.lowercased().contains("<table", after: 1) else { return nil }
@@ -227,7 +201,6 @@ struct NotebookTable: Equatable, Sendable {
         for (range, cells) in Self.rows(in: table) {
             if let theadEnd, range.lowerBound < theadEnd.lowerBound { head.append(cells) } else { rows.append(cells) }
         }
-        // No thead: a first row of only th is the header.
         if theadEnd == nil, let first = rows.first, first.allSatisfy(\.header) {
             head = [first]
             rows.removeFirst()
@@ -260,7 +233,6 @@ struct NotebookTable: Equatable, Sendable {
             let end = row.range(of: closer, options: .caseInsensitive, range: tagEnd.upperBound..<row.endIndex)
             let content = String(row[tagEnd.upperBound..<(end?.lowerBound ?? row.endIndex)])
             let cell = Cell(text: stripTags(content).trimmingCharacters(in: .whitespacesAndNewlines), header: header)
-            // colspan repeats the cell as blanks after it, so columns line up.
             cells.append(cell)
             if let span = Self.span(attributes), span > 1 { cells += Array(repeating: Cell(text: "", header: header), count: span - 1) }
             search = (end?.upperBound ?? row.endIndex)..<row.endIndex
@@ -273,7 +245,6 @@ struct NotebookTable: Equatable, Sendable {
         return Int(attributes[range].filter(\.isNumber))
     }
 
-    /// Text without tags, entities decoded, runs of white space as one.
     static func stripTags(_ html: String) -> String {
         var text = html.replacingOccurrences(of: "<br\\s*/?>", with: "\n", options: [.regularExpression, .caseInsensitive])
         text = text.replacingOccurrences(of: "<style[^>]*>[\\s\\S]*?</style>", with: "", options: [.regularExpression, .caseInsensitive])
@@ -287,7 +258,6 @@ struct NotebookTable: Equatable, Sendable {
         for (entity, char) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&nbsp;", " "), ("&times;", "×"), ("&hellip;", "…")] {
             out = out.replacingOccurrences(of: entity, with: char)
         }
-        // Numeric entities, then the ampersand last.
         while let range = out.range(of: "&#[0-9]+;", options: .regularExpression),
             let code = UInt32(out[range].dropFirst(2).dropLast()), let scalar = Unicode.Scalar(code)
         {
@@ -296,17 +266,14 @@ struct NotebookTable: Equatable, Sendable {
         return out.replacingOccurrences(of: "&amp;", with: "&")
     }
 
-    /// The table as tab-separated text (Copy Output), header first.
     var tsv: String {
         (head + rows).map { $0.map(\.text).joined(separator: "\t") }.joined(separator: "\n")
     }
 
-    /// As CSV for Kore's grid ("Open in the grid"): the last header row names the columns.
     var csv: String {
         func quote(_ s: String) -> String { s.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" }) ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s }
         let width = (head + rows).map(\.count).max() ?? 0
         var names = head.last?.map(\.text) ?? []
-        // pandas' second header row names the index alone: fold it into the first.
         if head.count == 2, let first = head.first?.map(\.text), let second = head.last?.map(\.text) {
             names = zip(first, second).map { $0.isEmpty ? $1 : $0 }
         }

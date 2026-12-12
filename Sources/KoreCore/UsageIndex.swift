@@ -1,15 +1,6 @@
 import Foundation
 
-/// The CLIs' own records of what each request used, indexed per file and kept between runs, so
-/// a refresh reads only what was appended since: Claude's transcripts (`message.usage` on each
-/// assistant line) and Codex's rollouts (`token_count` events and the plan's `rate_limits`
-/// with them). Per file: where the last read stopped, and one small record per request inside
-/// the horizon. Only lines that can hold usage are decoded; the rest are skipped by a byte search.
-/// Files are append-only; one that shrank or was replaced is read again from its start.
-/// Blocking file IO: `KoreUsage` runs it off the main thread.
 struct UsageFileScan {
-    /// Each whole line from `offset`, as raw bytes; returns where the last whole line ends (a
-    /// line still being written is left for next time).
     static func lines(_ url: URL, from offset: UInt64, _ body: (UnsafeRawBufferPointer) -> Void) -> UInt64 {
         let fd = open(url.path, O_RDONLY)
         guard fd >= 0 else { return offset }
@@ -55,7 +46,6 @@ struct UsageFileScan {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    /// (inode, size, modified, born) of a file.
     static func info(_ url: URL) -> (inode: UInt64, size: UInt64, modified: Double, born: Double)? {
         var info = stat()
         guard stat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
@@ -68,7 +58,6 @@ struct UsageFileScan {
     static func clipped(_ value: Double) -> UInt32 { UInt32(min(max(value, 0), Double(UInt32.max))) }
 }
 
-/// A list of strings stored once, referred to by number.
 struct UsageNames: Codable {
     var list: [String] = []
     private var index: [String: UInt16] = [:]
@@ -94,10 +83,6 @@ struct UsageNames: Codable {
     func name(_ id: UInt16) -> String { Int(id) < list.count ? list[Int(id)] : "" }
 }
 
-// MARK: - Claude
-
-/// Claude's transcripts: `projects/<folder>/<session>.jsonl` and each session's agents in
-/// `projects/<folder>/<session>/subagents/*.jsonl`.
 struct ClaudeUsageIndex {
     struct Record {
         var key: UInt64
@@ -108,7 +93,6 @@ struct ClaudeUsageIndex {
         var cacheWrite5m: UInt32
         var cacheWrite1h: UInt32
         var model: UInt16
-        /// 1: written by a stream-json client (`entrypoint: sdk-cli`); 2: in a scratch folder.
         var flags: UInt8
 
         var tokens: ClaudeTokens {
@@ -123,11 +107,9 @@ struct ClaudeUsageIndex {
         var offset: UInt64
         var born: Double
         var session: String
-        /// The agent, for an agent's own file.
         var agent: String?
         var cwd: String?
         var count: Int
-        /// Not stored with the rest: the records follow the header.
         var records: [Record] = []
 
         enum CodingKeys: CodingKey { case inode, offset, born, session, agent, cwd, count }
@@ -135,19 +117,15 @@ struct ClaudeUsageIndex {
 
     var files: [String: File] = [:]
     var models = UsageNames()
-    /// The earliest time kept.
     var horizon = Date.distantFuture
 
     static let assistant = Array(#""type":"assistant""#.utf8)
     static let usage = Array(#""usage":"#.utf8)
     static let cwdKey = Array(#""cwd":"#.utf8)
 
-    /// Reads what's new in every file touched since `since`; drops files and records older.
-    /// Returns whether anything changed.
     mutating func refresh(root: URL, since: Date) -> Bool {
         var changed = false
         if since < horizon {
-            // Further back than what's kept: read again from the start.
             changed = !files.isEmpty
             files = [:]
             horizon = since
@@ -188,8 +166,6 @@ struct ClaudeUsageIndex {
         var cwd = file.cwd
         var models = self.models
         file.offset = UsageFileScan.lines(url, from: file.offset) { line in
-            // The chat's folder is where its session began: the first line that names one, not
-            // a later turn's, which may have moved into a subfolder.
             if cwd == nil, UsageFileScan.contains(line, Self.cwdKey), let entry = UsageFileScan.object(line) {
                 cwd = entry["cwd"] as? String
             }
@@ -215,7 +191,6 @@ struct ClaudeUsageIndex {
                 cacheWrite5m: UsageFileScan.clipped(write5m), cacheWrite1h: UsageFileScan.clipped(write1h), model: models.id(model),
                 flags: flags)
             if let at = byKey[record.key] {
-                // A streamed copy: each field the larger.
                 var kept = records[at]
                 kept.input = max(kept.input, record.input)
                 kept.output = max(kept.output, record.output)
@@ -235,7 +210,6 @@ struct ClaudeUsageIndex {
         file.cwd = cwd
     }
 
-    /// Every transcript under `root` as (path from root, session, agent).
     static func list(_ root: URL) -> [(String, String, String?)] {
         let files = FileManager.default
         var out: [(String, String, String?)] = []
@@ -259,7 +233,6 @@ struct ClaudeUsageIndex {
         return out
     }
 
-    /// Each request once (the oldest file's copy), weighed and marked Kore's or not.
     func requests(known: KoreSessions.Known) -> [UsageRequest] {
         var copies: [UsageCopy<(path: String, record: Record)>] = []
         for (path, file) in files {
@@ -291,9 +264,6 @@ struct ClaudeUsageIndex {
     }
 }
 
-// MARK: - Codex
-
-/// Codex's rollouts: `sessions/YYYY/MM/DD/rollout-*.jsonl`, one per thread.
 struct CodexUsageIndex {
     struct Record {
         var key: UInt64
@@ -302,7 +272,6 @@ struct CodexUsageIndex {
         var cached: UInt32
         var output: UInt32
         var model: UInt16
-        /// The limit its thread reported against, as a name id; `UInt16.max` for the plain one.
         var limit: UInt16
         var minutes1: Int32
         var resets1: Double
@@ -326,10 +295,7 @@ struct CodexUsageIndex {
         var parent: String?
         var originator: String?
         var cwd: String?
-        /// Its first prompt's first line, as Codex's own list names a thread without a name.
         var title: String?
-        /// Carried between reads: the model in use, the last total counted, and the windows
-        /// and limit its last snapshot reported.
         var model: String?
         var total: Double = 0
         var limit: UInt16 = .max
@@ -430,7 +396,6 @@ struct CodexUsageIndex {
                 let info = payload["info"] as? [String: Any]
                 guard let total = info?["total_token_usage"] as? [String: Any], let last = info?["last_token_usage"] as? [String: Any] else { return }
                 let sum = UsageFileScan.number(total["total_tokens"])
-                // Repeats of an unchanged total aren't requests.
                 guard sum > state.total else { return }
                 state.total = sum
                 guard time >= floor else { return }
@@ -452,7 +417,6 @@ struct CodexUsageIndex {
         file = state
     }
 
-    /// Every rollout under `root`, as its path from root.
     static func list(_ root: URL) -> [String] {
         let files = FileManager.default
         var out: [String] = []
@@ -471,7 +435,6 @@ struct CodexUsageIndex {
         return out
     }
 
-    /// Each request once, its chat the thread's root (a spawned thread's parent, and so on up).
     func requests() -> [UsageRequest] {
         var parents: [String: String] = [:]
         var originators: [String: String] = [:]
@@ -513,7 +476,6 @@ struct CodexUsageIndex {
         }
     }
 
-    /// Each thread's title, where its rollout has one.
     func titles() -> [String: String] {
         var titles: [String: String] = [:]
         for file in files.values {
@@ -522,9 +484,6 @@ struct CodexUsageIndex {
         return titles
     }
 
-    /// The plan's readings in the rollouts for a window of `minutes` (and `limit`) that resets
-    /// at `resetsAt`, from the chats `thread` keeps (by each thread's root: a thread reads its
-    /// own login's plan).
     func points(
         minutes: Int, limit: String?, resetsAt: Date, slack: TimeInterval = 1800, thread keep: (String?, Date) -> Bool = { _, _ in true }
     ) -> [UsagePoint] {
@@ -541,7 +500,6 @@ struct CodexUsageIndex {
         }
         var out: [UsagePoint] = []
         for file in files.values {
-            // A spawned thread reads its root chat's login.
             let chat = root(file.thread)
             for point in file.points where Int(point.minutes) == minutes && keep(chat, Date(timeIntervalSince1970: point.time)) {
                 let name = point.limit == .max ? nil : names.name(point.limit)
@@ -553,10 +511,6 @@ struct CodexUsageIndex {
     }
 }
 
-// MARK: - Kept between runs
-
-/// The index as one file in Kore's Caches: a JSON header (each file's place and counts, the
-/// name lists), then each file's records as they are in memory.
 enum UsageIndexStore {
     static let version = 2
 

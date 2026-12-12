@@ -3,15 +3,12 @@ import HostClient
 import LinkProtocol
 import src
 
-/// The box's end of a link, scripted by a test: frames over a pair of pipes, as `kore-host attach`
-/// would carry them over SSH.
 @MainActor
 final class FakeHost {
     let transport: PipeTransport
-    private var inbox: [[String: Any]] = []
+    private(set) var inbox: [[String: Any]] = []
     private var pump: Task<Void, Never>?
     private(set) var closed = false
-    /// Told once the client's side ends the link.
     let ended = Feed<Int>()
 
     init(transport: PipeTransport) {
@@ -31,7 +28,6 @@ final class FakeHost {
         }
     }
 
-    /// A client transport and the host on its other end.
     static func pair() -> (client: PipeTransport, host: FakeHost) {
         let toHost = Pipe(), toClient = Pipe()
         let client = PipeTransport(input: toClient.fileHandleForReading, output: toHost.fileHandleForWriting)
@@ -45,9 +41,6 @@ final class FakeHost {
         transport.send((try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data())
     }
 
-    /// The next message of that type the client sent, waiting for it.
-    /// The next message of that type, polled: as soon as it comes, or nil after `seconds` (a test
-    /// that checks nothing came passes its own short bound).
     func next(_ type: String, within seconds: Double = 30) async -> [String: Any]? {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
@@ -67,18 +60,15 @@ final class FakeHost {
         }
     }
 
-    /// The next message of that type the client sent: when it comes, no polling and no clock.
     func take(_ type: String) async -> [String: Any] {
         if let i = inbox.firstIndex(where: { $0["t"] as? String == type }) { return inbox.remove(at: i) }
         return await withCheckedContinuation { takers.append((type, $0)) }.object
     }
 
-    /// Everything the client sent that wasn't taken yet.
     var pending: [[String: Any]] { inbox }
 
     func close() { transport.close() }
 
-    /// Challenge, hello, welcome and snapshot.
     func handshake(windows: [LinkWindow], chats: [ChatMeta], caps: [String] = ["tx", "control", "stream"]) async -> [String: Any]? {
         send(.challenge(nonce: "bm9uY2U="))
         guard let hello = await next("hello") else { return nil }
@@ -92,10 +82,7 @@ final class FakeHost {
     }
 }
 
-/// Waits for a condition on the main actor.
 @MainActor
-/// Polls until `condition` holds: as soon as it does. The bound only ends a wait that never would;
-/// 3 s ran out on a busy Mac (a gate's parallel run) with the condition on its way.
 func until(_ seconds: Double = 30, _ condition: () -> Bool) async -> Bool {
     let end = Date().addingTimeInterval(seconds)
     while Date() < end {
@@ -105,7 +92,6 @@ func until(_ seconds: Double = 30, _ condition: () -> Bool) async -> Bool {
     return condition()
 }
 
-/// What a backend said, collected as it says it.
 @MainActor
 final class EventLog {
     private(set) var events: [ChatEvent] = []
@@ -124,7 +110,6 @@ final class EventLog {
         }
     }
 
-    /// Replays opened up, in order.
     var flat: [ChatEvent] {
         events.flatMap { event -> [ChatEvent] in
             switch event {

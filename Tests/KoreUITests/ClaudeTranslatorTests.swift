@@ -5,7 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Recorded Claude runs (haiku) through `ClaudeTranslator`, fed as `ClaudeBackend` feeds it.
 @MainActor
 @Suite("Claude translator")
 struct ClaudeTranslatorTests {
@@ -20,8 +19,6 @@ struct ClaudeTranslatorTests {
         #expect(call?.detail.contains("echo hi") == true)
     }
 
-    /// A rollback (or a fork) finds a message by its id; by its text only where one message has
-    /// it, Kore's notes of attached files after it allowed, and a peer's by the words it said.
     @Test func aRollbackFindsItsMessage() throws {
         let lines = [
             #"{"type":"user","uuid":"u1","message":{"role":"user","content":"yes"}}"#,
@@ -39,8 +36,6 @@ struct ClaudeTranslatorTests {
         #expect(throws: ForkError.notFound) { try ClaudeBackend.message(nil, "lo", in: messages) }
     }
 
-    /// A message the CLI took into a running turn reads back in it, as it showed live: no turn
-    /// of its own starts there.
     @Test func aMessageTakenMidTurnReadsBackInTheTurn() async throws {
         let lines = [
             #"{"type":"user","uuid":"u1","timestamp":"2026-10-21T10:00:00Z","message":{"role":"user","content":"Run it"}}"#,
@@ -57,8 +52,6 @@ struct ClaudeTranslatorTests {
         #expect(users.map(\.inTurn) == [false, true])
     }
 
-    /// Why a rollback emptied the wheel: a history's replay reports its fill with no window (its
-    /// translator never heard the CLI), and it's applied after the relaunched CLI's reading.
     @Test func aReplayReportsItsFillWithoutAWindow() async throws {
         let lines = [
             #"{"type":"user","uuid":"u1","timestamp":"2026-10-21T10:00:00Z","message":{"role":"user","content":"Hi"}}"#,
@@ -71,7 +64,6 @@ struct ClaudeTranslatorTests {
         #expect(readings.allSatisfy { $0.window == nil })
     }
 
-    /// A CLI that ends as it starts says why in words: a JSON error's message, never the JSON.
     @Test func anExitAtStartSaysWhyInWords() {
         let json = CLIExecutable.ExitedAtStart(name: "claude", status: 1, output: #"{"type":"error","message":"Being updated"}"# + "\n")
         #expect(json.errorDescription == "the claude CLI exited as it started: Being updated")
@@ -82,10 +74,6 @@ struct ClaudeTranslatorTests {
         #expect(SessionLog.cause(CLIExecutable.Failure.notFound(name: "claude", searched: [])) == "missing")
     }
 
-    /// Stop during a Bash call: the call shows stopped, not failed, and the turn interrupted.
-    /// The mode a session reads back in is the one the user's last prompt was sent in: a
-    /// background task's notification or a peer's message records the mode the CLI was launched
-    /// in, and doesn't count.
     @Test func theModeReadBackIsTheUsersLastPrompts() async throws {
         let lines = [
             #"{"type":"user","uuid":"u1","timestamp":"2026-10-21T10:00:00Z","permissionMode":"auto","origin":{"kind":"human"},"message":{"role":"user","content":[{"type":"text","text":"Go on."}]}}"#,
@@ -109,8 +97,6 @@ struct ClaudeTranslatorTests {
         #expect(shape.last == "turnFinished interrupted")
     }
 
-    /// EnterPlanMode and an approved ExitPlanMode change the mode, each with the agent as its
-    /// cause; the plan file's Write is a file change.
     @Test func planModeByTheAgent() throws {
         let events = try Drive.claude("claude-plan")
         let modes = events.compactMap { if case .modeChanged(let change) = $0 { change } else { nil } }
@@ -122,7 +108,6 @@ struct ClaudeTranslatorTests {
         #expect(shape.last == "turnFinished completed")
     }
 
-    /// `/compact`: started (asked for, so not auto), the divider, the summary.
     @Test func aCompaction() throws {
         let events = try Drive.claude("claude-compact")
         let shape = shape(events)
@@ -134,8 +119,6 @@ struct ClaudeTranslatorTests {
         #expect(summary?.isEmpty == false)
     }
 
-    /// A /compact typed in the terminal, read back: the divider and the summary, and none of the
-    /// command's caveat, name or output as a message.
     @Test func aTypedCompactReadBack() throws {
         let lines = [
             #"{"type":"user","uuid":"u1","timestamp":"2026-10-21T10:00:00Z","message":{"role":"user","content":"Reply with just OK."}}"#,
@@ -154,7 +137,6 @@ struct ClaudeTranslatorTests {
         #expect(tail == ["compacted", "summary"])
     }
 
-    /// A message sent mid-turn is taken at the next tool boundary: after the Bash call.
     @Test func queuedIntoTheRunningTurn() throws {
         let events = try Drive.claude("claude-queued-inturn")
         let queued = events.compactMap { if case .messageQueued(let id, _, _) = $0 { id } else { nil } }
@@ -166,7 +148,6 @@ struct ClaudeTranslatorTests {
         #expect(shape(events).filter { $0.hasPrefix("turnStarted") }.count == 1)
     }
 
-    /// A message sent while the answer streams (no tool boundary) becomes the next turn.
     @Test func queuedAsTheNextTurn() throws {
         let events = try Drive.claude("claude-queued-nextturn")
         guard let at = events.firstIndex(where: { if case .queuedMessage(_, .nextTurn) = $0 { true } else { false } }),

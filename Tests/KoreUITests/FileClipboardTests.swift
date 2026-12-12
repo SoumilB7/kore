@@ -4,8 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Kore's file clipboard: what ⌘C and ⌘X took in any explorer (this Mac's or a box's), on a
-/// pasteboard of its own here so the user's is never touched.
 @MainActor
 struct FileClipboardTests {
     private func clipboard() -> (FileClipboard, NSPasteboard) {
@@ -19,14 +17,12 @@ struct FileClipboardTests {
         #expect(clip.current() == nil && !clip.canPaste)
         let items: [FilePlace] = [.mac("/tmp/a.txt"), .mac("/tmp/b")]
         clip.put(items, cut: true)
-        // Finder reads them as files.
         let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         #expect(urls?.map(\.path) == ["/tmp/a.txt", "/tmp/b"])
         #expect(clip.current()?.items == items && clip.current()?.cut == true)
         #expect(clip.isCut(.mac("/tmp/a.txt")) && !clip.isCut(.mac("/tmp/c")))
         clip.pasted()
         #expect(clip.current() == nil && !clip.isCut(.mac("/tmp/a.txt")))
-        // A copy pastes again and again.
         clip.put(items, cut: false)
         clip.pasted()
         #expect(clip.current()?.items == items && clip.current()?.cut == false)
@@ -39,12 +35,10 @@ struct FileClipboardTests {
         clip.put(items, cut: true)
         #expect(board.string(forType: .string) == "/srv/a\n/srv/b.md")
         #expect(clip.current()?.items == items && clip.current()?.cut == true)
-        // Something else copied since (Finder's files): those paste, as a copy.
         board.clearContents()
         board.writeObjects([URL(fileURLWithPath: "/private/tmp/x.txt") as NSURL])
         let now = clip.current()
         #expect(now?.items == [.mac("/private/tmp/x.txt")] && now?.cut == false)
-        // Text alone isn't anything to paste.
         board.clearContents()
         board.setString("hello", forType: .string)
         #expect(clip.current() == nil)

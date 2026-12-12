@@ -1,8 +1,3 @@
-// korenet-live's way into the box for setup and restore. Each admin step is a plain sh file in
-// $KORE_LIVE_HOME/admin (one step a line, its read-only checks echoed as key=value), run there by
-// this harness's own ssh over the LAN (Kore-main, 2026-11-29: box chats on 0.3.10 can't be the
-// route), never by Kore's BoxSSH: SSHGuard stays on for everything Kore does. What it printed is
-// kept as <name>.out beside it. Files reach the box by Kore's own copy (FileCarry, over a kore pipe).
 #if os(macOS)
 import Foundation
 import HostClient
@@ -18,7 +13,6 @@ final class Admin {
         self.run = run
         let fm = FileManager.default
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        // A run before's steps and answers: kept aside, never read as this run's.
         let old = folder.appendingPathComponent("before", isDirectory: true)
         try? fm.removeItem(at: old)
         try? fm.createDirectory(at: old, withIntermediateDirectories: true)
@@ -27,7 +21,6 @@ final class Admin {
         }
     }
 
-    /// `lines` run on the box, in order: what they printed (`<name>.out`), or why not.
     func run(_ name: String, _ purpose: String, _ lines: [String], within: Double = 300) async -> Ran {
         let script = folder.appendingPathComponent(name + ".sh"), out = folder.appendingPathComponent(name + ".out")
         try? FileManager.default.removeItem(at: out)
@@ -45,7 +38,6 @@ final class Admin {
     }
 }
 
-/// The harness's own ssh (not Kore's), the script on its stdin: `sh -s` there.
 func adminSSH(_ script: URL, within: Double) async -> Ran {
     await withCheckedContinuation { continuation in
         DispatchQueue.global().async {
@@ -69,7 +61,6 @@ func adminSSH(_ script: URL, within: Double) async -> Ran {
     }
 }
 
-/// `key=value` as a step echoed it anywhere on a line, the last one.
 func echoed(_ key: String, _ out: String) -> String? {
     for line in out.split(separator: "\n").reversed() {
         guard let range = line.range(of: key + "=") else { continue }
@@ -79,8 +70,6 @@ func echoed(_ key: String, _ out: String) -> String? {
     return nil
 }
 
-/// A file into a folder on the box over KoreNet: Kore's own copy (FileCarry), the bytes over a
-/// kore pipe; any SSH it'd start instead the guard refuses and notes.
 @MainActor
 func copyToBox(_ live: Live, _ key: String, _ file: URL, into path: String) async -> Ran {
     guard let link = live.link(key) else { return Ran(status: 2, out: "no link") }

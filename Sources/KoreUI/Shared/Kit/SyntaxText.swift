@@ -2,11 +2,6 @@ import AppKit
 import KoreCore
 import SwiftUI
 
-/// Code in the editor's colours as an `AttributedString`, for read-only code: chat code blocks
-/// and notebook cells. One pass of the editor's line scanner per block, kept by text and
-/// language, so a block redrawn (a scroll, a reply growing above it) isn't coloured again.
-/// Past `maxLines` or `maxLength` the text stays plain: a block that big is read, not scanned.
-/// Runs of one colour merge, so plain stretches (punctuation included) are one run each.
 @MainActor
 enum SyntaxText {
     static let maxLines = 2_000
@@ -31,12 +26,10 @@ enum SyntaxText {
         "\(language.id):\(text.utf16.count):\(text.hashValue)" as NSString
     }
 
-    /// Already coloured (for tests: the second ask is a lookup).
     static func isCached(_ text: String, _ language: Language) -> Bool {
         cache.object(forKey: key(text, language))?.text == text
     }
 
-    /// Whether `text` is small enough to colour.
     static func fits(_ text: String) -> Bool {
         let length = text.utf16.count
         guard length <= maxLength else { return false }
@@ -69,8 +62,6 @@ enum SyntaxText {
         var tokens: [Language.Token] = []
         var colors: [TokenKind: Color] = [:]
         func color(_ kind: TokenKind?) -> Color {
-            // Punctuation stays plain here: it's half a block's colour runs, and each run costs
-            // the row's layout on every build, for a shade few read in a block.
             guard let kind, kind != .punctuation else { return Theme.Syntax.plain }
             if let known = colors[kind] { return known }
             let made = Theme.Syntax.color(kind).map(Color.init(nsColor:)) ?? Theme.Syntax.plain

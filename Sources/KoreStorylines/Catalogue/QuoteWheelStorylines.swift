@@ -1,8 +1,6 @@
 import AppKit
 import KoreUI
 
-/// `QuoteAfterScrolling` scrolled as a trackpad does: each step a live scroll AppKit posts
-/// (the reader's own move, as the transcript counts one), not the clip moved with nobody scrolling.
 final class QuoteAfterWheelScrolling: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript { QuoteAfterScrolling.script }

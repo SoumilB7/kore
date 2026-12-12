@@ -1,7 +1,5 @@
 import Foundation
 
-/// The transcript's side of `ChatEvent`: content, turns and sub-agents. Session, control and
-/// approval events belong to other stores and pass through untouched.
 extension TranscriptLog {
     package func apply(_ event: ChatEvent) { apply(event, preserving: []) }
 
@@ -78,7 +76,7 @@ extension TranscriptLog {
         case .agentKind(let id, let kind):
             updateAgent(id) { $0.kind = kind }
         case .commandStarted, .commandChanged, .commandOutput, .commandEnded:
-            break  // `CommandsStore`'s; their calls are tool rows already
+            break
 
         case .exited(let status):
             sending(false)
@@ -97,7 +95,6 @@ extension TranscriptLog {
         case .compactionFailed(let reason):
             compactionFailed(reason)
         case .compactionStopped:
-            // Stopped by the user: the live row goes, and nothing takes its place.
             compacting(false)
         case .connection(let state):
             connected(state)
@@ -112,7 +109,7 @@ extension TranscriptLog {
         case .earlierHistory(let available):
             view?.earlierHistory(available)
         case .historyReplaced:
-            break  // Chat builds a new store from it
+            break
 
         case .modeChanged(let change):
             modeChanged(change)
@@ -129,4 +126,3 @@ extension TranscriptLog {
         return TimeInterval(s) + TimeInterval(atto) / 1e18
     }
 }
-

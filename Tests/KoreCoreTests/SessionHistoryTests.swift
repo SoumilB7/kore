@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// `ClaudeHistory` paging over small transcripts written in the test (the CLI's entry shapes),
-/// under a scratch `CLAUDE_CONFIG_DIR`, never the real one.
 @Suite("Claude session history paging", .serialized)
 struct SessionHistoryTests {
     let folder: URL
@@ -18,8 +16,6 @@ struct SessionHistoryTests {
         setenv("CLAUDE_CONFIG_DIR", config.path, 1)
     }
 
-    /// Writes a transcript: `entries` are (uuid, parent, kind, text), "user" / "assistant" /
-    /// "boundary(logical)".
     private func write(_ session: String, _ entries: [[String: Any]]) throws {
         let dir = ClaudeHistory.projectDirectory(for: folder)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -40,7 +36,6 @@ struct SessionHistoryTests {
         ["type": "system", "subtype": "compact_boundary", "uuid": id, "parentUuid": NSNull(), "logicalParentUuid": logical]
     }
 
-    /// n user/answer turns chained from `parent`, ids "<prefix>u<i>" / "<prefix>a<i>".
     private func turns(_ n: Int, prefix: String, from parent: String?) -> [[String: Any]] {
         var out: [[String: Any]] = []
         var last = parent
@@ -100,9 +95,6 @@ struct SessionHistoryTests {
         #expect(prompts(page).contains("third"))
     }
 
-    // MARK: Sub-agents another client runs
-
-    /// An agent's transcript and meta file under `session`'s subagents folder.
     private func agent(_ id: String, session: String, tool: String, meta: [String: Any] = [:], last: [String: Any]? = nil)
         throws -> URL
     {
@@ -120,21 +112,17 @@ struct SessionHistoryTests {
     @Test func anAgentsOwnFilesSayWhetherItStillRuns() throws {
         let running = ClaudeHistory.Subagent.read(try agent("r", session: "s5", tool: "t1"))
         #expect(running.outcome(quiet: 900) == .running)
-        // Quiet past the limit with no end written: stopped.
         #expect(running.outcome(at: Date().addingTimeInterval(1000), quiet: 900) == .stopped)
         let done = ClaudeHistory.Subagent.read(try agent("d", session: "s5", tool: "t2", meta: ["finished": true]))
         #expect(done.outcome(at: Date().addingTimeInterval(1000), quiet: 900) == .finished)
         let killed = ClaudeHistory.Subagent.read(try agent("k", session: "s5", tool: "t3", meta: ["stoppedByUser": true]))
         #expect(killed.outcome(quiet: 900) == .stopped)
-        // Its parent's turn was stopped: no meta says so, the last line does.
         let interrupted = ClaudeHistory.Subagent.read(
             try agent("i", session: "s5", tool: "t4", last: user("x3", "x2", "[Request interrupted by user]")))
         #expect(interrupted.interrupted)
         #expect(interrupted.outcome(quiet: 900) == .stopped)
     }
 
-    /// Its time is from its first line to the last that has one, and its tokens its last model
-    /// call's, as its notification's would be.
     @Test func anAgentsTranscriptSpansItsTime() throws {
         var first = user("x1", nil, "Find why uploads fail. " + String(repeating: "More. ", count: 20_000))
         first["timestamp"] = "2026-10-21T12:46:10.460Z"
@@ -148,7 +136,6 @@ struct SessionHistoryTests {
                 "input_tokens": 3, "cache_creation_input_tokens": 2_000, "cache_read_input_tokens": 237_000, "output_tokens": 409,
             ],
         ]
-        // A long tool result after it: the last call is found past it.
         let result = user("x4", "x3", String(repeating: "Output. ", count: 10_000))
         let untimed: [String: Any] = ["type": "api-request"]
         let file = folder.appendingPathComponent("agent-span.jsonl")
@@ -162,7 +149,6 @@ struct SessionHistoryTests {
         #expect(ClaudeHistory.Subagent.span(try agent("u", session: "s5", tool: "t5")) == nil)
     }
 
-    /// The chat's own folder first; a fork's copied calls ran in the session it was made from.
     @Test func agentsAreFoundInTheirSessionOrTheOneAForkCameFrom() throws {
         let own = try agent("own", session: "s6", tool: "t1")
         let elsewhere = try agent("away", session: "s0", tool: "t2")
@@ -172,7 +158,6 @@ struct SessionHistoryTests {
         #expect(found["t9"] == nil)
     }
 
-    /// Only whole lines written after `from`, in whichever entry carries the notification.
     @Test func notificationsAreReadFromWhereTheChatWas() throws {
         let note = "<task-notification><tool-use-id>t1</tool-use-id><status>completed</status></task-notification>"
         try write("s7", [user("u1", nil, "Start them.")])
@@ -183,7 +168,7 @@ struct SessionHistoryTests {
         let handle = try FileHandle(forWritingTo: file)
         try handle.seekToEnd()
         for entry in [queued, only] { try handle.write(contentsOf: try JSONSerialization.data(withJSONObject: entry) + Data("\n".utf8)) }
-        try handle.write(contentsOf: Data(#"{"type":"user","message":{"content":"<task-notif"#.utf8))  // still being written
+        try handle.write(contentsOf: Data(#"{"type":"user","message":{"content":"<task-notif"#.utf8))
         try handle.close()
         let read = ClaudeHistory.taskNotifications(in: file, from: from)
         #expect(read.texts == [note, note])

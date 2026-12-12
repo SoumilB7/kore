@@ -1,15 +1,11 @@
 import AppKit
 import SwiftUI
+import KoreModel
 
-/// A tab group's chip before its tabs: its name in its colour on a wash of it, or a dot for an
-/// unnamed one. A click folds the group to the chip (its count, and a point while a chat in it
-/// works or waits) or opens it; a right-click opens its popup; a drag moves the whole group.
 struct GroupChip: View {
     let group: TabGroup
     let members: [ChatTab]
     let width: CGFloat
-    /// An open group's chip once its name would leave no tab room at letters (`TabStrip.chipNames`):
-    /// the dot alone.
     let dotOnly: Bool
     let height: CGFloat
     let fold: () -> Void
@@ -57,8 +53,6 @@ struct GroupChip: View {
     }
 }
 
-/// A folded group's one cue: a point while a chat in it works, in sand while one waits for an
-/// answer. Only a folded chip watches its chats.
 private struct FoldedPoint: View {
     let members: [ChatTab]
     let group: UUID
@@ -75,7 +69,6 @@ private struct FoldedPoint: View {
     }
 }
 
-/// The line of each open group's colour under its tabs, drawn as one shape per group.
 struct GroupLines: View {
     struct Line: Identifiable, Equatable {
         let id: UUID
@@ -101,13 +94,9 @@ struct GroupLines: View {
     }
 }
 
-/// A group's popup, under its chip: the name, the colours, then New tab in group, Ungroup and
-/// Close group. Changes apply as they're made; Return, Esc or a click elsewhere closes it.
-/// Closing a group with a chat working asks once, here.
 struct TabGroupPopup: View {
     let workspace: Workspace
     let edit: TabGroupEdit
-    /// The chip: a click on it isn't outside (its own click folds the group).
     let anchor: () -> CGRect
     let close: () -> Void
     @StateObject private var name = Local("")
@@ -218,7 +207,6 @@ struct TabGroupPopup: View {
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard let window = window.value, event.window === window, let content = window.contentView else { return event }
         if event.type == .keyDown {
-            // Esc with the name field not taking keys (it closes the popup itself when it is).
             if event.keyCode == 53, !naming {
                 close()
                 return nil
@@ -231,7 +219,6 @@ struct TabGroupPopup: View {
     }
 }
 
-/// One of the group's colours: a dot, ringed when it's the group's.
 private struct GroupSwatch: View {
     let color: TabGroupColor
     let picked: Bool
@@ -254,7 +241,6 @@ private struct GroupSwatch: View {
     }
 }
 
-/// A row of the group's popup, filled under the pointer.
 private struct GroupPopupRow: View {
     let title: String
     var detail: String? = nil

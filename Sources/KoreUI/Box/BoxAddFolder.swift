@@ -2,9 +2,6 @@ import AppKit
 import HostClient
 import SwiftUI
 
-/// Add folder…'s field under a box, in the box popup: a path (there's
-/// no Finder for a box) with one line under it. A folder already on the box is added to what it
-/// serves and handed to `added`; nothing opens. Esc or `close` puts the row back.
 struct BoxAddFolderField: View {
     let alias: String
     let close: () -> Void
@@ -42,11 +39,8 @@ struct BoxAddFolderField: View {
     }
 }
 
-/// A box folder row's window glyphs: ⧉ opens it in a new window; ↵ opens it here, only while this
-/// window is a lone empty tab (or the new window), which then gives way.
 struct BoxFolderGlyphs: View {
     let place: BoxPlace
-    /// This window can give way to the folder's.
     let here: NSWindow?
     @Environment(\.openWindow) private var openWindow
 
@@ -68,6 +62,5 @@ struct BoxFolderGlyphs: View {
 }
 
 extension Workspace {
-    /// Its window, while it's a lone empty tab: a box folder may open in its place.
     var givesWay: NSWindow? { tabs.count == 1 && tabs[0].isEmpty ? window : nil }
 }

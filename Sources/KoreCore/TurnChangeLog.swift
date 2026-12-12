@@ -5,21 +5,9 @@ import Crypto
 #endif
 import Foundation
 
-/// Each turn's changed files as Kore computed them live (a git snapshot diff catches edits made
-/// through the shell, which no transcript records), kept so a resumed chat shows them too.
-/// One append-only file per folder in Kore's Application Support, never in a CLI's own files.
-/// A turn is keyed so live, replay and forks agree: Claude's first assistant message id of the
-/// turn, Codex's turn id.
-///
-/// Lines are `key<TAB>{json}`. Opening a chat indexes the file by key (memchr only, no JSON),
-/// caches the index by path and grows it from the last size read, and decodes only the turns
-/// the chat asks for, so a folder's long history costs a small chat nothing.
 public enum TurnChangeLog {
-    /// Diff lines kept per turn; past it hunks are cut, the +/- counts stay whole.
     public static let lineLimit = 2000
 
-    /// Appends a turn's changes as one `write(2)` on an `O_APPEND` file: records from two chats
-    /// or two Kore processes can't interleave. Blocking file IO: call it off the main thread.
     public static func record(_ changes: [FileChange], key: String, folder: URL) {
         guard !changes.isEmpty, !key.contains("\t"), !key.contains("\n"),
             let json = try? JSONEncoder().encode(capped(changes))
@@ -36,8 +24,6 @@ public enum TurnChangeLog {
         _ = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
     }
 
-    /// The recorded turns of a folder, looked up by key. Blocking file IO: call it off the main
-    /// thread (replays do).
     public static func lookup(folder: URL) -> Lookup {
         let path = file(for: folder).path
         let index = Index.shared(for: path)
@@ -48,11 +34,9 @@ public enum TurnChangeLog {
     public struct Lookup: Sendable {
         let index: Index
 
-        /// The turn's changes, decoded now; nil when it wasn't recorded.
         public func changes(_ key: String) -> [FileChange]? { index.changes(key) }
     }
 
-    /// Key → the JSON's byte span, the last record of a key winning. One per file, shared.
     final class Index: @unchecked Sendable {
         let path: String
         private let lock = NSLock()
@@ -76,7 +60,6 @@ public enum TurnChangeLog {
 
         var count: Int { lock.withLock { spans.count } }
 
-        /// Indexes what was appended since the last read (or everything, if the file was replaced).
         func refresh() {
             lock.withLock {
                 var info = stat()
@@ -117,7 +100,6 @@ public enum TurnChangeLog {
                         }
                         position = end + 1
                     }
-                    // Whole lines only; an unfinished one waits for the next read.
                     offset += off_t(position)
                     filled -= position
                     if filled > 0 && position > 0 { memmove(buffer, buffer + position, filled) }
@@ -138,18 +120,14 @@ public enum TurnChangeLog {
         }
     }
 
-    /// `~/Library/Application Support/Kore/turn-changes/<sha256 of the folder's real path>.log`.
     static func file(for folder: URL) -> URL {
         let digest = SHA256.hash(data: Data(realPath(folder.path).utf8)).map { String(format: "%02x", $0) }.joined()
         if let root = root.value { return root.appendingPathComponent("\(digest.prefix(32)).log") }
         return KoreFolders.support.appendingPathComponent("turn-changes/\(digest.prefix(32)).log")
     }
 
-    /// Where the logs go instead: a storyline run's scratch folder, so a run never writes the
-    /// owner's Application Support. Nil in Kore.
     package static let root = HostSetting<URL?>(nil)
 
-    /// The turn's changes with at most `lineLimit` diff lines between them.
     static func capped(_ changes: [FileChange]) -> [FileChange] {
         var budget = lineLimit
         return changes.map { change in

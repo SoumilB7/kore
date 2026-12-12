@@ -4,7 +4,6 @@ import dev.kore.link.node.Control
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Control's builders give link 1.11's command bodies. */
 class ControlTest {
     @Test fun basics() {
         assertEquals("""{"type":"chat.send","chatId":"c","text":"hi","blobs":["b1"]}""", Control.send("c", "hi", listOf("b1")).toString())
@@ -17,6 +16,19 @@ class ControlTest {
         assertEquals("""{"t":"presence","onScreen":true,"chatId":"c"}""", Control.presence(true, "c").toString())
         assertEquals("""{"t":"presence","onScreen":false}""", Control.presence(false, null).toString())
         assertEquals("""{"t":"cmd","id":"1","cmd":{"type":"chat.stop","chatId":"c"}}""", Control.envelope("1", Control.stop("c")).toString())
+    }
+
+    @Test fun aReminderIsSetAtAnInstantOrCleared() {
+        assertEquals("""{"type":"chat.reminder","chatId":"c","reminder":{"at":4000000000000,"zone":"Asia/Kolkata"}}""",
+            Control.reminder("c", 4_000_000_000_000L, zone = "Asia/Kolkata").toString())
+        assertEquals("""{"type":"chat.reminder","chatId":"c"}""", Control.reminder("c", null).toString())
+        assertEquals("""{"type":"tab.move","windowId":"w","tabId":"chat:c","index":2}""", Control.tabMove("w", "chat:c", 2).toString())
+        assertEquals("""{"type":"window.reopen"}""", Control.windowReopen().toString())
+    }
+
+    @Test fun aChatIsAckedAndABoardCloses() {
+        assertEquals("""{"type":"attn.ack","chatId":"c","seen":12}""", Control.attnAck("c", 12).toString())
+        assertEquals("""{"type":"board.close","windowId":"w","boardTabId":"b"}""", Control.boardClose("w", "b").toString())
     }
 
     @Test fun renameIsOneLineOfAtMost200() {

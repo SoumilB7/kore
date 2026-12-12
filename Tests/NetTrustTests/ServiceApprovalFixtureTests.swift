@@ -2,9 +2,6 @@ import Foundation
 import KoreTrust
 import Testing
 
-/// `service.json` (made by an independent generator, the phone's key raise.json's): a service's
-/// ask decodes, its approval signed `by` the answering device comes out byte for byte, and the
-/// fixed fingerprint-key signature checks, as a box or a Mac checks a phone's Allow.
 @Suite("service approval fixture")
 struct ServiceApprovalFixtureTests {
     @Test(arguments: ["full", "open"])
@@ -25,14 +22,11 @@ struct ServiceApprovalFixtureTests {
         var other = approval
         other.made += 1
         #expect(!other.verify(signature, key: key))
-        // The phone's answer, as the box and the Mac read it.
         let answer = try #require(DevicesWire.decode(ServiceWire.Answer.self, try JSONSerialization.data(withJSONObject: one["answer"]!)))
         #expect(answer.id == ask.id && answer.by == by && answer.signature.flatMap { Data(base64Encoded: $0) } == signature)
-        // Swift's own frame decodes back to the same ask.
         #expect(DevicesWire.decode(ServiceWire.Ask.self, DevicesWire.encode(ask)) == ask)
     }
 
-    /// The ask over (answered elsewhere, timed out): an answer without `by`.
     @Test func overIsAnAnswerWithoutBy() throws {
         let fixture = try TestKit.fixture("service.json")
         let over = try #require(DevicesWire.decode(ServiceWire.Answer.self, try JSONSerialization.data(withJSONObject: fixture["over"]!)))

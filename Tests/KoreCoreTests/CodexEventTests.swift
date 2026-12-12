@@ -3,11 +3,8 @@ import Testing
 
 @testable import KoreCore
 
-/// Recorded app-server traffic (gpt-6-luna) read the way `CodexSession` reads it.
 @Suite("Codex app-server events")
 struct CodexEventTests {
-    /// The thread's own events, in order: its notifications and server requests (a sub-agent's
-    /// thread would be `.subThread`; these recordings have none).
     static func events(_ name: String) throws -> [CodexEvent] {
         let cassette = try Cassette(name)
         let thread = cassette.out.lazy.compactMap { $0["result"]?["thread"]?["id"]?.string }.first
@@ -58,7 +55,6 @@ struct CodexEventTests {
         let events = try Self.events("codex-stop")
         let done = events.compactMap { if case .turnCompleted(let result) = $0 { result } else { nil } }
         #expect(done.map(\.status) == ["interrupted"])
-        // The command's own completion comes after the turn's, as recorded live.
         let order = events.compactMap { event -> String? in
             switch event {
             case .turnCompleted: "turn"
@@ -69,7 +65,6 @@ struct CodexEventTests {
         #expect(order == ["turn", "command"])
     }
 
-    /// Codex passes the API's error body through: alone, after its own words, or not at all.
     @Test func errorsReadAsTheirMessage() {
         let model = "The 'gpt-6.1-sol' model is not supported when using Codex with a ChatGPT account."
         let compact = #"Error running remote compact task: {"type":"error","status":400,"error":{"type":"invalid_request_error","message":"\#(model)"}}"#

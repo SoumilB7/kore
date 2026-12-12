@@ -1,18 +1,13 @@
 import Foundation
 import Observation
 
-/// A reminder on a chat ("alert back"): once `at` comes, the chat's tab and its right side show a
-/// red dot until it's cleared (the dot clicked, Clear in its menu, a message sent in it). Set by
-/// the owner from the tab's menu, or by a chat through Arsenal. Kept with the chat's tab.
 package struct ChatReminder: Codable, Equatable, Sendable {
     package enum SetBy: Codable, Equatable, Sendable {
         case user
-        /// Another chat, by its name as the owner sees it.
         case chat(String)
     }
 
     package var at: Date
-    /// One line, shown on the dot's hover.
     package var note: String?
     package var setBy: SetBy
 
@@ -22,8 +17,6 @@ package struct ChatReminder: Codable, Equatable, Sendable {
         self.setBy = setBy
     }
 
-    /// The time left as a tab shows it, rounded up: "10m" under the hour, "3h" under the day,
-    /// "2d" past it.
     package static func left(_ seconds: TimeInterval) -> String {
         let minutes = Int((max(seconds, 0) / 60).rounded(.up))
         if minutes < 60 { return "\(max(minutes, 1))m" }
@@ -32,9 +25,7 @@ package struct ChatReminder: Codable, Equatable, Sendable {
         return "\(Int((seconds / 86_400).rounded(.up)))d"
     }
 
-    /// The time left at which `left` next shows something else (it changes as the time left
-    /// reaches it): nil once it's due.
-    package static func nextChange(_ seconds: TimeInterval) -> TimeInterval? {
+    static func nextChange(_ seconds: TimeInterval) -> TimeInterval? {
         guard seconds > 0 else { return nil }
         let minutes = (seconds / 60).rounded(.up)
         if minutes < 60 { return (minutes - 1) * 60 }
@@ -43,34 +34,23 @@ package struct ChatReminder: Codable, Equatable, Sendable {
         return max(((seconds / 86_400).rounded(.up) - 1) * 86_400, 23 * 3600)
     }
 
-    /// A note as one line: its first, trimmed; nil when empty.
     package static func line(_ note: String?) -> String? {
         let first = note?.split(whereSeparator: \.isNewline).first.map(String.init)?.trimmingCharacters(in: .whitespaces)
         return first?.isEmpty == false ? first : nil
     }
 }
 
-/// Every chat's reminder on one timer: a single wait until the earliest one not yet due,
-/// made again whenever one changes, and none at all while no chat has one. Nothing polls; a
-/// wake or a clock change checks once (`clockMoved`).
 @MainActor @Observable
 package final class Reminders {
     package static let shared = Reminders()
 
-    /// What it waits on (tests move one by hand).
     @ObservationIgnored package var clock: any AwakeClock
-    /// The chats with a reminder, held weakly (a closed or freed chat is never kept for one).
-    /// A dictionary, not NSHashTable: kore-host builds this for Linux, whose Foundation has none.
+    // Not NSHashTable: kore-host builds this for Linux, whose Foundation lacks it.
     @ObservationIgnored private var chats: [ObjectIdentifier: Held] = [:]
     private struct Held { weak var chat: Chat? }
     @ObservationIgnored private var timer: AwakeTimer?
-    /// When the one wait ends; nil while there's none. It ends at the earliest reminder still to
-    /// come, or sooner where a tab's time left would read differently.
     @ObservationIgnored package private(set) var waitsUntil: Date?
-    /// How many waits it has made (tests: one per change, never one per chat).
-    @ObservationIgnored package private(set) var waitsMade = 0
-    /// The time the tabs' time left is drawn for: moved only as a label changes, so only the
-    /// tabs with a reminder draw again, and only then.
+    @ObservationIgnored private(set) var waitsMade = 0
     package private(set) var labelsAt: Date
 
     package init(clock: any AwakeClock = SystemClock()) {
@@ -78,23 +58,19 @@ package final class Reminders {
         labelsAt = clock.now
     }
 
-    /// It waits on anything (the idle cost: nothing while no chat has a reminder).
     package var waiting: Bool { timer != nil }
 
-    /// A chat's reminder was set or cleared, or the chat closed.
     func changed(_ chat: Chat) {
         if chat.reminderState != nil, !chat.closed { chats[ObjectIdentifier(chat)] = Held(chat: chat) } else { chats[ObjectIdentifier(chat)] = nil }
         schedule()
     }
 
-    /// The Mac woke or its clock was set: each reminder is checked once, the wait made again.
     package func clockMoved() {
         timer = nil
         waitsUntil = nil
         schedule()
     }
 
-    /// Each reminder whose time has come is due; the one wait is for the earliest still to come.
     private func schedule() {
         let now = clock.now
         var next: Date?
@@ -105,7 +81,6 @@ package final class Reminders {
                 continue
             }
             guard !state.due else { continue }
-            // A wait ends to the millisecond: a hair early is on time.
             if state.reminder.at.timeIntervalSince(now) <= 0.001 {
                 state.due = true
                 chat.reminderState = state
@@ -132,17 +107,13 @@ package final class Reminders {
 }
 
 extension Chat {
-    /// When its reminder comes, and what it says; nil when it has none.
     package var reminder: ChatReminder? { reminderState?.reminder }
-    /// Its reminder came: the red dot shows until it's cleared.
     package var reminderDue: Bool { reminderState?.due == true }
-    /// The time left on a reminder still to come, as its tab shows it ("45m"); nil for none.
     package var reminderLeft: String? {
         guard let state = reminderState, !state.due else { return nil }
         return ChatReminder.left(state.reminder.at.timeIntervalSince(reminders.labelsAt))
     }
 
-    /// A reminder at `at` (any it had is replaced); `by` is who set it.
     package func remind(at: Date, note: String? = nil, by: ChatReminder.SetBy = .user) {
         guard !closed else { return }
         reminderState = ReminderState(reminder: ChatReminder(at: at, note: note, setBy: by))
@@ -150,14 +121,19 @@ extension Chat {
         onReminderChanged?()
     }
 
-    /// Its reminder as its tab kept it (a relaunch): one that came meanwhile is due at once.
     package func restoreReminder(_ kept: ChatReminder?) {
         guard let kept, !closed else { return }
         reminderState = ReminderState(reminder: kept)
         reminders.changed(self)
     }
 
-    /// Its reminder gone, due or not.
+    package func mirrorReminder(_ kept: ChatReminder?, due: Bool = false) {
+        let next = kept.map { ReminderState(reminder: $0, due: due) }
+        guard !closed, next != reminderState else { return }
+        reminderState = next
+        reminders.changed(self)
+    }
+
     package func clearReminder() {
         guard reminderState != nil else { return }
         reminderState = nil
@@ -166,8 +142,7 @@ extension Chat {
     }
 }
 
-/// A chat's reminder and whether it came.
-package struct ReminderState: Equatable {
+struct ReminderState: Equatable {
     var reminder: ChatReminder
     var due = false
 }

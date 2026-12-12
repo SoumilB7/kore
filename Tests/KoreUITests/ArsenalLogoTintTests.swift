@@ -5,8 +5,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// A chat's CLI logo, working spinner and ">_" take its Arsenal tier's blue, Claude's and Codex's
-/// alike; off, they keep their own colours.
 @MainActor
 @Suite("Arsenal: the logo, spinner and >_ tint")
 struct ArsenalLogoTintTests {

@@ -6,17 +6,9 @@ import Crypto
 import Foundation
 import src
 
-// The local link's protocol, version 1.0, as Swift values. `z-docs/link-protocol.md` is the
-// definition; `Tests/Fixtures/link/v1` holds one JSON file per message, and `LinkFixtureTests`
-// decodes and re-encodes every one.
-
 package enum LinkProto {
     package static let major = 1
     package static let minor = 3
-    /// A box (`kore-host`) speaks 1.12: the Mac's 1.3, the box's additions (1.4), box parity (1.5),
-    /// Arsenal on a box (1.6), its files read (1.7) and edited (1.8), a chat's own operations (1.9),
-    /// a chat's move to a Mac (1.10), a chat copied (1.11), its file operations in place of a
-    /// remote shell, rate limits, attention and presence (1.12).
     package static let boxMinor = 12
     package static var version: LinkVersion { LinkVersion(major: major, minor: minor) }
 }
@@ -31,7 +23,6 @@ package struct LinkVersion: Codable, Sendable, Equatable {
     }
 }
 
-/// An enum read from text, where a value from a newer peer reads as `unknown`.
 package protocol LenientEnum: RawRepresentable, Codable, Sendable, Equatable where RawValue == String {
     static var unknown: Self { get }
 }
@@ -48,7 +39,6 @@ extension LenientEnum {
     }
 }
 
-/// A short id that stays the same for the same text (a window's folder).
 package enum StableID {
     package static func of(_ text: String, prefix: String = "") -> String {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
@@ -60,8 +50,6 @@ package enum StableID {
         return prefix + String(repeating: "0", count: max(0, 16 - hex.count)) + hex
     }
 }
-
-// MARK: - Text as a render tree
 
 package struct Span: Codable, Sendable, Equatable {
     package var text: String
@@ -99,7 +87,6 @@ package indirect enum Block: Codable, Sendable, Equatable {
     case quote([Block])
     case table(header: [[Span]], rows: [[[Span]]])
     case rule
-    /// A kind from a newer Kore: shown as nothing.
     case unknown
 
     private enum Key: String, CodingKey { case k, level, spans, lang, text, open, ordered, start, items, blocks, header, rows }
@@ -157,10 +144,6 @@ package indirect enum Block: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: - Providers and modes
-
-/// How far a mode lets the agent act without asking: the link may only lower a chat's mode, and
-/// sends only to chats at or below Kore's cap.
 package enum ModeLevel: Int, Codable, Sendable, Comparable, CaseIterable {
     case plan = 0, manual = 1, edits = 2, auto = 3, danger = 4
 
@@ -168,7 +151,6 @@ package enum ModeLevel: Int, Codable, Sendable, Comparable, CaseIterable {
 
     package init(from decoder: any Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(Int.self)
-        // A level past the known ones is treated as the most permissive.
         self = ModeLevel(rawValue: raw) ?? .danger
     }
 }
@@ -213,10 +195,7 @@ package struct ProviderInfo: Codable, Sendable, Equatable {
     package var modes: [ModeInfo]
     package var planToggle: PlanToggleInfo?
     package var features: ProviderFeatures
-    /// 1.5 (a box, to a full grant): the `chat.call`s it takes for this CLI's chats. The client
-    /// shows what isn't listed as unavailable rather than offering it to fail.
     package var calls: [String]?
-    /// 1.5 (a box): whether the CLI is installed there; nil when the box can't say yet.
     package var installed: Bool?
 
     package init(id: String, name: String, modes: [ModeInfo], planToggle: PlanToggleInfo?, features: ProviderFeatures, calls: [String]? = nil) {
@@ -241,7 +220,6 @@ package struct ProviderInfo: Codable, Sendable, Equatable {
         installed = try c.decodeIfPresent(Bool.self, forKey: .installed)
     }
 
-    /// `planToggle` is null, not omitted, when there's none.
     package func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: Key.self)
         try c.encode(id, forKey: .id)
@@ -253,8 +231,6 @@ package struct ProviderInfo: Codable, Sendable, Equatable {
         try c.encodeIfPresent(installed, forKey: .installed)
     }
 }
-
-// MARK: - Windows, tabs, chats
 
 package struct LinkTab: Codable, Sendable, Equatable {
     package enum Kind: String, LenientEnum { case chat, agent, file, board, empty, unknown }
@@ -281,7 +257,6 @@ package struct LinkTab: Codable, Sendable, Equatable {
     package var title: String
     package var chatId: String?
     package var board: Board?
-    /// Its tab group (1.2, with full control).
     package var groupId: String?
 
     package init(id: String, kind: Kind, title: String, chatId: String? = nil, board: Board? = nil, groupId: String? = nil) {
@@ -300,12 +275,14 @@ package struct LinkWindow: Codable, Sendable, Equatable {
     package var path: String
     package var tabs: [LinkTab]
     package var activeTabId: String?
-    /// Its tab groups, and whether a closed tab can come back (1.2, with full control).
     package var groups: [LinkGroup]?
     package var canReopenTab: Bool?
+    package var trust: String?
+    package var shownOn: String?
 
     package init(
-        id: String, name: String, path: String, tabs: [LinkTab], activeTabId: String?, groups: [LinkGroup]? = nil, canReopenTab: Bool? = nil
+        id: String, name: String, path: String, tabs: [LinkTab], activeTabId: String?, groups: [LinkGroup]? = nil, canReopenTab: Bool? = nil,
+        trust: String? = nil, shownOn: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -314,6 +291,8 @@ package struct LinkWindow: Codable, Sendable, Equatable {
         self.activeTabId = activeTabId
         self.groups = groups
         self.canReopenTab = canReopenTab
+        self.trust = trust
+        self.shownOn = shownOn
     }
 }
 
@@ -328,7 +307,6 @@ package struct CardAction: Codable, Sendable, Equatable {
     package var label: String
     package var style: Style
     package var refused: Bool?
-    /// The answer's tooltip: Always allow's rule as it reads (`Always allow `npm test``).
     package var help: String?
 
     package init(id: ID, label: String, style: Style, refused: Bool? = nil, help: String? = nil) {
@@ -385,7 +363,6 @@ package struct LinkCard: Codable, Sendable, Equatable {
     package var questions: [LinkQuestion]?
     package var agent: String?
     package var actions: [CardAction]
-    /// Base64 SHA-256 of the card's canonical encoding (`LinkCardDigest`), over its full content.
     package var digest: String
 
     package init(
@@ -406,15 +383,11 @@ package struct LinkCard: Codable, Sendable, Equatable {
     }
 }
 
-/// What a card's digest covers: its full content, not what is shown of it. Encoded as UTF-8 JSON
-/// with sorted keys, no whitespace and unescaped slashes; absent values are `null`.
 package struct LinkCardDigest: Encodable, Sendable, Equatable {
     package var kind: LinkCard.Kind
     package var title: String
     package var detail: String?
-    /// The card's whole content (the command, or the file and its change).
     package var body: String?
-    /// A plan card's whole plan, as markdown text.
     package var plan: String?
     package var questions: [LinkQuestion]?
     package var actions: [CardAction]
@@ -444,20 +417,15 @@ package struct LinkCardDigest: Encodable, Sendable, Equatable {
         try c.encode(title, forKey: .title)
     }
 
-    /// The canonical bytes.
     package var canonical: Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return (try? encoder.encode(self)) ?? Data()
     }
 
-    /// Base64 SHA-256 of the canonical bytes.
     package var digest: String { Data(SHA256.hash(data: canonical)).base64EncodedString() }
 }
 
-/// 1.13: what a chat has going in the background, during a turn or between turns: its live
-/// sub-agents and its running background commands (armed schedules aren't counted). A client
-/// shows a symbol for each kind while it's above 0, and counts the chat as working.
 package struct ChatBackground: Codable, Sendable, Equatable {
     package var agents: Int
     package var commands: Int
@@ -467,9 +435,20 @@ package struct ChatBackground: Codable, Sendable, Equatable {
         self.commands = commands
     }
 
-    /// Nil when nothing runs, so the field is left out.
     package static func of(agents: Int, commands: Int) -> ChatBackground? {
         agents > 0 || commands > 0 ? ChatBackground(agents: max(0, agents), commands: max(0, commands)) : nil
+    }
+}
+
+package struct LinkAgentRule: Codable, Sendable, Equatable {
+    package var rule: String
+    package var by: String
+    package var tier: String
+    package var at: Int64
+    package var lapsed: Bool?
+
+    package init(rule: String, by: String, tier: String, at: Int64, lapsed: Bool? = nil) {
+        (self.rule, self.by, self.tier, self.at, self.lapsed) = (rule, by, tier, at, lapsed)
     }
 }
 
@@ -491,7 +470,6 @@ package struct ChatMeta: Codable, Sendable, Equatable {
     package struct Can: Codable, Sendable, Equatable {
         package var send: Bool
         package var stop: Bool
-        /// 1.2, with full control.
         package var compact: Bool?
         package var fork: Bool?
         package var rename: Bool?
@@ -526,49 +504,28 @@ package struct ChatMeta: Codable, Sendable, Equatable {
     package var running: Bool
     package var cards: [LinkCard]
     package var can: Can
-    /// The "/" commands the chat offers that the link may send (1.1). Kore's own entries are left
-    /// out: they open Kore's popups and send the CLI nothing.
     package var commands: [LinkSlash]?
-    /// 0.3.13 (a box, to a client that says which lists it holds): `LinkHash.of(commands)`. The
-    /// list goes once per link; after that, or when the client's hello said it holds it, only this
-    /// comes and `commands` is absent: the client fills it in from the list it keeps by hash.
     package var commandsHash: String?
-    /// The composer's controls, and what the chat offers to get going again (1.2, with full control).
     package var controls: ChatControls?
     package var rescue: ChatRescue?
-    /// Its Arsenal tier ("off" or a built tier's id), and why it can't have one now (1.3, with
-    /// full control).
     package var arsenal: String?
     package var arsenalUnavailable: String?
-    /// 0.3.13 (a box): the tier's version, moved by every change; a client's raise names it
-    /// (`ChatCommand.setArsenal`'s `rev`). The box is the tier's one writer: a client shows this.
     package var arsenalRev: Int?
-    /// The chat an Arsenal chat opened it from, as the box keeps it (`ChatCommand.setOpener`):
-    /// its deletes ask the owner first. Absent: the owner's own, or taken over.
     package var opener: ArsenalOpener?
-    /// 1.10 (a box): where the chat lives when it isn't the box (a replica here, read-only), and
-    /// that it's being moved now (it refuses sends).
+    package var openerGen: Int?
+    package var agentRules: [LinkAgentRule]?
     package var owner: ChatOwner?
     package var moving: Bool?
-    /// When the chat last did something (a message, a turn's start or end), ms since 1970, and
-    /// its last word as one line ("You: …" when the owner spoke last): a phone's list orders and
-    /// labels its rows by them. Set at turn boundaries only, never per streamed token.
     package var lastAt: Int64?
     package var last: String?
-    /// 1.13: live sub-agents and running background commands; omitted when both are 0.
     package var background: ChatBackground?
-    /// The chat's CLI session, once it has one (the id its History row has): a phone pins a chat
-    /// by it, since a Mac's chat ids are new each launch. Omitted before the first turn.
     package var sessionId: String?
-    /// The box the chat runs on (its alias); omitted for a chat on the Mac. A message's sender on
-    /// another device shows that device after its name (`LinkSender.device`).
     package var device: String?
+    package var reportsHeld: Int?
+    package var reminder: LinkReminder?
 
-    /// `last`'s longest, in characters.
-    package static let lastCap = 120
+    static let lastCap = 120
 
-    /// A message as `last` shows it: its first non-empty line, trimmed and capped; "You: " first
-    /// for the owner's own.
     package static func lastLine(_ text: String, mine: Bool) -> String? {
         guard let line = text.split(whereSeparator: \.isNewline).lazy.map({ $0.trimmingCharacters(in: .whitespaces) }).first(where: { !$0.isEmpty })
         else { return nil }
@@ -601,7 +558,6 @@ package struct ChatMeta: Codable, Sendable, Equatable {
     }
 }
 
-/// One "/" command a chat offers: a CLI command (sent as `/name`) or a skill (Codex, `$name`).
 package struct LinkSlash: Codable, Sendable, Equatable {
     package enum Kind: String, LenientEnum { case command, skill, unknown }
     package var name: String
@@ -614,8 +570,6 @@ package struct LinkSlash: Codable, Sendable, Equatable {
     }
 }
 
-/// A file attached to a user message (1.1). `ref` is opaque and only means something with its chat:
-/// `blob.get` serves it, and only refs in that chat's transcript.
 package struct LinkAttachment: Codable, Sendable, Equatable {
     package enum Kind: String, LenientEnum { case image, text, pdf, other, unknown }
     package var ref: String
@@ -628,8 +582,6 @@ package struct LinkAttachment: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: - Transcript
-
 package struct LinkEntry: Codable, Sendable, Equatable {
     package enum Kind: String, LenientEnum {
         case user, answer, thinking, plan, tool, agent, notice, peer, divider, mode, summary, unknown
@@ -639,11 +591,11 @@ package struct LinkEntry: Codable, Sendable, Equatable {
         package var name: String
         package var summary: String?
         package var input: String?
-        package var inputLen: Int
+        var inputLen: Int
         package var path: String?
         package var readOnly: Bool
         package var result: String?
-        package var resultLen: Int
+        var resultLen: Int
 
         package init(
             name: String, summary: String?, input: String?, inputLen: Int, path: String?, readOnly: Bool, result: String?,
@@ -697,10 +649,7 @@ package struct LinkEntry: Codable, Sendable, Equatable {
     package var tool: Tool?
     package var changes: [Change]?
     package var agent: Agent?
-    /// A user message's files (1.1).
     package var attachments: [LinkAttachment]?
-    /// A user message from another chat, or Kore's report of a chat's work (`MessageSender`):
-    /// absent for the user's own, and to a peer that doesn't know it.
     package var sender: LinkSender?
 
     package init(
@@ -726,24 +675,15 @@ package struct LinkEntry: Codable, Sendable, Equatable {
     }
 }
 
-/// Who a user message is from, on the wire: `kind` "chat" (a tag above the box) or "report"
-/// (Kore's: one-line chips in place of the box, one per report: this one's `outcome` and `last`,
-/// or a wake's `reports`). A notice row with a sender is a report given with a tool's result,
-/// drawn as its chip. `text` stays the message's own: `shown` is what the box shows, without a
-/// "From <name>:" lead the tag already says.
 package struct LinkSender: Codable, Sendable, Equatable {
     package var kind: String
     package var name: String
     package var short: String
-    /// When it was sent, ms since 1970.
     package var at: Double
-    /// "ended its turn", "stopped", "waiting on a card" or "its CLI ended".
     package var outcome: String?
     package var last: String?
     package var shown: String?
     package var reports: [LinkSender]?
-    /// The box the sending chat runs on (its alias, and its name); absent: the Mac. A phone shows
-    /// it after the name when the chat it shows is on another device.
     package var device: String?
     package var deviceName: String?
 
@@ -782,8 +722,6 @@ package struct LinkTurn: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: - Attention
-
 package struct AttnItem: Codable, Sendable, Equatable {
     package enum Kind: String, LenientEnum { case permission, question, plan, planReady, signIn, unknown }
 
@@ -794,8 +732,9 @@ package struct AttnItem: Codable, Sendable, Equatable {
     package var chatTitle: String
     package var kind: Kind
     package var cardId: String
+    package var via: AttnVia?
 
-    package init(chatId: String, provider: String, window: String, chatTitle: String, kind: Kind, cardId: String) {
+    package init(chatId: String, provider: String, window: String, chatTitle: String, kind: Kind, cardId: String, via: AttnVia? = nil) {
         self.key = "\(chatId)/\(cardId)"
         self.chatId = chatId
         self.provider = provider
@@ -803,9 +742,9 @@ package struct AttnItem: Codable, Sendable, Equatable {
         self.chatTitle = chatTitle
         self.kind = kind
         self.cardId = cardId
+        self.via = via
     }
 
-    /// A card's kind as an attention item's.
     package static func kind(_ card: LinkCard.Kind) -> Kind {
         switch card {
         case .permission: .permission
@@ -827,8 +766,9 @@ package struct AttnTurn: Codable, Sendable, Equatable {
     package var turnId: String
     package var outcome: Outcome
     package var at: Double
+    package var via: AttnVia?
 
-    package init(chatId: String, provider: String, window: String, chatTitle: String, turnId: String, outcome: Outcome, at: Double) {
+    package init(chatId: String, provider: String, window: String, chatTitle: String, turnId: String, outcome: Outcome, at: Double, via: AttnVia? = nil) {
         self.chatId = chatId
         self.provider = provider
         self.window = window
@@ -836,15 +776,23 @@ package struct AttnTurn: Codable, Sendable, Equatable {
         self.turnId = turnId
         self.outcome = outcome
         self.at = at
+        self.via = via
     }
 }
 
-// MARK: - Commands
+package struct AttnVia: Codable, Sendable, Equatable {
+    package var node: String
+    package var chatId: String
+
+    package init(node: String, chatId: String) {
+        self.node = node
+        self.chatId = chatId
+    }
+}
 
 package enum LinkCommand: Codable, Sendable, Equatable {
     package enum PlanChoice: String, LenientEnum { case implement, stay, unknown }
 
-    /// `blobs`: finished uploads to attach (1.1).
     case send(chatId: String, text: String, blobs: [String] = [])
     case stop(chatId: String)
     case answer(chatId: String, cardId: String, action: CardAction.ID, digest: String, answers: [String: [String]]?)
@@ -852,12 +800,9 @@ package enum LinkCommand: Codable, Sendable, Equatable {
     case setPlan(chatId: String, on: Bool)
     case planReady(chatId: String, choice: PlanChoice)
     case new(windowId: String, provider: String)
-    /// A 1.2 command (§11), for a companion granted full control.
     case control(ControlKind, ControlArgs)
-    /// A command type this Kore doesn't know: answered `invalid`.
     case unknown(String)
 
-    /// The chat it acts on; nil for a new chat.
     package var chatId: String? {
         switch self {
         case .send(let id, _, _), .stop(let id), .answer(let id, _, _, _, _), .setMode(let id, _), .setPlan(let id, _), .planReady(let id, _): id
@@ -866,7 +811,6 @@ package enum LinkCommand: Codable, Sendable, Equatable {
         }
     }
 
-    /// Its name on the wire, also what the log and Kore's mark record.
     package var type: String {
         switch self {
         case .send: "chat.send"
@@ -950,7 +894,6 @@ package enum LinkCommand: Codable, Sendable, Equatable {
     }
 }
 
-/// Why a command didn't go through.
 package enum ResultCode: String, LenientEnum {
     case sendCap = "denied.sendCap"
     case raiseMode = "denied.raiseMode"
@@ -958,31 +901,27 @@ package enum ResultCode: String, LenientEnum {
     case command = "denied.command"
     case signIn = "denied.signIn"
     case action = "denied.action"
-    /// The card changed since the client showed it.
     case staleCard = "stale.card"
     case goneChat = "gone.chat"
+    case unknownRef = "unknown.ref"
+    case goneAnswer = "gone.answer"
     case goneCard = "gone.card"
     case goneWindow = "gone.window"
-    /// Uploads and downloads (1.1).
+    case goneWatch = "gone.watch"
     case tooLarge = "blob.tooLarge"
     case badHash = "blob.badHash"
     case badType = "blob.badType"
     case goneBlob = "gone.blob"
     case deniedRef = "denied.ref"
-    /// 1.2: full control isn't granted this run.
     case deniedControl = "denied.control"
-    /// It would stop work: send again with `force`.
     case confirmClose = "confirm.close"
     case goneTab = "gone.tab"
     case goneGroup = "gone.group"
     case goneSession = "gone.session"
     case goneFolder = "gone.folder"
-    /// 1.7 (a box's files): a path the grant may not read there, and one that isn't there.
     case deniedPath = "denied.path"
     case goneFile = "gone.file"
-    /// 1.8: the file changed on the box since the client read it (`fs.write`'s `base`).
     case conflict
-    /// Accounts (1.2 steps 3–4).
     case deniedMac = "denied.mac"
     case busyAccount = "busy.account"
     case goneLogin = "gone.login"
@@ -991,22 +930,18 @@ package enum ResultCode: String, LenientEnum {
     case busy
     case invalid
     case rateLimited
-    /// 1.10: the chat is being moved, or lives elsewhere (a replica); and a stale move.
     case moving
     case elsewhere
     case staleGen = "stale.gen"
+    case choose = "layout.choose"
     case unknown
 }
 
 extension LinkExtras {
-    /// The CLIs' state as a short hash: the same CLIs, models and usage hash the same.
     package static func hash(_ clis: [CLIState]) -> String { LinkHash.of(clis) }
 }
 
-/// What a box sends once per link and names by hash after (0.3.13: the CLIs, a chat's "/" list).
-/// Only the box makes them; a client keeps what came under the hash it came with.
 package enum LinkHash {
-    /// SHA-256 of `value`'s sorted-keys JSON, its first 16 bytes in hex.
     package static func of(_ value: some Encodable) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

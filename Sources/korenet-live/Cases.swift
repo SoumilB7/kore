@@ -1,6 +1,3 @@
-// korenet-live's cases: each one interaction (or one fault) over KoreNet, its verdict and time.
-// Owners: who answers a failure (Remote: KoreNet, the link and boxes; Arsenal: this runner and
-// the agent channel; Kore-main: anything else, to route).
 #if os(macOS)
 import CryptoKit
 import Foundation
@@ -9,7 +6,6 @@ import KoreCore
 import LinkProtocol
 import src
 
-/// The box's chats working now (the owner's too): a restart would end their turns.
 @MainActor func busyChats(_ live: Live, _ alias: String) -> Int {
     live.link(alias)?.chats.values.filter(\.running).count ?? 0
 }
@@ -18,8 +14,6 @@ import src
 func coreCases(_ suite: Suite, _ live: Live, alias: String, scratchPath: String, tag: String = "") async {
     let t = tag.isEmpty ? "" : "·" + tag
     func link() -> HostConnection? { live.link(alias) }
-
-    // MARK: Link
 
     await suite.run("L1" + t, "link", "link up on KoreNet (route net), caps said", owner: "Remote") {
         guard let link = link(), live.onNet(alias) else { return .fail(live.describe(alias)) }
@@ -43,16 +37,12 @@ func coreCases(_ suite: Suite, _ live: Live, alias: String, scratchPath: String,
         live.net.set(true)
         if let took = await until(60, { live.onNet(alias) }) { return .pass(String(format: "down=\(wentDown), back in %.1fs", took)) }
         let stuck = live.describe(alias)
-        // Not back by itself: back as opening the Devices popup brings it (a status read), so the
-        // cases after this one have their link.
         let read = await until(50, {
             live.net.readStatus()
             return live.onNet(alias)
         })
         return .fail("not back by itself in 60 s (down=\(wentDown) · \(stuck))" + (read.map { String(format: "; back %.1fs after a status read (Devices opened)", $0) } ?? "; not back after a status read either"))
     }
-
-    // MARK: Files (the box's home is served; the run's folder under it)
 
     let dir = scratchPath + "/files" + tag
     let small = Data("korenet-live \(UUID().uuidString)\n".utf8)
@@ -108,8 +98,6 @@ func coreCases(_ suite: Suite, _ live: Live, alias: String, scratchPath: String,
         return listing.entries.contains { $0.name == "c.txt" } ? .fail("still there") : .pass()
     }
 
-    // MARK: Folders, git, terminal
-
     await suite.run("W1" + t, "windows", "folder.add the run's folder, folders.list has it", owner: "Remote") {
         guard let link = link() else { return .fail("no link") }
         if case .failure(let why) = await link.addFolder(scratchPath) { return .fail(why.message) }
@@ -121,7 +109,6 @@ func coreCases(_ suite: Suite, _ live: Live, alias: String, scratchPath: String,
         let git = BoxGitStatus(root: scratchPath + "/repo", connection: link)
         git.visible = true
         defer { git.visible = false }
-        // Keyed by the file's absolute path on the box.
         let file = scratchPath + "/repo/untracked.txt"
         guard await until(40, { git.state(of: file) != nil }) != nil else { return .fail("no status for untracked.txt") }
         return .pass("\(String(describing: git.state(of: file)!))")
@@ -143,8 +130,6 @@ func coreCases(_ suite: Suite, _ live: Live, alias: String, scratchPath: String,
         if let failed { return .fail(failed) }
         return ok && seen.contains(scratchPath) ? .pass() : .fail("output: \(seen.suffix(160))")
     }
-
-    // MARK: Chats
 
     await suite.run("C1" + t, "chats", "Claude chat (haiku) over the link: a turn answered", owner: "Remote", within: 150) {
         guard let link = link() else { return .fail("no link") }
@@ -184,14 +169,10 @@ func coreCases(_ suite: Suite, _ live: Live, alias: String, scratchPath: String,
         return sessions.isEmpty ? .fail("none listed") : .pass("\(sessions.count) listed")
     }
 
-    // MARK: Accounts
-
     await suite.run("A1" + t, "accounts", "the box's Claude logins listed (account.list)", owner: "Remote", within: 30) {
         guard let link = link() else { return .fail("no link") }
         return await link.accounts.listClaude() ? .pass(link.accounts.line("claude").said ?? "listed") : .fail("not listed")
     }
-
-    // MARK: Copies over KoreNet (rsync over a kore pipe)
 
     await suite.run("P1" + t, "copies", "a copy goes over a pipe, never SSH (BoxPipe usable)", owner: "Remote") {
         guard let link = link() else { return .fail("no link") }
@@ -217,7 +198,6 @@ func coreCases(_ suite: Suite, _ live: Live, alias: String, scratchPath: String,
             let push = ["-a", "--partial", "--timeout=60"] + box.rsyncOptions(false) + [local.path, box.spec(remote)]
             let start = now()
             if megabytes > 100 {
-                // Stopped two seconds in, as a link drop or Cancel would: the next run resumes.
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: "/usr/bin/rsync")
                 process.arguments = push
@@ -243,7 +223,6 @@ func coreCases(_ suite: Suite, _ live: Live, alias: String, scratchPath: String,
     }
 }
 
-/// A box whose kore-host takes no jobs (0.3.10): what this Kore says while it's linked, never SSH.
 @MainActor
 func olderBoxCases(_ suite: Suite, _ live: Live, alias: String) async {
     guard let link = live.link(alias), !link.caps.contains(JobWire.cap) else {
@@ -265,7 +244,6 @@ func olderBoxCases(_ suite: Suite, _ live: Live, alias: String) async {
     await BoxList.shared.act(.checkAgain, on: alias)
 }
 
-/// host.job on a box that takes jobs: each job, and its refusals.
 @MainActor
 func jobCases(_ suite: Suite, _ live: Live, alias: String, gitName: String, gitEmail: String) async {
     func link() -> HostConnection? { live.link(alias) }
@@ -298,7 +276,6 @@ func jobCases(_ suite: Suite, _ live: Live, alias: String, gitName: String, gitE
         .skip("changes the box's CLIs or signs its tailnet out: needs the owner's yes (KORE_LIVE_INSTALLS=1, not built yet)")
     }
 }
-/// The last `pipe path` line in hosts.log (`reason=direct`, or relayed by DERP), as the pipe's start read it.
 @MainActor func pipePath() -> String {
     let log = (try? String(contentsOf: KoreFolders.logs.appendingPathComponent("hosts.log"), encoding: .utf8)) ?? ""
     guard let line = log.split(separator: "\n").last(where: { $0.contains(" pipe path ") }), let at = line.range(of: "reason=") else { return "pipe path: not logged" }

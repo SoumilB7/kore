@@ -2,11 +2,6 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// KoreNet's in-window popups (Devices under the network icon, the Welcome's "+" list, New box,
-/// a join sheet): one at a time, drawn in the window as Kore's other popups are, hanging from an
-/// anchor (its trailing or leading edge), sized by what it shows. A click outside or Esc closes
-/// it (a sheet only by its buttons); a click on its own anchor is left to the anchor, which
-/// toggles it.
 @MainActor @Observable
 package final class NetPopupHost {
     package static let shared = NetPopupHost()
@@ -16,19 +11,15 @@ package final class NetPopupHost {
     @ObservationIgnored private var host: NSView?
     @ObservationIgnored private weak var owner: NSWindow?
     @ObservationIgnored private weak var anchor: NSView?
-    /// What it hangs below when that isn't its anchor (the Welcome's "+" list: below the whole bar).
     @ObservationIgnored private weak var below: NSView?
-    /// Times its frame was set (tests: a still popup is placed once).
     @ObservationIgnored package private(set) var placements = 0
     @ObservationIgnored private var monitor: Any?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var point = CGPoint.zero
     @ObservationIgnored private var edge = Edge.trailing
     @ObservationIgnored private var onClose: (() -> Void)?
-    /// What's showing ("devices", "add", "newbox", "join"); tooltips under it step aside.
     private(set) var showing: String?
 
-    /// Shows `view` under `anchor` (or at the content's top right with none) in `window`.
     func show(_ id: String, _ view: some View, in window: NSWindow, under anchor: NSView?, below: NSView? = nil, edge: Edge = .trailing, modal: Bool = false, onClose: (() -> Void)? = nil) {
         close()
         OptionsMenu.shared.close()
@@ -57,7 +48,6 @@ package final class NetPopupHost {
         monitor = WindowEvents.monitor([.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
             guard let self, let host = self.host else { return event }
             if event.type == .keyDown {
-                // Esc in a field of its own (a rename) is the field's: it cancels the edit.
                 if event.keyCode == 53, !modal, !OptionsMenu.shared.isOpen, !self.editing(in: host) { self.close(); return nil }
                 return event
             }
@@ -76,7 +66,6 @@ package final class NetPopupHost {
         })
     }
 
-    /// The window resized: hung again only if its anchor really moved.
     private func replace() {
         guard let host, anchor?.window === owner, let content = owner?.contentView, let hung = hangPoint(in: content) else { return close() }
         guard hung != point else { return }
@@ -85,8 +74,6 @@ package final class NetPopupHost {
         place(host.frame.size)
     }
 
-    /// The point it hangs from, in `content`: the anchor's edge across, and down a gap from the
-    /// bottom of `below` (or the anchor's own), whole points so a re-read never nudges it.
     private func hangPoint(in content: NSView) -> CGPoint? {
         guard let anchor, anchor.window === content.window else { return nil }
         let bounds = content.convert(anchor.convert(anchor.bounds, to: nil), from: nil)
@@ -105,7 +92,6 @@ package final class NetPopupHost {
         case .center: point.x - size.width / 2
         }
         let origin = CGPoint(x: x, y: point.y)
-        // `fitting` takes the top-left point (flipped) or top point, and keeps it on screen.
         let frame = OptionsMenu.fitting(point: origin, size: size, bounds: content.bounds, flipped: content.isFlipped)
         if host.frame != frame {
             host.frame = frame
@@ -132,20 +118,15 @@ package final class NetPopupHost {
 
     func isShowing(_ id: String) -> Bool { showing == id }
 
-    /// A text field inside the popup is being edited (its field editor has the keys).
     private func editing(in host: NSView) -> Bool {
         guard let responder = owner?.firstResponder as? NSText else { return false }
         return responder.isDescendant(of: host)
     }
 
-    /// The window it shows in.
     var window: NSWindow? { owner }
-    /// Where it shows, in its window's content view.
     package var frame: CGRect? { host?.frame }
 }
 
-/// How tall a popup may grow under its anchor before it scrolls (Devices, as "Add a box" opens
-/// in it): the room down to the window's edge, kept as the window resizes.
 @MainActor @Observable
 final class NetPopupRoom {
     static let shared = NetPopupRoom()
@@ -158,8 +139,6 @@ final class NetPopupRoom {
     }
 }
 
-/// The anchors popups hang from, by window: each title row's network icon registers its own, so
-/// Kore ▸ Devices… opens under the front window's icon.
 @MainActor
 enum NetAnchors {
     private static let icons = NSMapTable<NSWindow, NSView>.weakToWeakObjects()

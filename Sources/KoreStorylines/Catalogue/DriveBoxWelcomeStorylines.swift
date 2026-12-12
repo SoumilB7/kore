@@ -4,14 +4,6 @@ import HostClient
 import KoreUI
 import LinkProtocol
 
-// The Welcome's box controls, driven once (`--tag drive`): Open Folder…'s folder browser on a box,
-// and the agents card's logins (Kore's tailnet's Sign in ↗, a CLI's Sign in, Cancel, and the
-// code pasted back). The box is `ScriptedDriveBox` (DriveBoxStorylines), listed on the Welcome
-// with its machine known from before, so nothing runs ssh.
-
-/// Open Folder… on a box: the browser lists the box's home; Cancel closes it; a folder's click
-/// lights it and a second goes in; a crumb goes back up, the box's name to its root; a typed path
-/// goes there; New Folder, a name and Make make one there, lit; Open serves it and opens its window.
 final class DriveBoxFolderBrowser: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -26,7 +18,6 @@ final class DriveBoxFolderBrowser: ChatStoryline {
         var steps = super.steps()
         steps += [
             DriveBoxOnWelcome(box: box, agents: false),
-            // Open Folder… is dim until the box answers.
             Expect("the box ready to browse", timeout: .seconds(15)) { _ in BoxList.shared.box(spec.alias)?.opensFolders == true },
             DriveChatSettle(),
             Press(.id(StoryID.Boxes.welcomeOpen)),
@@ -61,7 +52,6 @@ final class DriveBoxFolderBrowser: ChatStoryline {
                 has(story, "folder.add /srv/app/fresh")
                     && Workspace.all.allObjects.contains { !$0.isClosed && $0.boxAlias == spec.alias && $0.folder.lastPathComponent == "fresh" }
             },
-            // The Welcome closed on the box's place: back on This Mac for whoever shows it next.
             BoxStep("The Welcome back on This Mac") { story in
                 AppModel.shared?.storyShowWelcome()
                 let mac = try await story.wait("This Mac on the Welcome") { () -> (@MainActor () -> Void)? in
@@ -74,9 +64,6 @@ final class DriveBoxFolderBrowser: ChatStoryline {
     }
 }
 
-/// The agents card (the box's right-click ▸ Set up agents…): Kore's tailnet's Sign in ↗ opens the
-/// box's page here; Claude's Sign in starts on the box, Cancel stops it there; Sign in again, the
-/// code from the page pasted in its field and Sign in: the box takes it and says who's signed in.
 final class DriveBoxAgentsCard: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -101,7 +88,6 @@ final class DriveBoxAgentsCard: ChatStoryline {
                 _ = story.stash(DriveFindMac.self) { DriveFindMac() }
             },
             DriveBoxOnWelcome(box: box, agents: true),
-            // A menu closes as its window resizes, and the Welcome fits its content.
             DriveChatSettle(),
             BoxStep("Right-click the box's tab") { try await $0.input.pointerRightClick(try await $0.element(.id(StoryID.Boxes.place(spec.alias)))) },
             WaitForElement(.id(StoryID.Options.panel)),
@@ -123,7 +109,6 @@ final class DriveBoxAgentsCard: ChatStoryline {
             },
             Press(.id(line.part(.cancel))),
             Expect("Cancel stopped it on the box", found: asked) { box($0).asked.contains("account.cancel claude") },
-            // Codex's sign-in shows a device code: Copy puts it on the pasteboard.
             WaitForElement(.id(codex.part(.signIn))),
             Press(.id(codex.part(.signIn))),
             WaitForElement(.id(codex.part(.copy))),
@@ -133,7 +118,6 @@ final class DriveBoxAgentsCard: ChatStoryline {
             },
             Press(.id(codex.part(.cancel))),
             Expect("its sign-in cancelled on the box", found: asked) { box($0).asked.contains("account.cancel codex") },
-            // node is on this Mac, not on the box, and only a sudo command adds it: Copy it.
             WaitForElement(.id(StoryID.Boxes.copyCommand(install))),
             Press(.id(StoryID.Boxes.copyCommand(install))),
             Expect("Copy put the command on the pasteboard", found: copied) { _ in StoryHost.pasteboard.string(forType: .string) == install },
@@ -154,9 +138,6 @@ final class DriveBoxAgentsCard: ChatStoryline {
     }
 }
 
-/// A box listed on the Welcome (its machine known from before, so its probe runs no ssh; with
-/// `agents`, Claude there), the Welcome shown on its tab, linked and its folders read. Keys and
-/// typing go to the Welcome from here on.
 struct DriveBoxOnWelcome: Step {
     let box: @MainActor (StoryContext) -> ScriptedDriveBox
     let agents: Bool
@@ -192,7 +173,6 @@ struct DriveBoxOnWelcome: Step {
     }
 }
 
-/// The box off Kore's list (and its node's entry) after the storyline, the Welcome back on This Mac.
 @MainActor
 final class DriveBoxListed: StoryFinishing {
     private let alias: String
@@ -205,8 +185,6 @@ final class DriveBoxListed: StoryFinishing {
     }
 }
 
-/// This Mac as the agents card compares the box with: git, rsync and node (node isn't on the box),
-/// put back after.
 @MainActor
 final class DriveFindMac: StoryFinishing {
     private let before: @Sendable () async -> BoxMachine?

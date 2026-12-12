@@ -1,11 +1,6 @@
 import Foundation
 import KoreUI
 
-// A folder's Info (the owner, 2026-12-04: "the ability to see its size"): the explorer's
-// right-click on a folder, Info, one popup of facts that count up, then stop when it closes.
-// On a box the box counts (`fs.usage`), the Mac only asks and shows.
-
-/// Picks `title` in the popup up now.
 private struct PickInfoItem: Step {
     let title: String
     var label: String { "Pick “\(title)”" }
@@ -20,7 +15,6 @@ private struct PickInfoItem: Step {
     }
 }
 
-/// A Mac folder: its size, what it holds, its biggest entry, when it changed; Escape closes it.
 final class FolderInfoMac: FilesStoryline {
     override class var tags: Set<Tag> { [.files] }
     override class var files: [(path: String, text: String)] {
@@ -47,7 +41,6 @@ final class FolderInfoMac: FilesStoryline {
     }
 }
 
-/// A box folder: the box counts it (`fs.usage`), its totals on the way, and the Mac shows them.
 final class FolderInfoBox: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude, .codex] }

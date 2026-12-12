@@ -1,9 +1,6 @@
 import Foundation
 import KoreUI
 
-/// The window's folder renamed on disk while it's open: the window follows it. Its explorer lists
-/// the files under the new name, the file tab and the chats take the new path, history still
-/// lists a chat kept under the old path, and renaming it back is followed too.
 final class FolderRenameFollowed: ChatStoryline {
     override class var tags: Set<Tag> { [.files, .chat, .gate] }
     private let held = Held()

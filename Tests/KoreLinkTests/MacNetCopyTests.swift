@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreLink
 
-/// Which boxes a phone's copy may touch, by this Mac's records. In `MacNetTests`' suite, as its
-/// other rigs are.
 extension MacNetTests {
     @Test func aPhonesCopyReachesOnlyABoxThatHoldsThePhonesRecordFromHere() throws {
         let rig = try MacRig()
@@ -22,11 +20,9 @@ extension MacNetTests {
         }
         let took = NodeDirectory.Pushed(by: rig.host.device, bookRev: 1, boxRev: 1)
         entry(pushed: took)
-        // Never allowed here.
         #expect(line() == no)
         try rig.allow(pixel)
         #expect(line() == nil)
-        // A box this Mac doesn't know, isn't enrolled on, or that took nothing (or another Mac's) from here.
         #expect(line(pixel.id, UUID()) == no && line(pixel.id, nil) == no && line(nil) == no && line(UUID()) == no)
         entry(enrolled: false, pushed: took)
         #expect(line() == no)
@@ -36,17 +32,14 @@ extension MacNetTests {
         #expect(line() == no)
         entry(pushed: took)
         #expect(line() == nil)
-        // Taken offline, and back.
         devices.setPaused(pixel.id, true)
         #expect(line() == no)
         devices.setPaused(pixel.id, false)
         #expect(line() == nil)
-        // Only watching.
         try rig.host.book.update { for i in $0.indices where $0[i].id == pixel.id { $0[i].abilities = [.read] } }
         #expect(line() == no)
         try rig.host.book.update { for i in $0.indices where $0[i].id == pixel.id { $0[i].abilities = [.read, .ask] } }
         #expect(line() == nil)
-        // Removed.
         devices.remove(pixel.id)
         #expect(line() == no)
     }

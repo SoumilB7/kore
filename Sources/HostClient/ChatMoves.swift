@@ -3,27 +3,16 @@ import KoreCore
 import LinkProtocol
 import src
 
-// Link 1.10 on the Mac: a box chat brought to this Mac, and sent back. The Mac starts every move.
-// Ownership changes hands over the attach link (`chat.release`, `chat.adopt`); the CLI's own
-// session files go by rsync over the pair's SSH alias, rewritten to the receiving side's folder
-// by the shared helper in src (`FolderRewrite`). Each side seeds the copy with the copy it last
-// had, so rsync sends only what's new; files are streamed, never read whole.
-
-/// A box chat this Mac holds now: which box chat it was, where it runs here, and the gen it was
-/// given. Kept in `<hosts>/moves.json` until it goes back.
 package struct MovedChat: Codable, Sendable, Equatable {
     package var alias: String
     package var boxChat: String
-    /// The chat's folder on the box, and on this Mac (the pair's, or a folder inside it).
     package var boxFolder: String
     package var macFolder: String
     package var provider: String
     package var session: String
     package var gen: Int
     package var title: String?
-    /// The mirror's count when it last heard the box: what the replica holds.
     package var mirrored: Int?
-    /// A rollback cut it here: the replica's log is wrong, so the return resends it whole.
     package var rolledBack: Bool?
 
     package init(alias: String, boxChat: String, boxFolder: String, macFolder: String, provider: String, session: String, gen: Int, title: String? = nil) {
@@ -38,15 +27,12 @@ package struct MovedChat: Codable, Sendable, Equatable {
     }
 }
 
-/// The chats this Mac holds, read once, written on each change.
 @MainActor
 package final class MovedChats {
     package static let shared = MovedChats()
     package private(set) var all: [MovedChat] = []
     private var url: URL
-    /// The hosts' folder it's kept in (each box's moves sit under it too).
     package var root: URL { url.deletingLastPathComponent() }
-    /// Told after every change (the tabs' marks, the box windows' replicas).
     package var changed: (() -> Void)?
 
     package init(root: URL = HostCache.root()) {
@@ -54,7 +40,6 @@ package final class MovedChats {
         if let data = try? Data(contentsOf: url) { all = (try? JSONDecoder().decode([MovedChat].self, from: data)) ?? [] }
     }
 
-    /// A store elsewhere (tests).
     package func use(_ root: URL) {
         url = root.appendingPathComponent("moves.json")
         all = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([MovedChat].self, from: $0) } ?? []
@@ -74,13 +59,13 @@ package final class MovedChats {
         save()
     }
 
-    package func noteMirrored(_ session: String, _ count: Int) {
+    func noteMirrored(_ session: String, _ count: Int) {
         guard let at = all.firstIndex(where: { $0.session == session }), all[at].mirrored != count else { return }
         all[at].mirrored = count
         save()
     }
 
-    package func noteRolledBack(_ session: String) {
+    func noteRolledBack(_ session: String) {
         guard let at = all.firstIndex(where: { $0.session == session }), all[at].rolledBack != true else { return }
         all[at].rolledBack = true
         save()
@@ -93,7 +78,6 @@ package final class MovedChats {
     }
 }
 
-/// Why a move didn't happen: one line for the sheet.
 package struct MoveFailure: Error, Equatable, Sendable {
     package var line: String
     package var code: ResultCode?
@@ -103,7 +87,6 @@ package struct MoveFailure: Error, Equatable, Sendable {
     }
 }
 
-/// What a move cost: bytes rsync put on the wire each way, and the link's messages.
 package struct MoveCost: Sendable, Equatable {
     package var rsyncSent = 0
     package var rsyncReceived = 0
@@ -112,9 +95,6 @@ package struct MoveCost: Sendable, Equatable {
 }
 
 extension HostConnection {
-    /// A 1.10 command and its `MoveResult`.
-    /// `resend`: a drop before the answer sends it again on the next link (the box answers a
-    /// repeat as it answered the first: an adopt's commit).
     package func move(_ kind: ControlKind, _ args: ControlArgs, resend: Bool = false) async -> MoveResult {
         var size = 0
         let (result, raw) = await commandRaw({ id in
@@ -127,45 +107,30 @@ extension HostConnection {
         return MoveResult(id: result.id, ok: result.ok, code: result.code, message: result.message)
     }
 
-    /// Whether the box takes moves (1.10, a full grant).
     package var moves: Bool { caps.contains("move") }
 }
 
-/// A Mac's side of moves with one box: the pair's rsync, this Mac's CLI folders, and where it
-/// stages. Tests stand in each.
 @MainActor
 package struct ChatMoves {
     package let connection: HostConnection
     package let box: SyncBox
-    /// This Mac's environment for the CLIs' folders (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `HOME`).
     package var env: [String: String] = ProcessInfo.processInfo.environment
-    /// Where copies wait before they're placed: `<hosts>/<alias>/moves/<move id>/`.
     package var staging: URL
-    /// This Mac's name, as the box's replica says it ("on MacBook").
     package var name: String
     package var store: MovedChats
-    /// Told as a move's or copy's files cross: the bytes so far, and (once known) all of them,
-    /// a few times a second (the transfer bar). Nil: nothing is metered.
     package var progress: (@MainActor (_ bytes: Int64, _ total: Int64?) -> Void)?
-    /// Stops a running rsync (the bar's Cancel): the move fails before its commit, nothing changes.
     package var stopper: Spawn?
-    /// What a copy waits on, for its row ("Waiting · 2 copies ahead"); nil once it goes.
     package var noted: (@MainActor (String?) -> Void)?
-    /// How often a pull's staged bytes are measured while rsync runs, beside its progress lines.
     package var pollEvery: Duration = .seconds(2)
-    /// This Mac's rollback points (a Claude cut its session file doesn't say yet): read for a
-    /// session that leaves, kept for one that comes (nil: none). Tests stand in for the store.
     package var rollbackPoint: (_ session: String) -> String? = { RollbackPoints.at($0) }
     package var keepRollbackPoint: (_ at: String?, _ session: String) -> Void = { at, session in
         if let at { RollbackPoints.set(at, for: session) } else { RollbackPoints.forget(session) }
     }
 
-    /// A session's rollback point as it goes to the box: Claude's only, and only a plain one.
     func rollbackPoint(_ provider: String, session: String) -> String? {
         provider == ProviderDescriptor.claude.id ? LinkMoves.rollbackPoint(rollbackPoint(session)) : nil
     }
 
-    /// One a box's session came with: its CLI here resumes there, or at its file's end.
     func keepRollbackPoint(_ at: String?, provider: String, session: String) {
         guard provider == ProviderDescriptor.claude.id else { return }
         keepRollbackPoint(LinkMoves.rollbackPoint(at), session)
@@ -179,7 +144,6 @@ package struct ChatMoves {
         self.store = store ?? .shared
     }
 
-    /// The Mac folder for a box folder through the pair: the pair's own, or the same folder inside it.
     package static func macFolder(_ boxFolder: String, pair: SyncPair) -> String? {
         guard SyncPairs.within(boxFolder, pair.box) else { return nil }
         let rest = boxFolder.dropFirst(pair.box.count)
@@ -191,7 +155,6 @@ package struct ChatMoves {
         return pair.box + macFolder.dropFirst(pair.mac.count)
     }
 
-    /// This Mac's copy of a session: where its files sit and which they are.
     func local(_ provider: String, session: String, folder: String, known: String? = nil) -> SessionFiles.Found {
         provider == ProviderDescriptor.codex.id
             ? SessionFiles.codex(session, known: known, env: env)
@@ -204,15 +167,8 @@ package struct ChatMoves {
             : SessionFiles.claudeProjects(env).appendingPathComponent(ClaudeHistory.projectKey(for: URL(fileURLWithPath: folder)))
     }
 
-    // MARK: The folder in sync
-
-    /// Waits for the folder's sync to settle on both ends: the box says what it gathered (its
-    /// `sync.changed` comes first), then this Mac's rounds carry it. `progress` hears how many
-    /// changes are still on their way ("3 changes still syncing…"). True once settled; false
-    /// after `wait` seconds, or when the folder isn't syncing (`sync` nil: the box window is closed).
     package func flush(folder: String, sync: HostSync?, wait: TimeInterval = 30, progress: (@MainActor (Int) -> Void)? = nil) async -> Bool {
         guard let sync else { return false }
-        // This Mac's gathered changes go now, not after a wide gather.
         sync.hurry()
         let end = Date().addingTimeInterval(wait)
         let box = await connection.move(.syncFlush, ControlArgs(folder: folder))
@@ -228,14 +184,9 @@ package struct ChatMoves {
         return left == 0 && box.settled == true
     }
 
-    // MARK: Bring to this Mac
-
-    /// What a chat brought here is, to resume it in its local window.
     package struct Brought: Sendable, Equatable {
         package var moved: MovedChat
         package var title: String?
-        /// Its settings as the box had them, its draft with them. `whole`: the box said them all (an
-        /// Arsenal tier absent is off); false, a box from before them said model, effort and mode.
         package var settings: ChatSettings
         package var whole = true
         package var cost: MoveCost
@@ -245,14 +196,11 @@ package struct ChatMoves {
         package var mode: String? { settings.mode }
     }
 
-    /// Brings box chat `chatId` (in box folder `boxFolder`) to this Mac. `stop`: a working chat
-    /// stops first ("Stop and move"). The folder's sync should have settled first (`flush`).
     package func bring(chatId: String, gen: Int, boxFolder: String, pair: SyncPair, stop: Bool = false) async -> Result<Brought, MoveFailure> {
         guard let mac = Self.macFolder(boxFolder, pair: pair) else { return .failure(MoveFailure("No folder pair")) }
         return await bring(chatId: chatId, gen: gen, boxFolder: boxFolder, macFolder: mac, stop: stop)
     }
 
-    /// The same, into any folder on this Mac (a chat cut from a box and pasted in a Mac window, 1.11).
     package func bring(chatId: String, gen: Int, boxFolder: String, macFolder mac: String, stop: Bool = false) async -> Result<Brought, MoveFailure> {
         var cost = MoveCost()
         let prepared = await connection.move(.chatRelease, ControlArgs(chatId: chatId, phase: MovePhase.prepare.rawValue, gen: gen, stop: stop ? true : nil))
@@ -269,7 +217,6 @@ package struct ChatMoves {
         let stage = staging.appendingPathComponent(info.moveId, isDirectory: true)
         try? FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: stage) }
-        // This Mac's last copy, in the box's words: rsync sends only what's new.
         let before = local(info.provider, session: info.sessionId, folder: mac)
         if !before.files.isEmpty, let boxWords = info.folders.first {
             _ = try? FolderRewrite(from: Self.spellings(mac), to: boxWords).files(before.files, from: before.root, to: stage)
@@ -293,10 +240,8 @@ package struct ChatMoves {
             title: info.title)
         moved.mirrored = 0
         store.keep(moved)
-        // Cut back on the box (a phone's rollback, say) with nothing written since: it resumes there here too.
         keepRollbackPoint(info.rollbackAt, provider: info.provider, session: info.sessionId)
         HostLog.event(connection.alias, "move here", ["chat": chatId, "files": String(files.count), "bytes": String(cost.rsyncReceived)])
-        // A box from before `settings` says the four it knows.
         var settings = (info.settings ?? ChatSettings(modelId: info.modelId, effort: info.effort, mode: info.mode)).linkable
         settings.at = nil
         settings.changed = nil
@@ -308,9 +253,6 @@ package struct ChatMoves {
         return real == folder ? [folder] : [folder, real]
     }
 
-    // MARK: Send back
-
-    /// A chat sent back or sent to a box: its id there, its settings there and what gave way.
     package struct SentBack: Sendable, Equatable {
         package var chatId: String
         package var cost: MoveCost
@@ -318,11 +260,6 @@ package struct ChatMoves {
         package var notes: [String]
     }
 
-    /// Sends a chat this Mac holds back to its box. Its CLI here must have stopped. The box takes
-    /// it as the same chat when it still holds the gen it gave; else as a new chat. The box chat's
-    /// id after it, and what gave way there (a login it doesn't have, a tier it doesn't take).
-    /// `settings`: the chat's here, its draft with them; the box keeps its own where one changed
-    /// there since this Mac took the chat (the newer wins).
     package func sendBack(_ moved: MovedChat, title: String?, settings: ChatSettings, mirrored: Int?) async -> Result<SentBack, MoveFailure> {
         var cost = MoveCost()
         let moveId = UUID().uuidString.lowercased()
@@ -360,7 +297,6 @@ package struct ChatMoves {
         commit.settings = said
         commit.seq = mirrored
         commit.rollbackAt = rollbackPoint(moved.provider, session: moved.session)
-        // Its files are on the box: a drop now is waited out, the commit sent again once linked.
         let adopted = await connection.move(.chatAdopt, commit, resend: true)
         cost.linkBytes += connection.lastMoveBytes
         guard adopted.ok, let chatId = adopted.chatId else { return .failure(MoveFailure(adopted.message ?? "\(NodeNames.name(connection.alias)) didn't take it", adopted.code)) }
@@ -368,13 +304,9 @@ package struct ChatMoves {
         ChatMirrors.shared.ended(session: moved.session)
         HostLog.event(connection.alias, "move back", ["chat": chatId, "files": String(found.files.count), "bytes": String(cost.rsyncSent)])
         if let note = adopted.message { notes.append(note) }
-        // What the box made of them: its own where they were newer there (a box from before says
-        // nothing: they stand as sent).
         return .success(SentBack(chatId: chatId, cost: cost, settings: adopted.settings?.linkable ?? said.withoutDraft, notes: notes))
     }
 
-    /// A chat of this Mac's (never on a box) to box folder `boxFolder`: 1.10's `chat.adopt`, as a
-    /// new chat there under the same session. The Mac's copy stays until the caller puts it aside.
     package func send(
         session: String, provider: String, from macFolder: String, to boxFolder: String, title: String?, settings: ChatSettings
     ) async -> Result<SentBack, MoveFailure> {
@@ -382,15 +314,11 @@ package struct ChatMoves {
         return await sendBack(moved, title: title, settings: settings, mirrored: nil)
     }
 
-    // MARK: rsync
-
-    /// The bytes under a folder on this Mac, measured off the main thread.
     static func bytes(_ folder: URL) -> @MainActor () async -> Int64? {
         let path = folder.path
         return { await Task.detached(priority: .utility) { CarryCount.mac(path)?.bytes }.value }
     }
 
-    /// A stopped copy's one plain line (`BoxCopyWords`); rsync's own goes to hosts.log.
     private func plain(status: Int32, said: String) -> String {
         guard said != "Cancelled" else { return said }
         HostLog.note(box.alias, "move copy stopped", "exit \(status): " + said)
@@ -404,11 +332,6 @@ package struct ChatMoves {
         var received = 0
     }
 
-    /// `files` (paths from `from`) to `to`, compressed, with rsync's own delta against what's
-    /// there already; what it put on the wire, from `--stats`.
-    /// `landing`: measures the bytes at `to` while it runs (a pull's stage on this Mac).
-    /// Over the box's pipes it takes a slot first (`PipeSlots`): a copy past the box's two waits
-    /// its turn, said on its row, and starts by itself.
     func rsync(files: [String], from: String, to: String, landing: (@MainActor () async -> Int64?)? = nil) async -> Copied {
         guard box.overPipe else { return await rsyncNow(files: files, from: from, to: to, landing: landing) }
         let (alias, noted) = (box.alias, noted)
@@ -429,7 +352,6 @@ package struct ChatMoves {
         var copied: Copied
         var out: String
         if progress != nil || stopper != nil {
-            // Metered (and stoppable): its `--progress` lines read as they come, the bytes told every 250 ms.
             let (spawn, reader, meter, tail) = (stopper ?? Spawn(), RsyncReader(), CarryMeter(), OutputTail())
             let progress = progress
             let connection = connection
@@ -441,7 +363,6 @@ package struct ChatMoves {
                     if now != last, !Task.isCancelled {
                         last = now
                         progress?(now, nil)
-                        // Bytes moving: the box is alive, whatever a probe waits for.
                         connection.bulkMoved()
                     }
                 }
@@ -464,7 +385,6 @@ package struct ChatMoves {
             copied = Copied(ok: ok, said: ok ? output.said : plain(status: output.status, said: output.said))
             out = output.out
         }
-        // Both rsyncs end with "sent N bytes  received M bytes  …" (this side's view).
         for line in out.split(whereSeparator: \.isNewline) where line.hasPrefix("sent ") {
             let words = line.split(separator: " ").map { $0.replacingOccurrences(of: ",", with: "") }
             if words.count > 4 {
@@ -476,7 +396,6 @@ package struct ChatMoves {
     }
 }
 
-/// The last few KiB of a process's output (rsync's `--stats` lines come at its end).
 final class OutputTail: @unchecked Sendable {
     private let lock = NSLock()
     private var data = Data()

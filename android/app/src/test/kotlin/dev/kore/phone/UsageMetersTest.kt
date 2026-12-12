@@ -16,7 +16,6 @@ import org.junit.Test
 class UsageMetersTest {
     private val zone = ZoneId.of("Asia/Kolkata")
     private val clock = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
-    /** Wed 18 Nov 2026, 1:30 PM. */
     private val now = ZonedDateTime.of(2026, 11, 18, 13, 30, 0, 0, zone).toInstant().toEpochMilli()
     private fun at(day: Int, h: Int, m: Int) = ZonedDateTime.of(2026, 11, day, h, m, 0, 0, zone).toInstant().toEpochMilli()
     private val time = { t: Long -> UsageMeters.time(t, now, zone, clock) }
@@ -43,7 +42,6 @@ class UsageMetersTest {
         assertEquals(listOf("5 h" to 42, "Week" to 61), r.meters.map { it.label to it.pct })
         assertEquals("Week resets Mon 9:00 AM", r.note)
         assertEquals(Level.NORMAL, r.noteLevel)
-        // A tie goes to the week.
         assertEquals("Week resets Mon 9:00 AM", row(50, 50).note)
         assertEquals("5 h resets 3:40 PM", row(70, 20).note)
     }
@@ -60,9 +58,7 @@ class UsageMetersTest {
         assertEquals(listOf(Level.AT, Level.NEAR), r.meters.map { it.level })
         assertEquals("resets 3:40 PM", r.note)
         assertEquals(Level.AT, r.noteLevel)
-        // Both full: the later reset is when it works again.
         assertEquals("resets Mon 9:00 AM", row(100, 100).note)
-        // Full with no reset said.
         assertEquals("Limit reached", row(100, 20, fiveAt = null).note)
     }
 

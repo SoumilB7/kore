@@ -1,19 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// A path row segment's menu (look §5, VS Code's breadcrumbs): the folder's entries, folders
-/// first. A folder opens in place (with a row back up), a file opens in the preview tab, and
-/// "Reveal in Explorer" is the last row. ↑ ↓ move, Return opens, ← goes up, Esc or a click
-/// outside closes. Drawn inside the window, under the segment.
 struct CrumbMenu: View {
-    /// The file tab's coordinate space, where the menu is placed.
     nonisolated static let space = "fileTab"
 
-    /// What a segment opens: the folder to list, the item to mark, and where the segment sits.
     struct Target: Equatable {
         let folder: String
         let current: String?
-        /// The segment, in the file tab's coordinates and the window's.
         let anchor: CGRect
         let window: CGRect
     }
@@ -37,7 +30,6 @@ struct CrumbMenu: View {
     private var root: String { workspace.filesStore().root }
     private var canGoUp: Bool { folder.value != root && folder.value.hasPrefix(root) }
 
-    /// Rows in order: the way up (when there is one), the entries, then Reveal in Explorer.
     private var count: Int { (canGoUp ? 1 : 0) + (entries.value?.count ?? 0) + 1 }
 
     var body: some View {
@@ -71,7 +63,6 @@ struct CrumbMenu: View {
                 .padding(Space.xs)
         }
         .frame(width: Size.Editor.crumbMenu)
-        // An in-window menu, like Kore's others: no shadow.
         .panel(.panel)
         .cornerMarks(Theme.cornerOption)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame.value = $0 }
@@ -112,14 +103,11 @@ struct CrumbMenu: View {
         .storyID(StoryID.Editor.crumbRow(name))
     }
 
-    // MARK: Actions
-
     private func load() async {
         let folder = folder.value
         let listed = await Task.detached { FilesStore.list(folder) ?? [] }.value
         guard folder == self.folder.value else { return }
         entries.value = listed
-        // Start on the marked item, else the first entry.
         let offset = canGoUp ? 1 : 0
         selected.value = (listed.firstIndex { $0.path == target.current } ?? 0) + offset
     }
@@ -158,8 +146,6 @@ struct CrumbMenu: View {
         if let entries = entries.value, entries.indices.contains(entry) { choose(entries[entry]) }
     }
 
-    /// Keys while it's open, whatever has focus; a click outside it (or its segment) closes it
-    /// and still goes where it was aimed.
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard let content = event.window?.contentView else { return event }
         if event.type == .keyDown {
@@ -189,7 +175,6 @@ private struct CrumbMenuRow: View {
     let tint: Color
     let bold: Bool
     let semantic: Bool
-    /// A folder: a chevron at the end says it opens in place.
     let folder: Bool
     let selected: Bool
     let hover: () -> Void

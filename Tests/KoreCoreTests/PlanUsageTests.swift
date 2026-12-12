@@ -3,9 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// The account and plan limits the usage popup shows, parsed from each CLI's answers
-/// (`Tests/Fixtures/usage`: trimmed from real `get_usage` and `account/rateLimits/read` replies,
-/// the account scrubbed).
 @Suite("Plan usage")
 struct PlanUsageTests {
     static let folder = URL(fileURLWithPath: #filePath)
@@ -21,7 +18,6 @@ struct PlanUsageTests {
         return formatter.date(from: text)
     }
 
-    /// `get_usage`'s answer with `rate_limits` replaced.
     static func claude(_ limits: JSONValue, subscription: JSONValue = "max", hadSession: Bool? = nil) -> PlanReading {
         PlanReading.claude(
             account: ["email": "you@example.com", "subscriptionType": "Claude Max"],
@@ -33,8 +29,6 @@ struct PlanUsageTests {
         let json = try fixture(name)
         return PlanReading.claude(account: json["account"], usage: json["usage"] ?? .null, hadSession: hadSession, locale: us)
     }
-
-    // MARK: Claude
 
     @Test func claudesAnswerReadsAsThePanelDoes() throws {
         let json = try Self.fixture("claude")
@@ -49,12 +43,10 @@ struct PlanUsageTests {
         #expect(bars.map(\.used) == [30, 44, 0])
         #expect(bars[0].resetsAt == Self.iso("2026-10-23T14:50:00Z"))
         #expect(bars[2].resetsAt == Self.iso("2026-10-29T21:00:00Z"))
-        // Extra usage is off: no extras.
         #expect(reading.limits?.extras == [])
         #expect(reading.reason == nil)
     }
 
-    /// Whatever the plan's name: the row is there when the answer measures it.
     @Test func aWeeklySonnetRowWheneverTheAnswerHasOne() {
         let limits: JSONValue = ["seven_day_sonnet": ["utilization": 12, "resets_at": nil]]
         for plan: JSONValue in ["max", "team", nil, "pro", "ultra"] {
@@ -70,8 +62,6 @@ struct PlanUsageTests {
             "model_scoped": [["display_name": "Fable", "utilization": nil], ["utilization": 5], ["display_name": "Lark", "utilization": 101.5]],
         ]
         let lark = PlanLimit(title: "Weekly Lark", used: 101.5, resetsAt: nil, window: 7 * 86400, scope: "Lark")
-        // Without the list, an unmeasured session is one not begun only for an account that has
-        // shown a session before.
         #expect(Self.claude(limits, hadSession: true).limits?.bars == [
             PlanLimit(title: "Session (5hr)", used: 0, resetsAt: nil, window: 5 * 3600, idle: true), lark,
         ])
@@ -79,9 +69,6 @@ struct PlanUsageTests {
         #expect(Self.claude(limits, hadSession: false).limits?.bars == [lark])
     }
 
-    // MARK: Claude: each account type, as its CLI answered (2026-11-28, scrubbed)
-
-    /// Pro: a session and the week.
     @Test func aProAccountShowsItsSessionAndWeek() throws {
         let bars = try #require(try Self.recorded("claude-pro").limits?.bars)
         #expect(bars.map(\.title) == ["Session (5hr)", "Weekly (7 day)"])
@@ -90,7 +77,6 @@ struct PlanUsageTests {
         #expect(bars[1].surfaces.map(\.name) == ["Claude Code", "Chats", "Cowork", "Other"])
     }
 
-    /// Max before its first message: the CLI lists the session at 0% with no reset.
     @Test func aMaxAccountKeepsASessionNotBegun() throws {
         let bars = try #require(try Self.recorded("claude-max-session-not-begun").limits?.bars)
         #expect(bars.map(\.title) == ["Session (5hr)", "Weekly (7 day)", "Weekly Fable"])
@@ -100,8 +86,6 @@ struct PlanUsageTests {
         #expect(bars[2].scope == "Fable")
     }
 
-    /// Ultra: no session at all (`five_hour: null`, none listed), even for an account noted
-    /// with one before (it changed plan): the list says.
     @Test func anUltraAccountHasNoSessionRow() throws {
         for had: Bool? in [nil, true, false] {
             let bars = try #require(try Self.recorded("claude-ultra", hadSession: had).limits?.bars)
@@ -110,7 +94,6 @@ struct PlanUsageTests {
         }
     }
 
-    /// The real answer of 2026-11-24 (an Ultra account): the same.
     @Test func theListWithoutASessionShowsNone() throws {
         let bars = try #require(try Self.recorded("claude-session-not-begun", hadSession: true).limits?.bars)
         #expect(bars.map(\.title) == ["Weekly (7 day)", "Weekly Fable"])
@@ -121,14 +104,11 @@ struct PlanUsageTests {
         #expect(PlanReading.claudeHasSession(try Self.fixture("claude-pro")["usage"] ?? .null) == true)
         #expect(PlanReading.claudeHasSession(try Self.fixture("claude-max-session-not-begun")["usage"] ?? .null) == true)
         #expect(PlanReading.claudeHasSession(try Self.fixture("claude-ultra")["usage"] ?? .null) == false)
-        // Without the list: a measured session says so; `null` can't tell.
         #expect(PlanReading.claudeHasSession(["rate_limits": ["five_hour": ["utilization": 4]]]) == true)
         #expect(PlanReading.claudeHasSession(["rate_limits": ["five_hour": nil]]) == nil)
         #expect(PlanReading.claudeHasSession(["rate_limits_available": false, "rate_limits": nil]) == nil)
     }
 
-    /// The book remembers by account id: an older answer's `five_hour: null` keeps a 0% row for
-    /// an account that has shown a session, none for one that never has or no longer lists one.
     @Test func eachAccountsSessionIsRemembered() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("plan-window-book-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -148,9 +128,7 @@ struct PlanUsageTests {
         #expect(titles(older) == ["Weekly (7 day)"])
         #expect(titles(usage(["five_hour": ["utilization": 20], "seven_day": ["utilization": 10]])) == ["Session (5hr)", "Weekly (7 day)"])
         #expect(titles(older) == ["Session (5hr)", "Weekly (7 day)"])
-        // Kept on disk.
         #expect(PlanWindowBook(url: folder.appendingPathComponent("windows.json")).hasSession("acct-1") == true)
-        // The plan changed: the list names no session, so none from then on.
         #expect(titles(usage(["limits": [["kind": "weekly_all", "percent": 10]]])) == ["Weekly (7 day)"])
         #expect(titles(older) == ["Weekly (7 day)"])
     }
@@ -236,8 +214,6 @@ struct PlanUsageTests {
         #expect(PlanReading.codex(account: ["account": ["type": 3]], rateLimits: ["rateLimitsByLimitId": [1]]).limits?.bars == [])
     }
 
-    // MARK: Codex
-
     @Test func codexsAnswerReadsAsItsStatusDoes() throws {
         let json = try Self.fixture("codex")
         let reading = PlanReading.codex(account: json["account"] ?? .null, rateLimits: json["rateLimits"], locale: Self.us)
@@ -275,17 +251,13 @@ struct PlanUsageTests {
             ids(4, [credit("never", .null, "available"), credit("late", 200, "available"), credit("soon", 100, "available"),
                 credit("tie", 100, "available")]) == ["soon", "tie", "late", "never"])
         #expect(resets(1, [credit("late", 200, "available"), credit("soon", 100, "available")])?.next?.id == "soon")
-        // One being used elsewhere is listed as such; a used one isn't listed.
         let listed = resets(1, [credit("used", 40, "redeemed"), credit("going", 50, "redeeming"), credit("soon", 100, "available")])
         #expect(listed?.credits?.map(\.id) == ["going", "soon"])
         #expect(listed?.credits?.map(\.redeeming) == [true, false])
         #expect(listed?.unlisted == 0)
-        // A list shorter than the count.
         #expect(resets(8, [credit("a", 100, "available"), credit("b", 200, "available")])?.unlisted == 6)
-        // An expiry Kore can't read sorts with those that never expire.
         #expect(resets(2, [credit("odd", "soon", "available"), credit("a", 100, "available")])?.credits?.map(\.expiresAt)
             == [Date(timeIntervalSince1970: 100), PlanReset.unreadable])
-        // Counted without details, or with none it can offer: Codex picks.
         #expect(PlanReading.codexResets(["availableCount": 1, "credits": nil]) == PlanResets(available: 1, credits: nil))
         #expect(PlanReading.codexResets(["availableCount": 2, "credits": []]) == PlanResets(available: 2, credits: nil))
         #expect(PlanReading.codexResets(["availableCount": 0, "credits": []]) == nil)
@@ -340,8 +312,6 @@ struct PlanUsageTests {
         #expect(PlanReading.codexLimits(["rateLimitResetCredits": ["availableCount": 0]], locale: Self.us).extras == [])
     }
 
-    /// Exactly the windows each plan's answer has: Go's month alone (recorded in
-    /// `cassettes/codex-steer.jsonl`), Pro Lite's week alone (`codex.json`); no 5-hour row.
     @Test func eachCodexPlanShowsItsOwnWindows() throws {
         let go: JSONValue = [
             "rateLimits": [

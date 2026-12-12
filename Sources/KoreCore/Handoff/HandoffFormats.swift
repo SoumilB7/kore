@@ -1,31 +1,17 @@
 import Foundation
 
-/// One agent's history file format: recognised from its first lines, read whole into the
-/// neutral form. A new agent's history is one type conforming to this, plus a line in
-/// `HandoffFormats.all`.
 public protocol HandoffFormat: Sendable {
-    /// Who writes it ("claude", "codex"): the id a provider of that CLI has.
     var id: String { get }
-    /// What the agent is called in what the target is told ("Claude Code").
     var product: String { get }
-    /// Where the agent keeps its histories, for a file picker to start in.
     var store: URL { get }
-    /// What the file is, from its first lines only; nil when it isn't this format. Strict: the
-    /// format's own structure, not merely JSON lines.
     func identify(_ head: HandoffHead) -> HandoffIdentity?
-    /// The history, or a throw: a file damaged part-way imports nothing. `window`: the target's,
-    /// when known; a format that can read from the end may stop once its turns fill that
-    /// window's budget (`HandoffSegment.earlier` counts what it left unread).
     func read(_ file: URL, identity: HandoffIdentity, window: Int?) throws -> HandoffSegment
 }
 
-/// A file's first lines, parsed (nil: a line that isn't JSON). A last line cut off by the read
-/// is left out.
 public struct HandoffHead: Sendable {
     public let file: URL
     public let lines: [JSONValue?]
 
-    /// Up to `maxLines` lines from the first `maxBytes` bytes.
     public init(file: URL, maxLines: Int = 200, maxBytes: Int = 4 << 20) {
         self.file = file
         var data = Data()
@@ -52,11 +38,9 @@ public struct HandoffHead: Sendable {
         self.lines = lines
     }
 
-    /// Every line is a JSON object.
     public var allObjects: Bool { !lines.isEmpty && lines.allSatisfy { $0?.object != nil } }
 }
 
-/// What a recognised history file is.
 public struct HandoffIdentity: Sendable, Equatable {
     public let format: String
     public let product: String
@@ -75,15 +59,11 @@ public struct HandoffIdentity: Sendable, Equatable {
     }
 }
 
-/// The formats Kore can import, and the one place that goes through them.
 public enum HandoffFormats {
     public static let all: [any HandoffFormat] = [ClaudeTranscriptFormat(), CodexRolloutFormat()]
 
     public static func format(_ id: String) -> (any HandoffFormat)? { all.first { $0.id == id } }
 
-    /// The format of a file, from its first lines; nil for anything not recognised. `quick`:
-    /// fewer lines, for a drag or an open panel asking about file after file (answers are kept
-    /// per file and modification).
     public static func identify(_ file: URL, quick: Bool = false) -> HandoffIdentity? {
         guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return nil }
         let stamp = quick ? Self.stamp(file) : ""
@@ -96,14 +76,10 @@ public enum HandoffFormats {
 
     nonisolated(unsafe) private static var sniffed: [String: (stamp: String, identity: HandoffIdentity?)] = [:]
 
-    /// A file's history in the neutral form; nil, quietly, for a file no format recognises, one
-    /// damaged part-way, or one with nothing to carry. Blocking file IO: call it off the main
-    /// thread. The last file read is kept (a preview, then the import, read it once).
     public static func read(_ file: URL, window: Int? = nil) -> HandoffSegment? {
         try? check(file, window: window).get()
     }
 
-    /// `read`, with why a file isn't importable, in a line (for a tooltip, never an alert).
     public static func check(_ file: URL, window: Int? = nil) -> Result<HandoffSegment, HandoffReadError> {
         let stamp = Self.stamp(file) + "/\(window ?? 0)"
         if let cached = lock.withLock({ last }), cached.file == file, cached.stamp == stamp { return .success(cached.segment) }
@@ -132,15 +108,12 @@ public enum HandoffFormats {
     }
 }
 
-/// A file a format couldn't read whole.
 public struct HandoffReadError: Error, CustomStringConvertible {
     public let description: String
 
     public init(_ description: String) { self.description = description }
 }
 
-/// The CLIs' own text in a user message: tags the harness wraps its context, notices and command
-/// echoes in. Only these are left out; a prompt the user began with "<" is theirs.
 enum HandoffHarness {
     static let tags: Set<String> = [
         "system-reminder", "local-command-stdout", "local-command-stderr", "local-command-caveat", "command-name",
@@ -157,7 +130,6 @@ enum HandoffHarness {
         return tags.contains(String(name))
     }
 
-    /// "/name args" from a slash command's echo (`<command-name>/name</command-name>` …).
     static func command(_ text: String) -> String? {
         guard let name = value("command-name", in: text), !name.isEmpty else { return nil }
         let args = value("command-args", in: text) ?? ""

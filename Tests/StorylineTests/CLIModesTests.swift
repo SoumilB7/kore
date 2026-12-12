@@ -36,7 +36,6 @@ struct CLIModesTests {
         try make(project.appendingPathComponent("\(session).jsonl"), file: true)
         try make(home.appendingPathComponent("session-env/\(session)"))
         try make(home.appendingPathComponent("file-history/\(session)"))
-        // Someone else's: a neighbouring project and another session's traces.
         let neighbour = home.appendingPathComponent("projects/" + CassettePaths.encoded(folder.path) + "-2")
         try make(neighbour.appendingPathComponent("\(other).jsonl"), file: true)
         try make(home.appendingPathComponent("session-env/\(other)"))
@@ -66,7 +65,6 @@ struct CLIModesTests {
         #expect(files.fileExists(atPath: precious.appendingPathComponent("keep.txt").path))
     }
 
-    /// A Claude home holding a project dir with one session for `folder`; returns the project dir.
     private func traces(for folder: URL, in home: URL) throws -> URL {
         let project = home.appendingPathComponent("projects/" + CassettePaths.encoded(ClaudeTraces.realPath(folder.path)))
         try make(project.appendingPathComponent("\(UUID().uuidString.lowercased()).jsonl"), file: true)
@@ -84,7 +82,6 @@ struct CLIModesTests {
         let project = try traces(for: real, in: home)
         #expect(ClaudeTraces.remove(for: [real], within: run, claudeHome: home).isEmpty)
         #expect(files.fileExists(atPath: project.path))
-        // The run itself isn't a folder of the run, and a folder that doesn't exist isn't either.
         let runProject = try traces(for: run, in: home)
         #expect(ClaudeTraces.remove(for: [run, run.appendingPathComponent("missing")], within: run, claudeHome: home).isEmpty)
         #expect(files.fileExists(atPath: runProject.path))
@@ -140,7 +137,6 @@ struct CLIModesTests {
         let text = try String(contentsOf: installed, encoding: .utf8)
         #expect(text.contains(#""cwd":"\#(folder.path)""#) && text.contains(folder.path + "/a.swift"))
         #expect(text.contains("/projects/" + CassettePaths.encoded(folder.path) + "/memory"))
-        // And a fixture made from it scrubs back to the same text.
         #expect(try SessionFixtures.scrub(installed, folder: folder) == (try String(contentsOf: fixture, encoding: .utf8)))
     }
 
