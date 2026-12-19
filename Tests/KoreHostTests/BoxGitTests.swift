@@ -132,6 +132,21 @@ struct BoxGitTests {
         #expect(rig.pushes().count == pushed)
     }
 
+    @Test func aViewOpenedAgainOnTheSameLinkGetsTheWholeStatus() async throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        try await rig.connect()
+        try rig.write("a.txt", "one\nTWO\nthree\n")
+        rig.send(GitStatusAsk(id: "s1", root: rig.folder, watch: true))
+        #expect(try await rig.answer("s1", as: GitStatusResult.self).states?.full == true)
+        rig.send(GitUnwatch(root: rig.folder))
+        try await until { !rig.rig.host.git.watching(rig.folder) }
+
+        rig.send(GitStatusAsk(id: "s2", root: rig.folder, watch: true))
+        let again = try await rig.answer("s2", as: GitStatusResult.self)
+        #expect(again.states == GitStates(full: true, set: ["a.txt": .modified]))
+    }
+
     @Test func aTurnsEndOrACommandInATerminalIsAChange() async throws {
         let rig = try Rig()
         defer { rig.finish() }

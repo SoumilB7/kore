@@ -25,6 +25,7 @@ extension HostDaemon: ArsenalHost {
     package func noFreer(_ target: HostChat, _ hc: HostChat) -> Bool { noFreer(target, than: hc) }
     package func freerLine(_ target: HostChat, _ hc: HostChat) -> String { Chat.freerLine(always: rank(target).always && !rank(hc).always) }
     package func held(_ target: HostChat) -> String? { Self.held(target)?.message }
+    package func opened(_ target: HostChat, _ hc: HostChat) -> Bool { target.isHelper(of: hc.id) }
 
     package func listed(_ hc: HostChat, window: String?) -> Result<AgentChats, ArsenalFailure> {
         .success(AgentChats(chats: readable(hc).map { agentChat($0, own: hc.id) }, windows: agentWindows(hc)))
@@ -61,10 +62,9 @@ extension HostDaemon: ArsenalHost {
         broadcast(chats: [target])
     }
 
-    package func stop(_ target: HostChat) -> Bool {
-        let running = target.running
-        target.chat?.stop()
-        return running
+    package func stop(_ target: HostChat) -> (running: Bool, kept: Bool) {
+        guard let chat = target.chat else { return (false, false) }
+        return (chat.stop(peer: true), chat.hasWork || chat.heldCount > 0 || chat.queuedCount > 0 || chat.transcriptView.pendingSendSince != nil)
     }
 
     package func answered(_ target: HostChat) { broadcast(chats: [target]) }

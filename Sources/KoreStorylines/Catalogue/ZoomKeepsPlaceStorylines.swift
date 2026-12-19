@@ -20,6 +20,7 @@ final class ZoomKeepsPlace: ChatStoryline {
             BoxStep("Mid-chat") { story in
                 let transcript = try story.activeChat().storyTranscript
                 for _ in 0..<10 {
+                    transcript.readerScrolled()
                     transcript.scrollContent(by: -400)
                     try await Task.sleep(for: .milliseconds(60))
                 }

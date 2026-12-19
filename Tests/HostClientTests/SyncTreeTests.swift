@@ -3,6 +3,7 @@ import Foundation
 import KoreCore
 @testable import KoreHost
 @testable import LinkProtocol
+import Synchronization
 import Testing
 
 @MainActor
@@ -29,6 +30,9 @@ struct SyncTreeTests {
 
     func relist(_ rig: Rig, meanwhile: () throws -> Void = {}) async throws {
         let (lists, rounds) = (rig.sync.wholeLists, rig.sync.rounds)
+        let steady = SteadyGate(), before = rig.sync.sleep
+        rig.sync.sleep = { _ in await steady.wait() }
+        defer { rig.sync.sleep = before }
         rig.connection.backoff = [.milliseconds(400)]
         rig.wire.live?.drop()
         #expect(await until { !rig.connection.isOnline })
@@ -36,6 +40,7 @@ struct SyncTreeTests {
         for watch in rig.box.host.parkedSyncs.values { watch.stop() }
         rig.box.host.parkedSyncs = [:]
         try meanwhile()
+        steady.open()
         #expect(await until { rig.sync.wholeLists == lists + 1 && rig.sync.rounds > rounds && rig.sync.idle }, "\(rig.state)")
     }
 
@@ -225,5 +230,29 @@ struct SyncFoldersTests {
         #expect(!HostSync.agreedStands("a/f", listed: listed, equal: equal))
         #expect(!HostSync.agreedStands("f", listed: listed, equal: equal))
         #expect(HostSync.agreedStands("any/f", listed: [:], equal: [""]))
+    }
+}
+
+private final class SteadyGate: Sendable {
+    private let state = Mutex<(open: Bool, waiting: [CheckedContinuation<Void, Never>])>((false, []))
+
+    func wait() async {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let now = state.withLock { held -> Bool in
+                if held.open { return true }
+                held.waiting.append(waiter)
+                return false
+            }
+            if now { waiter.resume() }
+        }
+    }
+
+    func open() {
+        let waiting = state.withLock { held -> [CheckedContinuation<Void, Never>] in
+            held.open = true
+            defer { held.waiting = [] }
+            return held.waiting
+        }
+        for waiter in waiting { waiter.resume() }
     }
 }

@@ -54,8 +54,32 @@ extension HostOverrideTests {
             }
         }
 
-        private static func permission(_ id: String) -> Approval {
-            Approval(id: id, title: "Allow Bash?", detail: nil, body: "ls", canAlwaysAllow: true, questions: [])
+        private static func permission(_ id: String, tool: String = "Bash") -> Approval {
+            var ask = Approval(id: id, title: "Allow Bash?", detail: nil, body: "ls", canAlwaysAllow: true, questions: [])
+            ask.tool = tool
+            ask.command = "ls"
+            return ask
+        }
+
+        private static var notCommands: [Approval] {
+            var untyped = Approval(id: "untyped", title: "Allow Bash?", detail: nil, body: "ls", canAlwaysAllow: true, questions: [])
+            untyped.command = "ls"
+            var edit = permission("edit", tool: "fileChange")
+            edit.command = nil
+            var grant = permission("grant", tool: "permissions")
+            grant.command = nil
+            var fetch = permission("fetch", tool: "WebFetch")
+            fetch.command = nil
+            var peer = permission("peer", tool: "PeerMessage")
+            peer.command = nil
+            peer.held = []
+            var reviewed = permission("reviewed", tool: "commandExecution")
+            reviewed.autoStop = true
+            reviewed.retryMessage = "run ls once"
+            var refused = permission("refused", tool: "commandExecution")
+            refused.autoStop = true
+            refused.allowNote = "The reviewer refused it."
+            return [untyped, edit, grant, fetch, peer, reviewed, refused]
         }
         private static let plan = Approval(id: "plan", title: "Ready to code?", detail: nil, body: nil, canAlwaysAllow: false, questions: [], plan: "Do it")
         private static let question = Approval(
@@ -89,6 +113,24 @@ extension HostOverrideTests {
             try await settle()
             #expect(chat.approvals.pending.map(\.id) == ["plan", "q", "login"])
             #expect(backend.answered.count == 1)
+        }
+
+        @Test(arguments: ["claude", "codex"])
+        func onlyCommandsGoWithoutACardWhilePlanning(_ provider: String) async throws {
+            let backend = Backend()
+            let chat = try await chat(provider, backend)
+            defer { done(chat) }
+            plan(chat, on: true)
+            chat.setPlanAllow(true)
+            for ask in Self.notCommands { backend.sink.yield(.approvalRequested(ask)) }
+            backend.sink.yield(.approvalRequested(Self.permission("shell", tool: provider == "codex" ? "commandExecution" : "Bash")))
+            try await settle()
+            #expect(backend.answered.map(\.id) == ["shell"])
+            #expect(chat.approvals.pending.map(\.id) == Self.notCommands.map(\.id))
+            chat.setPlanAllow(false)
+            chat.setPlanAllow(true)
+            try await settle()
+            #expect(backend.answered.map(\.id) == ["shell"])
         }
 
         @Test(arguments: ["claude", "codex"])

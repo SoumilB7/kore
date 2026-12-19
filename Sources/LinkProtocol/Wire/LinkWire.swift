@@ -239,11 +239,13 @@ package struct LinkTab: Codable, Sendable, Equatable {
         package var id: String
         package var name: String
         package var chatIds: [String]
+        package var swatch: String?
 
-        package init(id: String, name: String, chatIds: [String]) {
+        package init(id: String, name: String, chatIds: [String], swatch: String? = nil) {
             self.id = id
             self.name = name
             self.chatIds = chatIds
+            self.swatch = swatch
         }
     }
 

@@ -253,6 +253,8 @@ package enum BoxWriteFailure: Error, Equatable, Sendable {
 }
 
 extension HostConnection: BoxFileSource {
+    static let previewMax = 960 * 1024
+
     package func list(_ path: String?, hidden: Bool) async -> Result<BoxListing, HostRefusal> {
         let result = await files(.fsList, ControlArgs(path: path, hidden: hidden ? true : nil))
         guard result.ok, let entries = result.entries else { return .failure(refusal(result)) }
@@ -260,7 +262,7 @@ extension HostConnection: BoxFileSource {
     }
 
     package func read(_ path: String, max: Int?, base: FileStamp?) async -> Result<BoxFileRead, HostRefusal> {
-        let result = await files(.fsRead, ControlArgs(path: path, max: max, base: base))
+        let result = await files(.fsRead, ControlArgs(path: path, max: max ?? Self.previewMax, base: base))
         if result.ok, result.unchanged == true, let base {
             var same = BoxFileRead(path: path, kind: .text, size: base.size, text: nil, image: nil, truncated: false, stamp: base)
             same.unchanged = true

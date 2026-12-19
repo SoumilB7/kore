@@ -75,13 +75,15 @@ final class FileCarries {
         var held: [HostConnection] = []
         var boxes: [String: CarryBox] = [:]
         let done: (@MainActor (CarryOutcome) async -> Void)?
+        let window: String?
         var tries = 0
         var bytes: Int64
         var wait: Task<Void, Never>?
         var waiting = false
 
-        init(_ journal: CarryJournal, done: (@MainActor (CarryOutcome) async -> Void)?) {
+        init(_ journal: CarryJournal, window: String? = nil, done: (@MainActor (CarryOutcome) async -> Void)?) {
             self.journal = journal
+            self.window = window
             self.done = done
             self.bytes = journal.bytes
         }
@@ -110,10 +112,10 @@ final class FileCarries {
         revision += 1
     }
 
-    func start(_ items: [CarryItem], into folder: FilePlace, move: Bool, done: @escaping @MainActor (CarryOutcome) async -> Void) {
+    func start(_ items: [CarryItem], into folder: FilePlace, move: Bool, window: String? = nil, done: @escaping @MainActor (CarryOutcome) async -> Void) {
         guard !items.isEmpty else { return }
         _ = journals.claim()
-        launch(Job(CarryJournal(items: items, into: folder, move: move), done: done), restored: false)
+        launch(Job(CarryJournal(items: items, into: folder, move: move), window: window, done: done), restored: false)
     }
 
     func restore() {
@@ -136,8 +138,8 @@ final class FileCarries {
         jobs[id] = job
         watchSleep()
         transfers.begin(
-            Self.text(items, into: folder, move: journal.move), done: Self.doneText(items, into: folder, move: journal.move), id: id, place: folder,
-            peer: (folder.alias ?? items.lazy.compactMap(\.source.alias).first).map(NodeNames.name), shown: restored, resuming: restored && journal.state == .running,
+            Self.text(items, into: folder, move: journal.move), done: Self.doneText(items, into: folder, move: journal.move), id: id, place: folder, window: job.window,
+            peer: (folder.alias ?? items.lazy.compactMap(\.source.alias).first).map(NodeNames.name), shown: restored || job.window != nil, resuming: restored && journal.state == .running,
             cancel: { [weak self] in self?.cancel(id) }, retry: { [weak self] in self?.resume(id) },
             pause: { [weak self] in self?.pause(id) }, resume: { [weak self] in self?.resume(id) })
         transfers.update(id, bytes: journal.bytes, total: journal.total)
@@ -381,12 +383,16 @@ final class FileCarries {
 package enum FilePaste {
     package static var storyPlans: [[String]] = []
 
-    private static func start(_ items: [CarryItem], into folder: FilePlace, move: Bool, done: @escaping @MainActor (CarryOutcome) async -> Void) {
+    private static func start(
+        _ items: [CarryItem], into folder: FilePlace, move: Bool, window: String?, done: @escaping @MainActor (CarryOutcome) async -> Void
+    ) {
         if StoryHost.installed { storyPlans.append(items.map { $0.replace ? "replace " + $0.name : $0.name }) }
-        FileCarries.shared.start(items, into: folder, move: move, done: done)
+        FileCarries.shared.start(items, into: folder, move: move, window: window, done: done)
     }
 
-    static func carry(_ places: [FilePlace], into folder: FilePlace, move: Bool, done: @escaping @MainActor (CarryOutcome) async -> Void) {
+    static func carry(
+        _ places: [FilePlace], into folder: FilePlace, move: Bool, window: String? = nil, done: @escaping @MainActor (CarryOutcome) async -> Void
+    ) {
         let places = places.filter { place in
             !folder.within(place) && !(move && place.sameDevice(folder) && place.parent == folder)
         }
@@ -406,7 +412,7 @@ package enum FilePaste {
                 taken.insert(item.name.lowercased())
                 items.append(item)
             }
-            guard let clash else { return start(items, into: folder, move: move, done: done) }
+            guard let clash else { return start(items, into: folder, move: move, window: window, done: done) }
             let name = items[clash].name
             ask(name, in: folder.name) { replace in
                 if replace {
@@ -414,7 +420,7 @@ package enum FilePaste {
                 } else {
                     items[clash].name = CopyNames.free(name, duplicate: false) { taken.contains($0.lowercased()) }
                 }
-                start(items, into: folder, move: move, done: done)
+                start(items, into: folder, move: move, window: window, done: done)
             }
         }
     }

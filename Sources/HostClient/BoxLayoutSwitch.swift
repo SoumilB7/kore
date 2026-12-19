@@ -25,7 +25,7 @@ package final class BoxLayoutSwitch {
     package let defaults: UserDefaults
     package private(set) var frozen = false
 
-    package static let shadowDays = 30
+    static let shadowDays = 30
 
     package init(connection: HostConnection, stores: Stores, defaults: UserDefaults = .standard) {
         self.connection = connection

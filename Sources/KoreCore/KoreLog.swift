@@ -162,7 +162,7 @@ public final class KoreLog: @unchecked Sendable {
 
     public static func body(_ event: String, _ fields: [(String, String)]) -> String {
         var line = event
-        for (key, value) in fields { line += " " + key + "=" + Self.value(value) }
+        for (key, value) in fields { line += " " + key + "=" + Self.value(value, limit: frameKeys.contains(key) ? 600 : 120) }
         return line
     }
 
@@ -184,8 +184,8 @@ public final class KoreLog: @unchecked Sendable {
         return stamp
     }
 
-    public static func value(_ text: String) -> String {
-        let flat = String(text.prefix(120).map { $0.isNewline || $0 == "\t" ? " " : $0 })
+    public static func value(_ text: String, limit: Int = 120) -> String {
+        let flat = String(text.prefix(limit).map { $0.isNewline || $0 == "\t" ? " " : $0 })
         let plain = !flat.isEmpty && !flat.contains { $0 == " " || $0 == "\"" || $0 == "=" || $0 == "\\" }
         if plain { return flat }
         return "\"" + flat.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
@@ -202,8 +202,11 @@ public final class KoreLog: @unchecked Sendable {
         "n", "count", "rows", "lines", "bytes", "files", "tabs", "chats", "items", "kinds", "sections", "tools", "agents", "in_tok",
         "out_tok", "cache_tok", "ms", "s", "dur_ms", "busy", "frames", "frames2", "shown_ms", "quiet", "attempt", "tried", "stderr_bytes", "size", "height",
         "offset", "tops", "first_top", "remounts", "drawn", "ak_height", "ak_y", "ak_visible", "mb", "now", "layers", "images", "heap",
-        "commands", "axis", "snap", "aim",
+        "commands", "axis", "snap", "aim", "frames3", "owner", "pids", "footprint_mb", "grew_mb", "wrote_mb", "rate_mb", "disk_rate_mb",
+        "left_s", "disk_left_s", "pressured_s", "pressure", "free_pct", "disk_mb", "swap_mb", "mem_left_mb", "report",
     ]
+
+    static let frameKeys: Set<String> = ["frames", "frames2", "frames3"]
 
     static let pathKeys: Set<String> = ["path", "folder"]
 
@@ -221,9 +224,11 @@ public final class KoreLog: @unchecked Sendable {
             let last = value.split(separator: "/").last.map(String.init) ?? "/"
             return redacted(last) + "#" + hash(value)
         }
-        if value.contains("@"), value.contains(".") { return "h" + hash(value) }
+        if value.contains("@"), email.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil { return "h" + hash(value) }
         return redacted(value)
     }
+
+    private static let email = try! NSRegularExpression(pattern: #"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}"#)
 
     public static func redacted(_ text: String) -> String {
         let text = String(text.prefix(512))

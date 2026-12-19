@@ -98,7 +98,8 @@ package final class SyncTree: @unchecked Sendable {
         return out
     }
 
-    package func each(_ visit: (String, SyncStat) -> Void) { walk("", visit) }
+    @discardableResult
+    package func each(_ visit: (String, SyncStat) -> Void) -> Bool { walk("", visit) }
 
     package func scan(fileCap: Int, folderCap: Int) -> (files: [String: SyncStat]?, folders: [String], folderCount: Int) {
         var files: [String: SyncStat] = [:]
@@ -162,18 +163,27 @@ package final class SyncTree: @unchecked Sendable {
         return true
     }
 
-    package func list(at relative: String) -> [String: SyncStat] {
-        guard !relative.isEmpty else { return list() }
-        guard plain(relative), !ignored(relative), exact(relative) else { return [:] }
-        var info = Glue.statInfo()
-        guard lstat(url(relative).path, &info) == 0 else { return [:] }
-        if isDirectory(info) {
-            var out: [String: SyncStat] = [:]
-            walk(relative, into: &out)
-            return out
+    package func listChecked(at relative: String) -> (files: [String: SyncStat], complete: Bool) {
+        var out: [String: SyncStat] = [:]
+        if relative.isEmpty {
+            let complete = walk("") { out[$0] = $1 }
+            return (out, complete)
         }
-        return isRegular(info) ? [relative: Self.stat(of: info)] : [:]
+        guard plain(relative), !ignored(relative), exact(relative) else { return ([:], true) }
+        var info = Glue.statInfo()
+        guard lstat(url(relative).path, &info) == 0 else { return ([:], errno == ENOENT || errno == ENOTDIR) }
+        if isDirectory(info) {
+            let complete = walk(relative) { out[$0] = $1 }
+            return (out, complete)
+        }
+        return (isRegular(info) ? [relative: Self.stat(of: info)] : [:], true)
     }
+
+    private func absentFolder(_ relative: String) -> Bool {
+        var info = Glue.statInfo()
+        return lstat(url(relative).path, &info) != 0 && (errno == ENOENT || errno == ENOTDIR)
+    }
+
 
     package func identity(_ relative: String) -> (stat: SyncStat, inode: UInt64, nanos: Int64)? {
         var info = Glue.statInfo()
@@ -206,20 +216,26 @@ package final class SyncTree: @unchecked Sendable {
         walk(folder) { out[$0] = $1 }
     }
 
-    private func walk(_ folder: String, _ visit: (String, SyncStat) -> Void) {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: url(folder).path)) ?? []
+    @discardableResult
+    private func walk(_ folder: String, _ visit: (String, SyncStat) -> Void) -> Bool {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: url(folder).path) else { return absentFolder(folder) }
+        var complete = true
         for name in names.sorted() {
             let relative = folder.isEmpty ? name : folder + "/" + name
             var info = Glue.statInfo()
-            guard lstat(url(relative).path, &info) == 0 else { continue }
+            guard lstat(url(relative).path, &info) == 0 else {
+                if errno != ENOENT { complete = false }
+                continue
+            }
             let dir = isDirectory(info)
             guard !ignoredHere(relative, isDirectory: dir) else { continue }
             if dir {
-                walk(relative, visit)
+                if !walk(relative, visit) { complete = false }
             } else if isRegular(info) {
                 visit(relative, Self.stat(of: info))
             }
         }
+        return complete
     }
 
     package func ignored(_ relative: String) -> Bool {

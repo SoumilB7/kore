@@ -377,7 +377,9 @@ extension AgentChannelTests {
                 let onBox = await boxCalls(rig, tier)
                 #expect(onMac.count == Self.calls.count && onBox.count == Self.calls.count, "\(cli) \(tier)")
                 for (n, call) in Self.calls.enumerated() where n < min(onMac.count, onBox.count) {
-                    #expect(onMac[n] == onBox[n], "\(cli) \(tier.rawValue) \(call.tool) \(call.args)")
+                    let away = AgentChannel.awayLine(rig.connection.alias)
+                    let alike = call.tool == "kore_send" && onMac[n].ok ? onBox[n].ok && onBox[n].text.contains(away) : onMac[n] == onBox[n]
+                    #expect(alike, "\(cli) \(tier.rawValue) \(call.tool) \(call.args): \(onMac[n]) · \(onBox[n])")
                     let command = try #require(AgentTools.tool(call.tool)).command
                     let needed = try #require(AgentTier(rawValue: AgentTools.tierNeeded(command)))
                     let byTier = onBox[n].text.hasPrefix("This needs Arsenal's")

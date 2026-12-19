@@ -296,6 +296,29 @@ struct TransferProgressTests {
         #expect(carries.runs == 3 && ends.n == 1 && carries.active == 0)
         #expect(FileManager.default.contentsEqual(atPath: root + "/from/notes.md", andPath: root + "/into/notes.md"))
     }
+
+    @Test func aCarryStartedFromAWindowIsSaidThere() async throws {
+        let root = "/tmp/ktp-\(UUID().uuidString.prefix(6))"
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try FileManager.default.createDirectory(atPath: root + "/from", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: root + "/Downloads", withIntermediateDirectories: true)
+        try Data("big\n".utf8).write(to: URL(fileURLWithPath: root + "/from/big.bin"))
+        let journals = CarryJournals(directory: URL(fileURLWithPath: root + "/transfers"))
+        let progress = TransferProgress()
+        progress.doneHold = .seconds(60)
+        let carries = FileCarries(journals: journals, transfers: progress)
+        let window = "box:mybox"
+        carries.start([CarryItem(source: .mac(root + "/from/big.bin"))], into: .mac(root + "/Downloads"), move: false, window: window) { _ in }
+        let id = try #require(progress.items.first?.id)
+        #expect(progress.shown(under: nil, window: window).map(\.id) == [id])
+        #expect(await waitFor(30) { progress.items.first { $0.id == id }?.state == .done })
+        #expect(progress.shown(under: nil, window: window).map(\.id) == [id])
+
+        carries.start([CarryItem(source: .mac(root + "/from/gone.bin"))], into: .mac(root + "/Downloads"), move: false, window: window) { _ in }
+        let failed = try #require(progress.items.last?.id)
+        #expect(await waitFor(30) { if case .failed = progress.items.first(where: { $0.id == failed })?.state { true } else { false } })
+        #expect(progress.shown(under: nil, window: window).contains { $0.id == failed })
+    }
 }
 
 private final class HeldWaits: @unchecked Sendable {

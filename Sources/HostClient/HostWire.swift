@@ -85,8 +85,9 @@ package enum HostWire {
 
     package static func bye() -> Data { encode(.bye(.quit)) }
 
-    package static func syncWatch(id: String, folder: String, watch: String? = nil, seen: Int? = nil, tree: Bool = false) -> Data {
+    package static func syncWatch(id: String, folder: String, watch: String? = nil, seen: Int? = nil, tree: Bool = false, pace: Int? = nil) -> Data {
         var args: [String: Any] = ["folder": folder]
+        if let pace { args["pace"] = pace }
         if let watch { args["watch"] = watch }
         if let seen { args["seen"] = seen }
         if tree { args["tree"] = true }

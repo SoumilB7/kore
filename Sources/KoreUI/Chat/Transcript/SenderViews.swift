@@ -69,7 +69,6 @@ struct SenderTagLabel: View {
 }
 
 struct TagBeside: SwiftUI.Layout {
-    static let roomBeside: CGFloat = 320
     var firstLine: CGFloat = Inset.userBox.top
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -89,20 +88,16 @@ struct TagBeside: SwiftUI.Layout {
     }
 
     private func place(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (box: CGRect, tag: CGRect) {
-        let width = proposal.width ?? .infinity
         let tag = subviews[1].sizeThatFits(.unspecified)
-        let ideal = subviews[0].sizeThatFits(ProposedViewSize(width: nil, height: nil)).width
-        let room = width - tag.width - Space.xs
-        if room >= min(ideal, Self.roomBeside) {
-            let box = subviews[0].sizeThatFits(ProposedViewSize(width: min(ideal, room), height: nil))
+        let box = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        if box.width + Space.xs + tag.width <= proposal.width ?? .infinity {
             return (CGRect(origin: .zero, size: box), CGRect(origin: CGPoint(x: box.width + Space.xs, y: firstLine), size: tag))
         }
-        let box = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
         return (CGRect(origin: CGPoint(x: 0, y: tag.height + Space.xxs), size: box), CGRect(origin: .zero, size: tag))
     }
 }
 
-package struct ReportChip: View {
+struct ReportChip: View {
     let entry: TranscriptStore.Entry
     let report: MessageSender
     let index: Int
@@ -110,9 +105,9 @@ package struct ReportChip: View {
     let actions: TranscriptActions
     @StateObject private var hovered = Local(false)
 
-    package enum Tone: String, Sendable { case neutral, warning, danger }
+    enum Tone: String, Sendable { case neutral, warning, danger }
 
-    package static func tone(_ outcome: MessageSender.Outcome?) -> Tone {
+    static func tone(_ outcome: MessageSender.Outcome?) -> Tone {
         switch outcome {
         case .waitingOnCard: .warning
         case .cliEnded: .danger
@@ -130,7 +125,7 @@ package struct ReportChip: View {
         }
     }
 
-    package var body: some View {
+    var body: some View {
         let show = actions.showSender
         let report = report
         Button { show(report) } label: { line }

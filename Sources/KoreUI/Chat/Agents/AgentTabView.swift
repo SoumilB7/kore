@@ -89,8 +89,14 @@ struct AgentTabView: View {
             Group {
                 switch info.status {
                 case .running, .stopped:
-                    Text("A sub-agent of “\(chat.title)”. It answers to that chat.")
-                        .foregroundStyle(Theme.secondary)
+                    if let ask = chat.approvals.ask(agent: info.id) {
+                        Text("\(NeedsYou.line(ask)) · its card is in “\(chat.title)”")
+                            .foregroundStyle(Theme.text)
+                            .storyMark(StoryID.AgentTab.back(info.id).part(.needsYou))
+                    } else {
+                        Text("A sub-agent of “\(chat.title)”. It answers to that chat.")
+                            .foregroundStyle(Theme.secondary)
+                    }
                 case .finished:
                     Text("Finished · \(info.duration.map(AgentMeter.clock) ?? "")")
                         .foregroundStyle(Theme.secondary)
@@ -124,7 +130,7 @@ struct AgentTabView: View {
     }
 
     private func backToChat() {
-        if let tab = workspace.tab(of: chat) { workspace.select(tab) }
+        workspace.reveal(chat)
     }
 }
 

@@ -87,4 +87,29 @@ struct FolderUsageTests {
         #expect(FolderCounting.disk(root + "/there", cancelled: { false }, progress: { _ in }) == nil)
         #expect(FolderCounting.disk(root + "/gone", cancelled: { false }, progress: { _ in }) == nil)
     }
+
+    @Test func foldersItCantReadAreCountedAsUnread() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("kfu-unread-\(UUID().uuidString.prefix(8))").path
+        let files = FileManager.default
+        try files.createDirectory(atPath: root + "/shut", withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 64 * 1024).write(to: URL(fileURLWithPath: root + "/shut/hidden.bin"))
+        try Data(repeating: 2, count: 4096).write(to: URL(fileURLWithPath: root + "/open.txt"))
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: root + "/shut")
+        defer {
+            try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root + "/shut")
+            try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root)
+            try? files.removeItem(atPath: root)
+        }
+        let partly = try #require(FolderCounting.disk(root, cancelled: { false }, progress: { _ in }))
+        #expect(partly.unread == 1 && partly.partial && !partly.unreadable && partly.files == 1 && partly.folders == 1)
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: root)
+        let shut = try #require(FolderCounting.disk(root, cancelled: { false }, progress: { _ in }))
+        #expect(shut.unreadable && shut.files + shut.folders == 0)
+    }
+
+    @Test func anOlderBoxsReplyWithoutUnreadStillDecodes() throws {
+        let old = #"{"bytes":1,"files":1,"folders":0,"biggest":[],"done":true,"limited":false}"#
+        let usage = try JSONDecoder().decode(FolderUsage.self, from: Data(old.utf8))
+        #expect(usage.unread == nil && !usage.partial)
+    }
 }

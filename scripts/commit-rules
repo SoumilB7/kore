@@ -1,0 +1,78 @@
+#!/bin/zsh
+# usage: scripts/commit-rules check <range>    every commit in <range> against the owner's rules (exit 1 on any)
+#        scripts/commit-rules message <file>   a commit message about to be made (the commit-msg hook)
+#        scripts/commit-rules date [<parent>]  the next date a commit after <parent> (default HEAD) may carry
+# The rules: author and committer SoumilB7 <107888098+SoumilB7@users.noreply.github.com>, author
+# date = committer date, on a Saturday or Sunday from 09:00 (weekday work dated last Sunday), never
+# after now, never before the parent; one line, at most 8 words, not starting with a capital, no
+# trailing period, no trailers; no sign of a coding agent in the message or the change.
+# The hook can't tell an amend from a new commit, so the parent's order is checked by `check`
+# (pre-push, the gate, and before landing).
+setopt extended_glob
+name=SoumilB7 email=107888098+SoumilB7@users.noreply.github.com
+traces='anthro''pic|claude'' code|op''us|son''net|hai''ku [0-9]|co-''author|signed-''off|kore-''fe|kore-''ef|kore-''design|kore-''f7|kore-''3d|kore-''95|kore-''bb|generated'' with'
+
+title_problem() {
+  local msg=$1 first=${1%%$'\n'*}
+  [[ $msg == *$'\n'[^$'\n']* ]] && { print "has a body: one line only"; return }
+  [[ -z ${first// } ]] && { print "is empty"; return }
+  (( ${#${=first}} > 8 )) && { print "has ${#${=first}} words: at most 8"; return }
+  [[ $first == [A-Z]* ]] && { print "starts with a capital"; return }
+  [[ $first == *. ]] && { print "ends with a period"; return }
+  print -r -- "$msg" | grep -qiE "$traces" && { print "names a coding agent or a second author"; return }
+}
+
+weekend_ok() { # <epoch>: Saturday or Sunday, 09:00 or later
+  local d=$(date -r $1 +%u) h=$(date -r $1 +%H)
+  (( (d == 6 || d == 7) && 10#$h >= 9 ))
+}
+
+date_problem() { # <author epoch> <committer epoch> <parent epoch or 0>
+  local now=$(date +%s)
+  (( $1 == $2 )) || { print "author and committer dates differ"; return }
+  (( $1 <= now )) || { print "is dated in the future"; return }
+  (( $1 >= $3 )) || { print "is dated before its parent"; return }
+  weekend_ok $1 || { print "is dated $(date -r $1 '+%a %H:%M'): Saturday or Sunday from 09:00 only"; return }
+}
+
+case ${1:-} in
+  check)
+    range=${2:?range}
+    bad=0
+    for line in ${(f)"$(git log --reverse --format='%H%x09%an%x09%ae%x09%cn%x09%ce%x09%at%x09%ct' $range)"}; do
+      f=("${(@s:	:)line}")
+      sha=$f[1] short=${f[1][1,8]}
+      parent=$(git log -1 --format=%ct "${sha}^" 2>/dev/null || print 0)
+      problems=()
+      [[ "$f[2] $f[3]" == "$name $email" ]] || problems+=("author is $f[2] <$f[3]>")
+      [[ "$f[4] $f[5]" == "$name $email" ]] || problems+=("committer is $f[4] <$f[5]>")
+      p=$(date_problem $f[6] $f[7] $parent); [[ -n $p ]] && problems+=("$p")
+      p=$(title_problem "$(git log -1 --format=%B $sha | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"); [[ -n $p ]] && problems+=("title $p")
+      git diff-tree -p --no-commit-id $sha | grep -E '^\+' | grep -qiE "$traces" && problems+=("its change names a coding agent")
+      for p in $problems; do print "✘ commit $short $p"; bad=$(( bad + 1 )); done
+    done
+    print "commit rules: $bad problems in $(git rev-list --count $range) commits"
+    (( bad == 0 )) ;;
+  message)
+    msg=$(grep -v '^#' ${2:?file} | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
+    p=$(title_problem "$msg"); [[ -n $p ]] && { print -u2 "commit rules: the title $p"; exit 1 }
+    who=$(git var GIT_AUTHOR_IDENT) by=$(git var GIT_COMMITTER_IDENT)
+    [[ $who == "$name <$email> "* ]] || { print -u2 "commit rules: author is ${who% * *}, not $name <$email>"; exit 1 }
+    [[ $by == "$name <$email> "* ]] || { print -u2 "commit rules: committer is ${by% * *}, not $name <$email>"; exit 1 }
+    at=${${who% *}##* } ct=${${by% *}##* }
+    p=$(date_problem $at $ct 0); [[ -n $p ]] && { print -u2 "commit rules: this commit $p (scripts/commit-rules date prints one that fits)"; exit 1 }
+    exit 0 ;;
+  date)
+    parent=$(git log -1 --format=%ct ${2:-HEAD}); now=$(date +%s)
+    t=$(( parent + 600 ))
+    (( t > now )) && t=$now
+    for i in {0..14}; do
+      weekend_ok $t && (( t >= parent && t <= now )) && { date -r $t '+%Y-%m-%dT%H:%M:%S%z'; exit 0 }
+      d=$(date -r $t +%u)
+      if (( d == 6 || d == 7 )) && (( 10#$(date -r $t +%H) < 9 )); then t=$(date -j -f '%Y-%m-%d %H:%M:%S' "$(date -r $t +%Y-%m-%d) 09:00:00" +%s)
+      else t=$(date -j -v+1d -f '%Y-%m-%d %H:%M:%S' "$(date -r $t +%Y-%m-%d) 09:00:00" +%s); fi
+    done
+    sunday=$(date -j -v-$(( $(date +%u) % 7 ))d -f '%s' $now '+%Y-%m-%d')
+    print -u2 "no weekend time between the parent and now: date it on $sunday, after the parent"; exit 1 ;;
+  *) print -u2 "usage: scripts/commit-rules check <range> | message <file> | date [<parent>]"; exit 2 ;;
+esac

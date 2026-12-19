@@ -323,7 +323,7 @@ enum ChatMoving {
         sheet.sync = .checking
         guard let moves = engine(connection) else { return sheet.sync = .failed("\(NodeNames.name(sheet.alias)) isn't an SSH alias Kore can use") }
         while !Task.isCancelled {
-            let settled = await moves.flush(folder: folder, sync: sync()) { left in
+            let settled = await moves.flush(folder: folder, sync: sync(), refused: { sheet.sync = .failed($0) }) { left in
                 if !Task.isCancelled, left > 0 || sheet.sync != .checking { sheet.sync = .pending(left) }
             }
             guard !Task.isCancelled else { return }

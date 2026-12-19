@@ -11,20 +11,28 @@ class DraftPictures {
 
     var device: List<Pic>? = null
         private set
+    private val incoming = HashSet<String>()
 
-    fun remote(list: List<Pic>, mine: List<Pic>): Change? {
+    @Synchronized fun remote(list: List<Pic>, mine: List<Pic>): Change? {
         val before = device
         device = list
         if (before == list) return null
         val now = list.map { it.sha }.toSet()
+        incoming.retainAll(now)
         val held = mine.map { it.sha }.toSet()
         val gone = before.orEmpty().map { it.sha }.filter { it !in now && it in held }.toSet()
-        val add = list.filter { it.sha !in held }
+        val add = list.filter { it.sha !in held && it.sha !in incoming }
+        incoming += add.map { it.sha }
         return if (gone.isEmpty() && add.isEmpty()) null else Change(add, gone)
     }
 
-    fun toSay(mine: List<Mine>): List<Pair<Pic, String?>>? {
+    @Synchronized fun wanted(sha: String): Boolean = device.orEmpty().any { it.sha == sha }
+
+    @Synchronized fun landed(sha: String) { incoming.remove(sha) }
+
+    @Synchronized fun toSay(mine: List<Mine>): List<Pair<Pic, String?>>? {
         val known = device ?: return null
+        if (incoming.isNotEmpty()) return null
         val list = mine.take(MOST)
         if (list.map { it.pic } == known) return null
         val held = known.map { it.sha }.toSet()
@@ -34,9 +42,12 @@ class DraftPictures {
         }
     }
 
-    fun said(list: List<Pic>) { device = list }
+    @Synchronized fun said(list: List<Pic>) { device = list }
 
-    fun refused() { device = null }
+    @Synchronized fun refused() {
+        device = null
+        incoming.clear()
+    }
 
     fun sendRef(pic: Pic?, blobId: String?): String? =
         if (pic != null && device.orEmpty().any { it.sha == pic.sha }) REF + pic.sha else blobId

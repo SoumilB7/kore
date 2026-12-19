@@ -30,6 +30,7 @@ let usage = """
            kore-host allow <name> [--control watch|act|full] | allow <name> --service [--to <chat id>] [--from <program>]
            kore-host revoke <name>
            kore-host grants
+           kore-host side reset <folder>   (the folder's window runs on this box again; ends a switch under way)
            kore-host mcp
            kore-host kore <command>     (Kore's chat commands for a box chat: kore help)
            kore-host install-service
@@ -172,6 +173,11 @@ case "revoke":
         kill(pid, SIGUSR1)
     }
     exit(revoked)
+case "side":
+    guard arguments.count >= 3, arguments[1] == "reset" else { fail(usage) }
+    let reset = HostDaemon.sideReset(arguments[2], paths: paths)
+    guard reset.ok else { fail(reset.line, code: 1) }
+    print(reset.line)
 case "grants":
     for grant in grants.all() { print("\(grant.name)\t\(grant.control.rawValue)") }
     for line in HostServiceCommands.lines(paths: paths) { print(line) }

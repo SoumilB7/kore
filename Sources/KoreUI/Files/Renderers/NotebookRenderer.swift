@@ -17,7 +17,14 @@ enum NotebookRenderer: FileRenderer {
 @MainActor final class NotebookState {
     var editor: NotebookEditor?
     var token = -1
+    var discards = 0
     let place = NotebookPlace()
+
+    func kept(token: Int, discards: Int) -> NotebookEditor? {
+        guard let editor else { return nil }
+        if self.token == token { return editor }
+        return editor.notebookDirty && self.discards == discards ? editor : nil
+    }
 }
 
 @MainActor final class NotebookPlace: ObservableObject {
@@ -61,7 +68,8 @@ private struct NotebookView: View {
 
     private func load() async {
         let state = state
-        if let editor = state.editor, state.token == context.reloadToken || editor.notebookDirty {
+        let discards = context.document?.notebookDiscards ?? 0
+        if let editor = state.kept(token: context.reloadToken, discards: discards) {
             state.token = context.reloadToken
             editor.askTrust = context.askTrust
             loaded.value = .ready(editor)
@@ -69,6 +77,7 @@ private struct NotebookView: View {
             return
         }
         guard file.size <= Limit.jsonBytes else {
+            keepUnread(state)
             loaded.value = .tooLarge
             return
         }
@@ -79,6 +88,7 @@ private struct NotebookView: View {
             switch read {
             case .success(let bytes): data = bytes
             case .failure(.tooLarge):
+                keepUnread(state)
                 loaded.value = .tooLarge
                 return
             case .failure: throw CocoaError(.fileReadUnknown)
@@ -96,15 +106,23 @@ private struct NotebookView: View {
             }
             state.editor = editor
             state.token = context.reloadToken
+            state.discards = discards
             editor.askTrust = context.askTrust
             attach(editor, read: bytes)
             loaded.value = .ready(editor)
             RenderTiming.ready(NotebookRenderer.id)
         } catch let failure as Notebook.ReadError {
+            keepUnread(state)
             loaded.value = .failed("This isn't a Jupyter notebook Kore can read: \(failure.description).")
         } catch {
+            keepUnread(state)
             context.failed("This notebook couldn't be read: \(error.localizedDescription) Showing the source.", nil)
         }
+    }
+
+    private func keepUnread(_ state: NotebookState) {
+        guard let editor = state.editor, editor.notebookDirty else { return }
+        context.document?.notebookEdited()
     }
 
     private func attach(_ editor: NotebookEditor, read bytes: Data? = nil) {

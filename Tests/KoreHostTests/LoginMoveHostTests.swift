@@ -157,6 +157,33 @@ struct LoginMoveHostTests {
         #expect(!rig.rig.host.loginMoves.paused("dev"))
     }
 
+    @Test func aPauseAMacNeverEndedLapsesSoTheBoxsLoginWorksAgain() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        rig.rig.host.sessionEnv = ["HOME": rig.rig.root.path]
+        try #require(rig.rig.host.accounts.root.path.hasPrefix(rig.rig.root.path))
+        signedIn(rig)
+        let dev = accountsRoot(rig).appendingPathComponent("dev", isDirectory: true)
+        try LoginVault.writePrivate(login, to: dev.appendingPathComponent(".credentials.json"))
+        let mac = Device("mac")
+        try rig.allow(mac)
+        let owner = try dial(rig, mac)
+        try await owner.next("attn.state")
+        let moves = rig.rig.host.loginMoves
+        moves.now = { Date.now - (HostLoginMoves.pauseLife + 1) }
+        let sent = try await cmd(owner, "e1", ["type": "account.export", "provider": "claude", "phase": "prepare", "moveId": "xove-0001", "login": "dev"])
+        #expect(sent["ok"] as? Bool == true)
+        moves.now = Date.init
+        #expect(!moves.paused("dev"))
+        #expect(!HostLoginMoves.isPaused("dev", state: rig.rig.paths.state))
+        #expect(throws: Never.self) { try rig.rig.host.accounts.environment("dev") }
+        let again = try await cmd(owner, "e2", ["type": "account.export", "provider": "claude", "phase": "prepare", "moveId": "xove-0002", "login": "dev"])
+        #expect(again["ok"] as? Bool == true, "a lapsed pause still said busy")
+        #expect(moves.paused("dev") && HostLoginMoves.isPaused("dev", state: rig.rig.paths.state))
+        _ = try await cmd(owner, "e3", ["type": "account.export", "provider": "claude", "phase": "abort", "moveId": "xove-0002"])
+        #expect(!moves.paused("dev"))
+    }
+
     @Test func fingerprintsNameEachLoginWithoutItsToken() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -320,6 +347,26 @@ struct CodexLoginMoveHostTests {
         #expect(reads.all.isEmpty)
         let none = try await host.cmd(owner, "e5", ["type": "account.export", "provider": "codex", "phase": "prepare", "moveId": "xove-0003", "login": "main"])
         #expect(none["ok"] as? Bool == false && !rig.rig.host.loginMoves.paused(key))
+    }
+
+    @Test func aCodexPauseAMacNeverEndedLapsesSoBoxChatsRunAgain() async throws {
+        let (rig, _, owner) = try await box()
+        defer { rig.finish() }
+        let home = rig.rig.host.codexHome
+        try LoginVault.writePrivate(login, to: home.appendingPathComponent("auth.json"))
+        let key = HostLoginMoves.codexKey
+        let moves = rig.rig.host.loginMoves
+        moves.now = { Date.now - (HostLoginMoves.pauseLife + 1) }
+        let sent = try await host.cmd(owner, "e1", ["type": "account.export", "provider": "codex", "phase": "prepare", "moveId": "xove-0001", "login": "main"])
+        #expect(sent["ok"] as? Bool == true)
+        moves.now = Date.init
+        #expect(!HostLoginMoves.isPaused(key, state: rig.rig.paths.state))
+        #expect(throws: Never.self) { try rig.rig.host.services.codexEnvironment?() }
+        #expect(!moves.paused(key))
+        let again = try await host.cmd(owner, "e2", ["type": "account.export", "provider": "codex", "phase": "prepare", "moveId": "xove-0002", "login": "main"])
+        #expect(again["ok"] as? Bool == true, "a lapsed pause still said busy")
+        #expect(throws: HostAccounts.Failure.self) { try rig.rig.host.services.codexEnvironment?() }
+        _ = try await host.cmd(owner, "e3", ["type": "account.export", "provider": "codex", "phase": "abort", "moveId": "xove-0002"])
     }
 
     @Test func aCodexLoginInUseDoesntGo() async throws {

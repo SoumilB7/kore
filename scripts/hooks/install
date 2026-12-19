@@ -1,0 +1,9 @@
+#!/bin/zsh
+# usage: scripts/hooks/install [<clone> ...]: the owner's commit rules as hooks in each clone (default: this one)
+clones=("$@")
+(( ${#clones} )) || clones=("$(git rev-parse --show-toplevel)")
+bad=0
+for clone in "${clones[@]}"; do
+  if git -C "$clone" config core.hooksPath scripts/hooks; then print -r -- "hooks on in $clone"; else bad=1; fi
+done
+exit $bad

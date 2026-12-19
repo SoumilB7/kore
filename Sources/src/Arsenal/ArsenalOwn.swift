@@ -55,6 +55,7 @@ extension Chat {
             // Codex's Plan switch leaves sandbox and approvals unchanged, so a Codex chat ranks by its permissions mode.
             let rankId = provider.planToggle?.id == id ? controls.permissionsMode.id : id
             let ceiling = caller.arsenalRank
+            guard rankId == arsenalRank.id || Self.modeLevel(rankId) < Self.top else { return false }
             return Self.noFreer(rankId, unreviewed: planning && controls.planAllow, than: ceiling.id, unreviewed: ceiling.unreviewed)
         }
         let now = arsenalRank
@@ -76,6 +77,10 @@ extension Chat {
         if modeLevel(other) >= top { return true }
         if id == "acceptEdits", other == "auto" { return false }
         return modeLevel(id) <= modeLevel(other)
+    }
+
+    nonisolated package static func mayGive(_ id: String, under other: String, unreviewed: Bool) -> Bool {
+        modeLevel(id) < top && noFreer(id, unreviewed: false, than: other, unreviewed: unreviewed)
     }
 
     nonisolated static func ranked(_ id: String, unreviewed: Bool) -> String {
@@ -176,6 +181,7 @@ extension Chat {
         guard mode.id != options.mode else { return .success("Already \(mode.label).") }
         guard mode.allowed else {
             if let caller {
+                if Self.modeLevel(mode.id) >= Self.top { return .failure(.init("Only you can set \(mode.label): other chats stop at Auto.")) }
                 return .failure(.init("\(mode.label) would let this chat do more on its own than \(caller.controls.activeMode.label) lets the chat asking: only you can."))
             }
             if Self.modeLevel(mode.id) > Self.modeLevel(options.mode) {
@@ -188,7 +194,7 @@ extension Chat {
         // Change mode only after the answer is sent: leaving Codex Full access drops the connection the answer uses.
         let plan = provider.planToggle?.id == mode.id
         Task { @MainActor [self] in
-            if plan { setPlanMode(true) } else { setMode(mode.id, remember: false) }
+            if plan { setPlanMode(true) } else { setMode(mode.id, remember: false, raises: caller == nil) }
             note("Arsenal · mode \(mode.label)" + (caller.map { " · by \($0.shortID)" } ?? ""))
         }
         let ends = provider == .codex && !plan && mode.id != CodexModes.fullAccess && arsenal != nil && !services.onBox

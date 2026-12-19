@@ -117,6 +117,14 @@ class MarkdownTest {
         assertEquals(listOf("paragraph"), kinds(Markdown.parse("| a | b |\n|---|\n| 1 | 2 |")))
     }
 
+    @Test fun aChecklistShowsDoneAndNotDoneApart() {
+        val list = Markdown.parse("- [x] tests pass\n- [ ] deploy\n- plain").single { it.str("k") == "list" }
+        val items = list.objs("items")
+        assertEquals(listOf("☑" to "done", "☐" to "not done", "•" to null), items.map { Markdown.marker(it, false, 1) })
+        val ordered = Markdown.parse("3. one\n4. [X] two").single { it.str("k") == "list" }.objs("items")
+        assertEquals(listOf("3." to null, "☑" to "done"), ordered.mapIndexed { i, it -> Markdown.marker(it, true, 3 + i) })
+    }
+
     @Test fun inlineStyles() {
         val s = Markdown.parse("**b** *i* _i2_ `c|*d*` ~~s~~ ***bi*** [site](https://kore.dev/a_(b)) <https://x.io> see https://y.io/p.").single().objs("spans")
         fun with(text: String) = s.single { it.str("text") == text }

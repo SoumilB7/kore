@@ -110,6 +110,31 @@ struct AgentRulesTests {
         #expect(AgentRules.codex(chat: "chat-c", home: s.home).first?.revoked == true)
     }
 
+    @Test func aRevokeThatCantReachTheSettingsSaysSoAndStillHolds() throws {
+        let s = try Scratch()
+        try AgentRules.keep(s.rule("make test"), folder: s.folder, home: s.home)
+        try s.settings(["make test"])
+        let settings = s.root.appendingPathComponent("proj/.claude/settings.local.json")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: settings.path)
+        #expect(throws: (any Error).self) { try AgentRules.revoke("make test", provider: "claude", folder: s.folder, chat: "x", home: s.home) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: settings.path)
+        for n in 0..<(AgentRules.most + 5) { try AgentRules.keep(s.rule("make t\(n)"), folder: s.folder, home: s.home) }
+        #expect(AgentRules.claude(folder: s.folder).contains { $0.rule == "make test" && $0.revoked == true })
+        #expect(hook("make test", s)?.contains("took back") == true)
+        try Data("{ not json".utf8).write(to: settings)
+        try AgentRules.keep(s.rule("make lint"), folder: s.folder, home: s.home)
+        #expect(throws: (any Error).self) { try AgentRules.revoke("make lint", provider: "claude", folder: s.folder, chat: "x", home: s.home) }
+    }
+
+    @Test func aRegrantKeepsWhetherTheSettingWasTheOwners() throws {
+        let s = try Scratch()
+        try AgentRules.keep(s.rule("make test"), folder: s.folder, home: s.home)
+        try s.settings(["make test", "ls"])
+        try AgentRules.keep(s.rule("make test", by: "agent-2"), folder: s.folder, home: s.home)
+        try AgentRules.revoke("make test", provider: "claude", folder: s.folder, chat: "x", home: s.home)
+        #expect(KoreAlwaysRule.bashRules(in: s.root.appendingPathComponent("proj/.claude/settings.local.json").path) == ["ls"])
+    }
+
     @Test func aLowerTierLapsesItsRules() throws {
         let s = try Scratch()
         try AgentRules.keep(s.rule("make test", tier: "drive"), folder: s.folder, home: s.home)

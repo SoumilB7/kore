@@ -337,12 +337,12 @@ struct TabBar: View {
         HStack(spacing: Size.tabGap) {
             ExplorerButton(workspace: workspace, size: tabHeight).storyID(StoryID.Titlebar.explorer)
             NetworkButton(size: tabHeight, pane: (workspace.devicesOpen, { workspace.devicesOpen.toggle() }))
-            let boxButton = workspace.hasBoxButton
+            let boxButton = workspace.hasBoxButton, buttons: CGFloat = boxButton ? 3 : 2
             if boxButton, let box = workspace.box { BoxSyncButton(workspace: workspace, box: box, size: tabHeight) }
             if let explorerDock {
-                let buttons: CGFloat = boxButton ? 3 : 2
                 Color.clear.frame(width: max(0, explorerDock + Space.md - leadingInset - buttons * tabHeight - (buttons + 1) * Size.tabGap), height: 0)
             }
+            TitlebarSideSwitch(workspace: workspace)
             HStack(spacing: Size.tabGap) {
                 if strip.name > 0 {
                     ActiveTabName(tab: workspace.activeTab, workspace: workspace, tint: TabMark.fileTint(workspace.activeTab, in: workspace.files), height: tabHeight)
@@ -384,7 +384,7 @@ struct TabBar: View {
                 .tip(workspace.box?.label ?? workspace.folder.path)
             TrustCue(workspace: workspace)
             OwnCueLine(box: workspace.box?.alias, story: StoryID.Net.titleCue(workspace.box?.alias)).layoutPriority(-1)
-            if let paired = workspace.paired { PairedBoxCue(paired: paired) }
+            TitlebarPairCue(workspace: workspace)
             if let chat = workspace.activeTab.chat {
                 AgentsButton(chat: chat, height: tabHeight).storyID(StoryID.Titlebar.agents, press: chat.agentMap.toggle)
                 CommandsButton(chat: chat, height: tabHeight)
@@ -397,7 +397,7 @@ struct TabBar: View {
                 LinkMarkButton(mark: mark, size: tabHeight)
                     .storyID(StoryID.Link.mark) { LinkPanel.toggleMarkPopup(mark, under: .zero) }
             }
-            HistoryButton(isOpen: $historyOpen, frame: $clockFrame, size: tabHeight).storyID(StoryID.Titlebar.history)
+            HistoryButton(isOpen: $historyOpen, frame: $clockFrame, size: tabHeight).storyID(StoryID.Titlebar.history) { historyOpen.toggle() }
         }
         .padding(.leading, leadingInset)
         .padding(.trailing, Space.md)
@@ -479,7 +479,7 @@ struct TabBar: View {
             let shown = shown.value
             scroller.moved = { shown.value = strip.shown($0) }
             shown.value = strip.shown(scroller.scroll)
-            reveal(strip)
+            if !scroller.keepsPlace(in: strip) { reveal(strip) }
         }
         .mask { TabStripFade(shown: shown.value) }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stripFrame.value = $0 }
@@ -537,7 +537,7 @@ struct TabBar: View {
         return GroupChip(
             group: group, members: workspace.members(of: chip.id), width: strip.chipWidths[k],
             dotOnly: open && !strip.chipNames, height: tabHeight,
-            fold: { withAnimation(reduceMotion ? nil : Motion.fade) { workspace.toggleFold(chip.id) } },
+            fold: { scroller.keep(chip.id, of: strip); withAnimation(reduceMotion ? nil : Motion.fade) { workspace.toggleFold(chip.id) }; if workspace.tabGroups.group(chip.id)?.folded == group.folded { scroller.kept = nil } },
             edit: { workspace.editGroup(chip.id) }
         )
         .offset(x: chipShift(k, strip, layout))
@@ -819,79 +819,6 @@ enum TabTitle {
     static func room(_ width: CGFloat, _ label: TabStrip.Label, keepsClose: Bool) -> CGFloat {
         guard label != .mark else { return 0 }
         return width - lead(label) - Size.logoTab - gap(label) - trail(keepsClose: keepsClose && label == .name)
-    }
-}
-
-@MainActor
-private final class StripScroller: ObservableObject {
-    var moved: ((TabStrip.Scroll) -> Void)?
-    private weak var view: NSScrollView?
-    private var observers: [NSObjectProtocol] = []
-
-    var scroll: TabStrip.Scroll {
-        guard let clip = view?.contentView else { return TabStrip.Scroll() }
-        return TabStrip.Scroll(offset: clip.bounds.minX, visible: clip.bounds.width)
-    }
-
-    var content: CGFloat { view?.documentView?.frame.width ?? 0 }
-
-    func scroll(to x: CGFloat) {
-        guard let view else { return }
-        let clip = view.contentView
-        clip.scroll(to: NSPoint(x: x, y: clip.bounds.minY))
-        view.reflectScrolledClipView(clip)
-    }
-
-    fileprivate func detach() {
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers.removeAll()
-        view = nil
-    }
-
-    fileprivate func attach(_ view: NSScrollView) {
-        guard view !== self.view else { return }
-        detach()
-        self.view = view
-        let clip = view.contentView
-        clip.postsBoundsChangedNotifications = true
-        clip.postsFrameChangedNotifications = true
-        observers = [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification].map { name in
-            NotificationCenter.default.addObserver(forName: name, object: clip, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.moved?(self.scroll)
-                }
-            }
-        }
-        moved?(scroll)
-    }
-
-    struct Finder: NSViewRepresentable {
-        let scroller: StripScroller
-
-        func makeNSView(context: Context) -> NSView { Probe(scroller) }
-        func updateNSView(_ nsView: NSView, context: Context) {}
-
-        static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
-            (nsView as? Probe)?.scroller.detach()
-        }
-
-        private final class Probe: NSView {
-            let scroller: StripScroller
-            init(_ scroller: StripScroller) {
-                self.scroller = scroller
-                super.init(frame: .zero)
-            }
-
-            required init?(coder: NSCoder) { nil }
-
-            override func viewDidMoveToWindow() {
-                super.viewDidMoveToWindow()
-                if let scroll = enclosingScrollView { scroller.attach(scroll) }
-            }
-
-            override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        }
     }
 }
 
@@ -1395,9 +1322,9 @@ private struct TabMark: View {
     }
 
     var body: some View {
-        mark.overlay(alignment: .topTrailing) {
-            ReminderMark(due: ChatReminders.due(tab), story: story)
-                .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
+        let side: CGFloat = NeedsYou.ask(tab) == nil ? 1 : -1
+        mark.overlay(alignment: side > 0 ? .topTrailing : .topLeading) {
+            ReminderMark(due: ChatReminders.due(tab), story: story).offset(x: side * Size.chipBadge.width, y: Size.chipBadge.height)
         }
     }
 
@@ -1412,6 +1339,7 @@ private struct TabMark: View {
                     status: running ? .running : (info.status == .running ? .stopped : info.status),
                     background: info.background, place: .tab)
                     .storyMark(story.part(running ? .working : .done))
+                    .needsYou(chat.approvals.ask(agent: agent), story: story)
             } else if !running, tab.agent == nil, chat.interruptedForResources {
                 TabWarning()
                     .tip(TabStopTip.of(chat) ?? "")
@@ -1420,15 +1348,24 @@ private struct TabMark: View {
                 TabWarning()
                     .tip(TabStopTip.of(chat) ?? "")
                     .storyMark(story.part(.stoppedForAccount))
+            } else if tab.agent == nil, let ask = chat.needsYou {
+                Group {
+                    if running {
+                        ProgressView().controlSize(.small).frame(width: Size.spinner, height: Size.spinner)
+                            .colorMultiply(WorkingSpinner.tint(chat.provider, arsenal: chat.arsenal))
+                            .storyMark(story.part(.working))
+                    } else {
+                        ChatLogo(chat: chat, size: Size.logoTab, story: story)
+                    }
+                }
+                .needsYou(ask, story: story)
             } else if running, tab.agent == nil, chat.isBusy || chat.isWaitingForNetwork, chat.connection.stuck {
                 TabWarning()
                     .tip(chat.connection.word ?? "")
                     .storyMark(story.part(.stuck))
             } else if running, tab.agent == nil, TabWork.kind(chat) == .background {
-                let needsYou = !chat.approvals.pending.isEmpty
-                BackgroundPrompt(provider: chat.provider, needsYou: needsYou, arsenal: chat.arsenal)
+                BackgroundPrompt(provider: chat.provider, arsenal: chat.arsenal)
                     .storyMark(story.part(.background))
-                    .overlay { if needsYou { Color.clear.storyMark(story.part(.needsYou)) } }
             } else if running {
                 ProgressView().controlSize(.small).frame(width: Size.spinner, height: Size.spinner)
                     .colorMultiply(WorkingSpinner.tint(chat.provider, arsenal: chat.arsenal))
@@ -1438,10 +1375,10 @@ private struct TabMark: View {
             } else {
                 ChatLogo(chat: chat, size: Size.logoTab, story: story)
                     .overlay(alignment: .topTrailing) {
-                        if let mark = chat.boxAttention {
+                        if let mark = chat.boxAttention, mark != .waiting {
                             Circle().fill(mark == .failed ? Theme.danger : Theme.accent).frame(width: Size.dot, height: Size.dot)
                                 .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
-                                .storyMark(story.part(mark == .waiting ? .needsYou : .done))
+                                .storyMark(story.part(.done))
                         } else if chat.arsenalReportsHeld || chat.boxReportsHeld {
                             Circle().fill(Theme.accent).frame(width: Size.dot, height: Size.dot)
                                 .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
@@ -1486,13 +1423,14 @@ private struct BoardMark: View {
             Image(systemName: "square.grid.2x2")
                 .resizable()
                 .scaledToFit()
-                .foregroundStyle(state == .waiting ? Theme.accent : state == .failed ? Theme.danger : active ? Theme.text : Theme.secondary)
+                .foregroundStyle(state == .failed ? Theme.danger : active ? Theme.text : Theme.secondary)
                 .frame(width: Size.logoTab, height: Size.logoTab)
                 .overlay(alignment: .topTrailing) {
                     if state == .unseen {
                         Circle().fill(Theme.accent).frame(width: Size.dot, height: Size.dot).offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
                     }
                 }
+                .needsYou(state == .waiting ? board.orderedChats.lazy.compactMap(\.needsYou).first : nil, story: story)
                 .storyMark(StoryID(.tabs, "board.\(state)", key: story.raw))
         }
     }

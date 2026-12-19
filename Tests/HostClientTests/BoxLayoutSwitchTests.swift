@@ -1,5 +1,5 @@
 import Foundation
-import HostClient
+@testable import HostClient
 import KoreCore
 @testable import KoreHost
 @testable import LinkProtocol
@@ -260,6 +260,14 @@ struct BoxLayoutSwitchTests {
         split.boards[1].sections[0].chatIds = ["c3", "c5"]
         let box2 = LinkWindow(id: "w", name: "w", path: "/w", tabs: [chat("c1"), chat("c2"), board("b1", [.init(id: "s1", name: "", chatIds: [])]), box.tabs[3]], activeTabId: nil)
         #expect(BoxLayoutPlan.steps(split, box: box2, made: ["k": "b1"]) == [.attach(boardTabId: "b1", chatId: "c1", sectionId: nil)])
+
+        var coloured = wanted
+        coloured.boards[1].sections[0] = .init(key: "m3", boxId: "s3", name: "X", chatIds: ["c3", "c5"], swatch: .some("b600"))
+        coloured.boards[0].sections = []
+        coloured.boards[0].seen = []
+        #expect(BoxLayoutPlan.steps(coloured, box: box, made: ["k": "b1"]).contains(.swatch(boardTabId: "b2", sectionId: "s3", swatch: "b600")))
+        coloured.boards[1].sections[0].swatch = nil
+        #expect(!BoxLayoutPlan.steps(coloured, box: box, made: ["k": "b1"]).contains { if case .swatch = $0 { true } else { false } })
 
         var settled = split
         settled.order = ["k", LayoutWindow.chatTab("c2")]

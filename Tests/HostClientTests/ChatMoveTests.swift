@@ -56,6 +56,20 @@ struct ChatMoveTests {
         }
     }
 
+    @Test func aFolderTheBoxWontWatchSaysSoInsteadOfWaiting() async throws {
+        let s = try await sides()
+        defer { s.rig.finish() }
+        let defaults = UserDefaults(suiteName: "kore-move-watch-\(UUID().uuidString)")!
+        let sync = try #require(HostSync(
+            pair: s.pair, connection: s.connection, box: SyncBox.via("/usr/bin/false", alias: "local", base: nil),
+            root: s.rig.root.appendingPathComponent("sync-cache"), defaults: defaults))
+        var said: [String] = []
+        let settled = await s.moves.flush(folder: s.rig.folder.appendingPathComponent("unwatched").path, sync: sync, wait: 0, refused: { said.append($0) })
+        #expect(!settled && said == [sync.notice ?? "local isn't watching this folder"])
+        sync.stop()
+        s.connection.release()
+    }
+
     @Test func aChatGoesToTheMacAndBackLosingNothing() async throws {
         let s = try await sides()
         defer { s.rig.finish() }

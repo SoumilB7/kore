@@ -218,7 +218,7 @@ struct SyncBatchTests {
         #expect(Set(try #require(scan.files).keys) == kept)
         #expect(!scan.folders.contains { SyncPath.inLanding($0) })
         #expect(tree.ignored(".NCDEX.kore-48d6709b/n.csv") && tree.ignored(".NCDEX.kore-48d6709b"))
-        #expect(tree.stat(".NCDEX.kore-48d6709b/n.csv") == nil && tree.list(at: ".NCDEX.kore-48d6709b").isEmpty)
+        #expect(tree.stat(".NCDEX.kore-48d6709b/n.csv") == nil && tree.listChecked(at: ".NCDEX.kore-48d6709b").files.isEmpty)
         let all = SyncWatch.all(tree.list(cap: SyncWatch.fileCap), folder: root.path, watching: (on: true, limit: nil, folders: nil))
         let named = all.flatMap { HostWire.syncChanged($0)?.paths.map(\.p) ?? [] }
         #expect(Set(named) == kept)

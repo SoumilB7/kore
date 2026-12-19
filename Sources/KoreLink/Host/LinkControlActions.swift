@@ -54,6 +54,7 @@ enum LinkControlActions {
             switch workspace.linkClose(tab, force: args.force == true) {
             case .closed: break
             case .asks: return .failed(.confirmClose, "It's working; closing stops it. Send again with force to close.")
+            case .held(let line): return .failed(.confirmClose, line)
             case .gone: return .failed(.goneChat, "That chat isn't open in Kore any more.")
             }
         case .chatSelect:
@@ -206,6 +207,7 @@ enum LinkControlActions {
             case .asks: return .failed(.confirmClose, "A chat or terminal in it is working; closing stops it. Send again with force.")
             case .gone: return .failed(.goneWindow, "That window isn't open in Kore any more.")
             case .unsaved: return .failed(.busy, "A file in it has unsaved edits: save or discard them on the Mac.")
+            case .held(let line): return .failed(.confirmClose, line)
             case .refused: return .failed(.busy, "The window didn't close.")
             }
         case .tabMove:
@@ -247,6 +249,11 @@ enum LinkControlActions {
             if args.force != true, members.contains(where: { $0.chat?.isBusy == true }) {
                 return .failed(.confirmClose, "A chat in it is working; closing stops it. Send again with force.")
             }
+            for chat in members.compactMap(\.chat) {
+                var hold = chat.arsenalCloseHold
+                hold.turn = false
+                if let refusal = hold.refusal { return .failed(.confirmClose, "\u{201C}\(chat.title)\u{201D}: " + refusal) }
+            }
             workspace.closeGroup(group)
         case .boardNew:
             guard workspace.boxAlias == nil else { return .failed(.invalid, Workspace.boxBoardLine) }
@@ -273,10 +280,16 @@ enum LinkControlActions {
             else { return .failed(.goneTab, "That board or section is gone.") }
             if args.remove == true {
                 workspace.linkRemoveSection(section, from: board)
-            } else if let name = args.name {
-                workspace.linkRenameSection(section, on: board, to: String(name.prefix(LinkPolicy.maxTitle)))
             } else {
-                return .failed(.invalid, "One change at a time: a name, or remove.")
+                let edited =
+                    if let name = args.name {
+                        workspace.linkEditSection(section, on: board, name: String(name.prefix(LinkPolicy.maxTitle)))
+                    } else if let into = args.mergeInto {
+                        UUID(uuidString: into).map { workspace.linkEditSection(section, on: board, into: $0) } ?? false
+                    } else {
+                        workspace.linkEditSection(section, on: board, swatch: .some(args.swatch.flatMap(Swatch.init(rawValue:))))
+                    }
+                guard edited else { return .failed(.goneTab, "That board or section is gone.") }
             }
         case .windowOpen, .windowReopen, .windowShown:
             return unknown

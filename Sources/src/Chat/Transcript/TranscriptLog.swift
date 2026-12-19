@@ -228,6 +228,8 @@ package final class TranscriptLog {
 
     package var workedBefore: TimeInterval = 0
 
+    private(set) var endedUnseen = false
+
     package var turnIsOpen: Bool { current.map { turns[$0]?.finished == false } ?? false }
 
     package func endUnfinishedAgents(from first: Int = 0) {
@@ -336,6 +338,7 @@ package final class TranscriptLog {
             connection = .ok
             sending(false)
         }
+        endedUnseen = (id ?? current).flatMap { turns[$0] } == nil
         guard let id = id ?? current, var turn = turns[id] else { return }
         endThinking()
         if !batching {
@@ -539,8 +542,12 @@ package final class TranscriptLog {
         append(entry)
     }
 
-    static let streamedKept = 256 * 1024
+    package static let streamedKept = 256 * 1024
     static let streamedCut = "… (earlier output cut)\n"
+
+    static func kept(_ output: String) -> String {
+        output.utf8.count > streamedKept * 2 ? streamedCut + OutputTail.tail(output, bytes: streamedKept) : output
+    }
 
     package func toolOutput(id: String, _ text: String) {
         update(tool: id, files: false) { entry in
@@ -562,7 +569,7 @@ package final class TranscriptLog {
             return
         }
         update(tool: id) {
-            if let output { $0.result = output }
+            if let output { $0.result = Self.kept(output) }
             $0.done = true
             $0.isError = isError
         }
@@ -815,6 +822,7 @@ package final class TranscriptLog {
         guard let info = agent(id), info.status != .running else { return }
         updateAgent(id) {
             $0.status = .running
+            $0.result = nil
             if let duration = $0.duration { $0.startedAt = date.addingTimeInterval(-duration) }
             $0.duration = nil
         }

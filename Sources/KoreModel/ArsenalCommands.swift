@@ -92,6 +92,7 @@ package protocol ArsenalHost: AnyObject {
     func inReach(_ target: Target, _ call: Call) -> Bool
     func sameDevice(_ target: Target, _ call: Call) -> Bool
     func noFreer(_ target: Target, _ call: Call) -> Bool
+    func opened(_ target: Target, _ call: Call) -> Bool
     func freerLine(_ target: Target, _ call: Call) -> String
     func held(_ target: Target) -> String?
 
@@ -104,7 +105,7 @@ package protocol ArsenalHost: AnyObject {
     func woken(_ target: Target) -> Result<Chat, ArsenalFailure>
     func rename(_ target: Target, to value: String) -> Result<String, ArsenalRefusal>
     func changed(_ target: Target, _ chat: Chat, _ command: AgentCommand)
-    func stop(_ target: Target) -> Bool
+    func stop(_ target: Target) -> (running: Bool, kept: Bool)
     func answered(_ target: Target)
 }
 
@@ -143,8 +144,9 @@ package enum ArsenalCommands {
             return change(host, call, name, args)
         case AgentCommand.stop.name:
             return on(host, other(host, args.chat, call, takesAway: true)) { target in
-                let running = host.stop(target)
-                return .data(AgentDone(chat: host.id(target), message: running ? "Stopped." : "Nothing was running."))
+                let stopped = host.stop(target)
+                let said = stopped.running ? "Stopped." : "Nothing was running."
+                return .data(AgentDone(chat: host.id(target), message: said))
             }
         case AgentCommand.answer.name:
             return on(host, other(host, args.chat, call)) { answer(host, call, $0, args) }
@@ -221,7 +223,7 @@ package enum ArsenalCommands {
         }
         guard let chat = host.chat(target) else { return .failed(.refused, "That card was answered or withdrawn.") }
         let outcome = chat.arsenalAnswer(
-            card, answers, deny: args.deny ?? false, allow: args.allow ?? false, always: args.always ?? false, by: host.callerChat(call),
+            card, answers, deny: args.deny ?? false, allow: args.allow ?? false, always: args.always ?? false, by: host.callerChat(call), opened: host.opened(target, call),
             tier: ArsenalTier(rawValue: host.tier(call).rawValue))
         host.answered(target)
         return .done(outcome, chat: host.id(target))

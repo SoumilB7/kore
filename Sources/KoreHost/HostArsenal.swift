@@ -527,6 +527,7 @@ extension HostDaemon {
             record.modeMost = most
             record.arsenalByBox = true
         }
+        if let held = sides?.refusal(Self.standard(folder)) { return Self.failed(.refused, held.message) }
         guard let made = newChat(folder: folder, provider: provider.id, modelId: launch, mode: wanted?.id, shape: shape) else {
             return Self.failed(.refused, "Kore couldn't open a chat.")
         }
@@ -576,7 +577,7 @@ extension HostDaemon {
         guard target !== hc else { return Self.failed(.refused, "A chat never closes itself.") }
         if let refused = drivable(target, hc, takesAway: true) { return refused }
         var hold = Self.closeHold(target)
-        hold.lastTab = !chats.contains { $0 !== target && $0.record.folder == target.record.folder }
+        hold.lastTab = lastTab(target, by: hc)
         if let refusal = hold.refusal { return Self.failed(.refused, refusal) }
         let title = target.title
         close(target)
@@ -608,17 +609,22 @@ extension HostDaemon {
             hc.keepArchiveAtEnd(true)
             return Self.ok(AgentDone(chat: hc.id, message: Chat.archiveAtEndLine, short: AgentRefs.short(hc.id)))
         }
-        if let refusal = archiveHold(target) { return Self.failed(.refused, refusal) }
+        if let refusal = archiveHold(target, by: hc) { return Self.failed(.refused, refusal) }
         let title = target.title
         close(target)
         target.setArchived(true)
         return Self.ok(AgentDone(chat: target.id, message: Chat.archivedLine(title, short: AgentRefs.short(target.id)), short: AgentRefs.short(target.id)))
     }
 
-    func archiveHold(_ target: HostChat) -> String? {
+    func archiveHold(_ target: HostChat, by asker: HostChat) -> String? {
         var hold = Self.closeHold(target)
-        hold.lastTab = !chats.contains { $0 !== target && $0.record.folder == target.record.folder }
+        hold.lastTab = lastTab(target, by: asker)
         return hold.refusal
+    }
+
+    func lastTab(_ target: HostChat, by asker: HostChat) -> Bool {
+        guard !chats.contains(where: { $0 !== target && $0.record.folder == target.record.folder }) else { return false }
+        return !(asker === target ? target.isHelper : target.isHelper(of: asker.id))
     }
 
     func archiveAtTurnEnd(_ hc: HostChat, _ event: ChatEvent) {
@@ -626,7 +632,7 @@ extension HostDaemon {
         hc.keepArchiveAtEnd(false)
         Task { @MainActor [weak self, weak hc] in
             guard let self, let hc, self.chats.contains(where: { $0 === hc }) else { return }
-            if let refusal = self.archiveHold(hc) {
+            if let refusal = self.archiveHold(hc, by: hc) {
                 hc.chat?.note("Not archived: " + refusal)
                 return
             }

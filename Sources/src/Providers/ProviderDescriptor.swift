@@ -13,7 +13,7 @@ package struct ProviderDescriptor: Identifiable, Sendable {
     let nextMode: @Sendable (_ mode: String, _ planMode: Bool, _ available: [ModeOption]) -> ModeStep
     package let makeBackend: @MainActor @Sendable (BackendOptions) -> any ChatBackend
     package let sessions: @Sendable (_ folder: URL) async -> [SessionSummary]?
-    package let setArchived: @Sendable (_ id: String, _ archived: Bool, _ folder: URL) async -> Void
+    package let setArchived: @Sendable (_ id: String, _ archived: Bool, _ folder: URL) async -> Bool
     package let historyFile: @Sendable (_ id: String, _ folder: URL) async -> URL?
     package let usage: UsageWording
     package let account: AccountOps

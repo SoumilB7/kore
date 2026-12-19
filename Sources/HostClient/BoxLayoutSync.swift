@@ -22,11 +22,13 @@ package enum BoxLayoutPlan {
         package var boxId: String?
         package var name: String
         package var chatIds: [String]
-        package init(key: String, boxId: String?, name: String, chatIds: [String]) {
+        var swatch: String??
+        package init(key: String, boxId: String?, name: String, chatIds: [String], swatch: String?? = nil) {
             self.key = key
             self.boxId = boxId
             self.name = name
             self.chatIds = chatIds
+            self.swatch = swatch
         }
     }
 
@@ -65,6 +67,7 @@ package enum BoxLayoutPlan {
         case attach(boardTabId: String, chatId: String, sectionId: String?)
         case detach(boardTabId: String, chatId: String)
         case section(boardTabId: String, sectionId: String, name: String?)
+        case swatch(boardTabId: String, sectionId: String, swatch: String?)
     }
 
     package static func sections(_ wanted: Board, box: LinkTab.Board, made: [String: String]) -> [String: String] {
@@ -114,6 +117,9 @@ package enum BoxLayoutPlan {
                 let sectionId = ids[section.key]
                 if let sectionId, let now = boxSections[sectionId], now.name != section.name, !section.name.isEmpty {
                     steps.append(.section(boardTabId: id, sectionId: sectionId, name: section.name))
+                }
+                if let sectionId, let want = section.swatch, let now = boxSections[sectionId], now.swatch != want {
+                    steps.append(.swatch(boardTabId: id, sectionId: sectionId, swatch: want))
                 }
                 for chat in section.chatIds {
                     if let sectionId, boxSections[sectionId]?.chatIds.contains(chat) == true { continue }
@@ -229,6 +235,8 @@ extension BoxLayoutSwitch {
             (kind, args) = (.boardDetach, ControlArgs(chatId: chatId, boardTabId: board))
         case .section(let board, let sectionId, let name):
             (kind, args) = (.boardSection, ControlArgs(name: name, boardTabId: board, sectionId: sectionId, remove: name == nil ? true : nil))
+        case .swatch(let board, let sectionId, let swatch):
+            (kind, args) = (.boardSection, ControlArgs(boardTabId: board, sectionId: sectionId, swatch: swatch))
         }
         let result = await connection.command { HostWire.command(id: $0, .control(kind, args)) }
         if let newKey, result.ok, let id = result.tabId { made[newKey] = id }

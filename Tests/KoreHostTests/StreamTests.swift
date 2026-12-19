@@ -91,6 +91,7 @@ final class StreamClient {
     let socket: HostSocket
     var frames: [Data] = []
     var nonce: String?
+    private var waiters: [(match: (Data) -> Bool, resume: CheckedContinuation<Data, Never>)] = []
 
     init(_ rig: HostRig, grant: Grant, caps: [String]? = [LinkMessage.Client.boxOpeners]) async throws {
         socket = try HostListener.connect(to: rig.paths.socket.path)
@@ -100,6 +101,7 @@ final class StreamClient {
                 guard let self else { return }
                 if case .challenge(let n)? = try? LinkMessage.decode(data) { self.nonce = n }
                 self.frames.append(data)
+                self.wake(data)
             }, ended: {})
         try await until { self.nonce != nil }
         let key = Data(base64Encoded: grant.secret) ?? Data()
@@ -108,6 +110,17 @@ final class StreamClient {
     }
 
     func send<T: Encodable>(_ value: T) { socket.send(StreamWire.encode(value)) }
+
+    func frame(where match: @escaping (Data) -> Bool) async -> Data {
+        if let hit = frames.first(where: match) { return hit }
+        return await withCheckedContinuation { waiters.append((match, $0)) }
+    }
+
+    private func wake(_ data: Data) {
+        let ready = waiters.filter { $0.match(data) }
+        waiters.removeAll { $0.match(data) }
+        for waiter in ready { waiter.resume.resume(returning: data) }
+    }
 
     var events: [ChatEvents] { frames.filter { StreamWire.type($0) == "chat.events" }.compactMap { try? JSONDecoder().decode(ChatEvents.self, from: $0) } }
     var items: [StreamItem] { events.flatMap(\.items) }

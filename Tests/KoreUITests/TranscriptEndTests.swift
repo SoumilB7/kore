@@ -35,6 +35,21 @@ struct TranscriptEndTests {
         scroll.contentView.scroll(to: CGPoint(x: scroll.contentView.bounds.minX, y: y))
     }
 
+    @Test func onlyTheFirstMoveAfterTheReadersInputIsTheReaders() {
+        let (window, scroll, shift) = page()
+        defer { window.contentView = nil }
+        let clip = scroll.contentView
+        let end = clip.bounds.minY
+        ScrollShift.readerMoved(scroll)
+        clip.scroll(to: CGPoint(x: clip.bounds.minX, y: end - 400))
+        #expect(shift.lastMoveReaders && shift.readerMoves == 1)
+        clip.scroll(to: CGPoint(x: clip.bounds.minX, y: end))
+        #expect(!shift.lastMoveReaders && shift.readerMoves == 1)
+        ScrollShift.readerMoved(scroll)
+        clip.scroll(to: CGPoint(x: clip.bounds.minX, y: end - 200))
+        #expect(shift.lastMoveReaders && shift.readerMoves == 2)
+    }
+
     @Test func theReadersFirstMoveAfterAScrollOfKoresIsntTakenBack() {
         let (window, scroll, shift) = page()
         defer { window.contentView = nil }
@@ -158,6 +173,13 @@ struct TranscriptEndTests {
         #expect(!TranscriptTimeline.leavesEnd(readerLeft: true, height: 10_000, visible: 600, offset: 9300, was: 9400))
         #expect(!TranscriptTimeline.leavesEnd(readerLeft: true, height: 10_000, visible: 600, offset: 9400, was: 8400))
         #expect(!TranscriptTimeline.leavesEnd(readerLeft: true, height: 620, visible: 600, offset: -200, was: 20))
+    }
+
+    @Test func aTabHiddenAtTheEndComesBackToItUnlessTheReaderMoved() {
+        #expect(TranscriptTimeline.backAtEndOnShow(hiddenAtEnd: 7, inputs: 7, following: false))
+        #expect(!TranscriptTimeline.backAtEndOnShow(hiddenAtEnd: 7, inputs: 8, following: false))
+        #expect(!TranscriptTimeline.backAtEndOnShow(hiddenAtEnd: nil, inputs: 7, following: false))
+        #expect(!TranscriptTimeline.backAtEndOnShow(hiddenAtEnd: 7, inputs: 7, following: true))
     }
 
     @Test func inputsAtTheEndAreBehindIt() {

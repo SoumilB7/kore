@@ -1,0 +1,8 @@
+#!/bin/zsh
+# real-time waits in tests (scripts/check-waits, its own per-file baseline): a file that gained one
+cd $KORE_CHECK_ROOT
+[[ -x scripts/check-waits ]] || { print "waits:tests\t0"; exit 0 }
+rises=$(scripts/check-waits | grep -c '^✘')
+print "waits:rises\t$rises"
+[[ -n ${KORE_CHECK_SHOW:-} ]] && scripts/check-waits | grep '^✘'
+exit 0

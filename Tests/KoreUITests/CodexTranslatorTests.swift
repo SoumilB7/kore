@@ -67,6 +67,31 @@ struct CodexTranslatorTests {
         #expect(ending == ["compactionStarted \(!requested)", "compactionFailed", requested ? "turnFinished completed" : "turnFinished interrupted"])
     }
 
+    @Test(arguments: ["failed", "interrupted"])
+    func aUserTurnEndingMidCompactionKeepsItsOutcome(status: String) {
+        let translator = CodexTranslator(folder: URL(fileURLWithPath: "/tmp/compact-user"))
+        for (method, params) in [
+            ("turn/started", ["turn": ["id": "t1", "status": "inProgress"]]),
+            ("item/started", ["item": ["type": "userMessage", "id": "u1", "content": []]]),
+            ("item/started", ["item": ["type": "contextCompaction", "id": "c1"]]),
+            ("turn/completed", ["turn": ["id": "t1", "status": .string(status), "error": ["message": "stream disconnected before completion"]]]),
+        ] as [(String, KoreCore.JSONValue)] {
+            translator.translate(CodexEvent(notification: method, params: params))
+        }
+        let ending = shape(translator.take().events).suffix(2)
+        #expect(ending.first == "compactionFailed")
+        #expect(ending.last?.hasPrefix(status == "failed" ? "turnFinished failed" : "turnFinished interrupted") == true, "\(ending)")
+    }
+
+    @Test func aRefusedCompactRequestLeavesTheNextOneAutomatic() {
+        let translator = CodexTranslator(folder: URL(fileURLWithPath: "/tmp/compact-refused"))
+        translator.compactRequested = true
+        translator.compactRefused()
+        translator.translate(CodexEvent(notification: "turn/started", params: ["turn": ["id": "t1", "status": "inProgress"]]))
+        translator.translate(CodexEvent(notification: "item/started", params: ["item": ["type": "contextCompaction", "id": "c1"]]))
+        #expect(shape(translator.take().events).last == "compactionStarted true")
+    }
+
     @Test(arguments: [true, false])
     func completedUserMessageClearsQueuedOnce(usingClientId: Bool) {
         let translator = CodexTranslator(folder: URL(fileURLWithPath: "/tmp/steer-receipt"))

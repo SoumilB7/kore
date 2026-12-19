@@ -8,6 +8,7 @@ package struct ChatOwner: Codable, Sendable, Equatable {
     package var name: String?
     package var mirrored: Int?
     package var followed: Bool?
+    package var move: String?
 
     package init(host: String, gen: Int, since: Int64, name: String? = nil, mirrored: Int? = nil, followed: Bool? = nil) {
         self.host = host
@@ -26,6 +27,41 @@ package enum MovePhase: String, Sendable {
     case prepare, commit, abort
 }
 
+package enum SidePhase: String, Sendable {
+    case get, prepare, commit, abort
+}
+
+package struct WindowSide: Codable, Sendable, Equatable {
+    package static let box = "box"
+    package static let cap = "side"
+    package var host: String
+    package var name: String?
+    package var gen: Int
+    package var op: String?
+    package var pending: Pending?
+
+    package struct Pending: Codable, Sendable, Equatable {
+        package var op: String
+        package var to: String
+        package var name: String?
+        package var at: Int64
+        package var interrupted: [String]?
+        package var by: String?
+        package var stopped: Bool?
+        package var asked: [String]?
+
+        package init(op: String, to: String, name: String? = nil, at: Int64, interrupted: [String]? = nil, by: String? = nil) {
+            (self.op, self.to, self.name, self.at, self.interrupted, self.by) = (op, to, name, at, interrupted, by)
+        }
+    }
+
+    package init(host: String = WindowSide.box, name: String? = nil, gen: Int = 0, op: String? = nil, pending: Pending? = nil) {
+        (self.host, self.name, self.gen, self.op, self.pending) = (host, name, gen, op, pending)
+    }
+
+    package var onBox: Bool { host == Self.box }
+}
+
 package struct MoveInfo: Codable, Sendable, Equatable {
     package var moveId: String
     package var chatId: String?
@@ -42,6 +78,7 @@ package struct MoveInfo: Codable, Sendable, Equatable {
     package var cli: String?
     package var fastForward: Bool?
     package var bytes: Int64?
+    package var digests: [String: String]?
     package var settings: ChatSettings?
     package var rollbackAt: String?
 
@@ -80,6 +117,11 @@ package struct MoveResult: Codable, Sendable, Equatable {
     package var watching: Bool?
     package var mirrored: Int?
     package var settings: ChatSettings?
+    package var side: WindowSide?
+    package var chats: [String]?
+    package var free: Int64?
+    package var sessionBytes: Int64?
+    package var stateFree: Int64?
 
     package init(
         id: String, ok: Bool, code: ResultCode? = nil, message: String? = nil, chatId: String? = nil, owner: ChatOwner? = nil, move: MoveInfo? = nil,
@@ -147,6 +189,36 @@ package struct ChatSettings: Codable, Sendable, Equatable {
         self.reminder = reminder
     }
 
+    package enum Setting: CaseIterable, Sendable {
+        case modelId, effort, context, modeCeiling, mode, fast, plan, planAllow, autoCompact, opener, draft, login, reminder, arsenal, at, changed
+    }
+
+    package init(each fill: (Setting, inout ChatSettings) -> Void) {
+        self.init()
+        for setting in Setting.allCases { fill(setting, &self) }
+    }
+
+    package func has(_ setting: Setting) -> Bool {
+        switch setting {
+        case .modelId: modelId != nil
+        case .effort: effort != nil
+        case .context: contextUsed != nil || contextWindow != nil
+        case .modeCeiling: modeCeiling != nil
+        case .mode: mode != nil
+        case .fast: fast != nil
+        case .plan: plan != nil
+        case .planAllow: planAllow != nil
+        case .autoCompact: autoCompact != nil
+        case .opener: opener != nil
+        case .draft: draft != nil
+        case .login: login != nil
+        case .reminder: reminder != nil
+        case .arsenal: arsenal != nil
+        case .at: at != nil
+        case .changed: changed != nil
+        }
+    }
+
     package var withoutDraft: ChatSettings {
         var copy = self
         copy.draft = nil
@@ -196,13 +268,26 @@ package struct ChatSettings: Codable, Sendable, Equatable {
 extension ChatSettings {
     @MainActor package init(of chat: Chat, draft: Bool, login: String? = nil) {
         let c = chat.controls
-        self.init(
-            modelId: c.modelId ?? chat.launchModel, effort: c.effort ?? chat.launchEffort, mode: c.mode,
-            fast: chat.launchFastMode ?? (c.fastKnown ? c.fastMode : nil), plan: chat.provider.planToggle != nil ? c.planMode : nil,
-            planAllow: c.planAllow, autoCompact: chat.ownsAutoCompact ? chat.context.autoCompactAt ?? 0 : nil, login: login,
-            arsenal: chat.arsenal?.rawValue, draft: draft ? Self.composer(chat) : nil, at: chat.settingsChangedAt.map(Self.ms),
-            changed: chat.settingsChangedAt != nil, modeCeiling: chat.modeCeiling, contextUsed: chat.context.usage?.used,
-            contextWindow: chat.context.usage?.window, reminder: chat.reminder.map(LinkReminder.init))
+        self.init { setting, s in
+            switch setting {
+            case .modelId: s.modelId = c.modelId ?? chat.launchModel
+            case .effort: s.effort = c.effort ?? chat.launchEffort
+            case .context: (s.contextUsed, s.contextWindow) = (chat.context.usage?.used, chat.context.usage?.window)
+            case .modeCeiling: s.modeCeiling = chat.modeCeiling
+            case .mode: s.mode = c.mode
+            case .fast: s.fast = chat.launchFastMode ?? (c.fastKnown ? c.fastMode : nil)
+            case .plan: s.plan = chat.provider.planToggle != nil ? c.planMode : nil
+            case .planAllow: s.planAllow = c.planAllow
+            case .autoCompact: s.autoCompact = chat.ownsAutoCompact ? chat.context.autoCompactAt ?? 0 : nil
+            case .opener: break
+            case .draft: s.draft = draft ? Self.composer(chat) : nil
+            case .login: s.login = login
+            case .reminder: s.reminder = chat.reminder.map(LinkReminder.init)
+            case .arsenal: s.arsenal = chat.arsenal?.rawValue
+            case .at: s.at = chat.settingsChangedAt.map(Self.ms)
+            case .changed: s.changed = chat.settingsChangedAt != nil
+            }
+        }
     }
 
     @MainActor package static func composer(_ chat: Chat) -> String {

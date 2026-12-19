@@ -130,23 +130,8 @@ if [[ -n $INSTALL && -n $DEV ]]; then
     ditto "$APP" "$INSTALLED"
     echo "installed $INSTALLED"
 elif [[ -n $INSTALL ]]; then
-    osascript -e 'quit app "Kore"' 2>/dev/null || true
-    # Kore asks first while chats work: replace it only once it has really quit, never under a
-    # running app (a cancelled quit would leave it running from a deleted bundle). -a: started
-    # from Kore (its update, its terminal), Kore is an ancestor, which pgrep otherwise skips.
-    for _ in {1..60}; do
-        pgrep -af '^/Applications/Kore.app/Contents/MacOS/Kore' >/dev/null || break
-        sleep 1
-    done
-    if pgrep -af '^/Applications/Kore.app/Contents/MacOS/Kore' >/dev/null; then
-        echo "Kore is still running (quit cancelled?): not installed. $APP is built." >&2
-        exit 1
-    fi
-    rm -rf /Applications/Kore.app
-    ditto "$APP" /Applications/Kore.app
-    echo "installed /Applications/Kore.app"
+    scripts/install-app.sh "$APP" "$INSTALLED" "$BUNDLE_ID"
     # The `kore` command: `kore` opens Kore, `kore <folder>` opens that folder, `kore setup` installs the CLIs.
     mkdir -p ~/.local/bin
-    ln -sf /Applications/Kore.app/Contents/Resources/kore ~/.local/bin/kore
-    echo "linked ~/.local/bin/kore"
+    if ln -sf "$INSTALLED/Contents/Resources/kore" ~/.local/bin/kore; then echo "linked ~/.local/bin/kore"; else echo "couldn't link ~/.local/bin/kore"; fi
 fi

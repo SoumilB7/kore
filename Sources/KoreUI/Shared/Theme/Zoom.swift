@@ -8,6 +8,7 @@ final class Zoom {
     private static let key = "zoom"
     static let range: ClosedRange<CGFloat> = 0.7...1.8
     static let step: CGFloat = 0.1
+    static let willChange = Notification.Name("ZoomWillChange")
 
     private(set) var scale: CGFloat
     @ObservationIgnored private let persist: (CGFloat) -> Void
@@ -31,6 +32,7 @@ final class Zoom {
     @discardableResult
     func commitPinch(_ value: CGFloat) -> Bool {
         guard let value = Self.bounded(value), abs(value - scale) > 0.0001 else { return false }
+        NotificationCenter.default.post(name: Self.willChange, object: self)
         scale = value
         commits += 1
         persist(value)

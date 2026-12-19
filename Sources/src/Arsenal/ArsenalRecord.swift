@@ -39,6 +39,7 @@ package struct ArsenalRecord: Codable, Equatable, Sendable {
     package var carried: String?
     package var queue: [HeldSend] = []
     package var drained: [String] = []
+    var sending: [HeldSend] = []
 
     package static let limit = 500
 
@@ -56,9 +57,10 @@ package struct ArsenalRecord: Codable, Equatable, Sendable {
         carried = try c.decodeIfPresent(String.self, forKey: .carried)
         queue = try c.decodeIfPresent([HeldSend].self, forKey: .queue) ?? []
         drained = try c.decodeIfPresent([String].self, forKey: .drained) ?? []
+        sending = try c.decodeIfPresent([HeldSend].self, forKey: .sending) ?? []
     }
 
-    package var isEmpty: Bool { messages.isEmpty && reportTo == nil && pending.isEmpty && chips.isEmpty && queue.isEmpty && drained.isEmpty }
+    package var isEmpty: Bool { messages.isEmpty && reportTo == nil && pending.isEmpty && chips.isEmpty && queue.isEmpty && drained.isEmpty && sending.isEmpty }
 
     package func holds(_ id: String) -> Bool { drained.contains(id) || queue.contains { $0.id == id } || sender(for: id) != nil }
 
@@ -170,6 +172,7 @@ package struct ArsenalRecord: Codable, Equatable, Sendable {
         out.chips += chips.filter { !out.chips.contains($0) }
         out.queue += queue.filter { mine in !out.queue.contains { $0.id == mine.id } }
         out.drained += drained.filter { !out.drained.contains($0) }
+        out.sending += sending.filter { mine in !out.sending.contains { $0.id == mine.id } }
         if out.drained.count > Self.limit { out.drained.removeFirst(out.drained.count - Self.limit) }
         return out
     }

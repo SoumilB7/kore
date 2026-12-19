@@ -81,6 +81,121 @@ package enum SessionFiles {
         return files.sorted()
     }
 
+    struct Journal: Codable {
+        var root: String
+        var files: [Kept]
+        struct Kept: Codable {
+            var file: String
+            var existed: Bool
+        }
+    }
+
+    static func before(_ ready: URL) -> URL {
+        ready.deletingLastPathComponent().appendingPathComponent(ready.lastPathComponent + "-before", isDirectory: true)
+    }
+
+    package static func replace(_ files: [String], from ready: URL, into root: URL) throws {
+        let fm = FileManager.default
+        try restore(ready)
+        let saved = before(ready), kept = saved.appendingPathComponent("kept", isDirectory: true)
+        let journal = Journal(root: root.path, files: files.map { .init(file: $0, existed: fm.fileExists(atPath: root.appendingPathComponent($0).path)) })
+        try fm.createDirectory(at: kept, withIntermediateDirectories: true)
+        try JSONEncoder().encode(journal).write(to: saved.appendingPathComponent("journal.json"), options: .atomic)
+        do {
+            for file in files {
+                let target = root.appendingPathComponent(file)
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if fm.fileExists(atPath: target.path) { try shift(target, to: kept.appendingPathComponent(file)) }
+                try fm.copyItem(at: ready.appendingPathComponent(file), to: target)
+            }
+        } catch {
+            try? restore(ready)
+            throw error
+        }
+    }
+
+    package static func restore(_ ready: URL) throws {
+        let saved = before(ready)
+        guard FileManager.default.fileExists(atPath: saved.path) else { return }
+        if let data = try? Data(contentsOf: saved.appendingPathComponent("journal.json")), let journal = try? JSONDecoder().decode(Journal.self, from: data) {
+            let root = URL(fileURLWithPath: journal.root, isDirectory: true)
+            for entry in journal.files where plain(entry.file) {
+                let keep = saved.appendingPathComponent("kept").appendingPathComponent(entry.file), target = root.appendingPathComponent(entry.file)
+                if FileManager.default.fileExists(atPath: keep.path) {
+                    try shift(keep, to: target)
+                } else if !entry.existed {
+                    try? FileManager.default.removeItem(at: target)
+                }
+            }
+        }
+        settle(ready)
+    }
+
+    package static func settle(_ ready: URL) {
+        let saved = before(ready)
+        let gone = saved.deletingLastPathComponent().appendingPathComponent(".\(saved.lastPathComponent)-\(UUID().uuidString.prefix(8)).gone")
+        guard rename(saved.path, gone.path) == 0 else { return }
+        try? FileManager.default.removeItem(at: gone)
+    }
+
+    static func shift(_ from: URL, to: URL, renamed: (URL, URL) -> Int32 = { rename($0.path, $1.path) == 0 ? 0 : errno }) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let code = renamed(from, to)
+        guard code != 0 else { return }
+        guard code == EXDEV else { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
+        let temp = to.deletingLastPathComponent().appendingPathComponent(".\(to.lastPathComponent).\(getpid()).part")
+        try? fm.removeItem(at: temp)
+        try fm.copyItem(at: from, to: temp)
+        guard rename(temp.path, to.path) == 0 else {
+            let failed = errno
+            try? fm.removeItem(at: temp)
+            throw POSIXError(POSIXErrorCode(rawValue: failed) ?? .EIO)
+        }
+        try fm.removeItem(at: from)
+    }
+
+    static func main(_ files: [String], provider: String) -> String? {
+        files.first { provider == ProviderDescriptor.codex.id || !$0.contains("/") }
+    }
+
+    package static func intact(_ root: URL, _ files: [String], provider: String) -> Bool {
+        guard let main = main(files, provider: provider) else { return false }
+        return lastRowParses(root.appendingPathComponent(main))
+    }
+
+    static func lastRowParses(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd(), size > 0 else { return false }
+        var window: UInt64 = 64 * 1024
+        while true {
+            let start = size > window ? size - window : 0
+            guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.read(upToCount: Int(size - start)) else { return false }
+            let bytes = [UInt8](data)
+            var end = bytes.count
+            while end > 0, bytes[end - 1] == 0x0A || bytes[end - 1] == 0x0D { end -= 1 }
+            if let newline = bytes[..<end].lastIndex(of: 0x0A) {
+                return (try? JSONSerialization.jsonObject(with: Data(bytes[(newline + 1)..<end]))) != nil
+            }
+            if start == 0 { return end > 0 && (try? JSONSerialization.jsonObject(with: Data(bytes[..<end]))) != nil }
+            window *= 4
+        }
+    }
+
+    package static func digests(_ found: Found) -> [String: String]? {
+        var out: [String: String] = [:]
+        for file in found.files {
+            guard let digest = SyncHash.file(found.root.appendingPathComponent(file), cap: .max) else { return nil }
+            out[file] = digest
+        }
+        return out
+    }
+
+    package static func matches(_ root: URL, _ digests: [String: String]) -> Bool {
+        digests.allSatisfy { file, digest in plain(file) && SyncHash.file(root.appendingPathComponent(file), cap: .max) == digest }
+    }
+
     package static func bytes(_ found: Found) -> Int64 {
         found.files.reduce(Int64(0)) { sum, path in
             sum + (((try? FileManager.default.attributesOfItem(atPath: found.root.appendingPathComponent(path).path)[.size]) as? NSNumber)?.int64Value ?? 0)

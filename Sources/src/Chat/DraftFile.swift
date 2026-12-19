@@ -24,14 +24,14 @@ package struct DraftFile: Codable, Sendable, Equatable, Hashable {
     package static let nameMax = 200
 
     package static func ref(_ sha256: String) -> String { refPrefix + sha256 }
-    package static let refPrefix = "draft:"
+    static let refPrefix = "draft:"
     package static func sha(ofRef ref: String) -> String? {
         guard ref.hasPrefix(refPrefix) else { return nil }
         let sha = String(ref.dropFirst(refPrefix.count))
         return validSha(sha) ? sha : nil
     }
 
-    package static func validSha(_ sha: String) -> Bool { sha.utf8.count == 64 && sha.allSatisfy { $0.isHexDigit && !$0.isUppercase } }
+    static func validSha(_ sha: String) -> Bool { sha.utf8.count == 64 && sha.allSatisfy { $0.isHexDigit && !$0.isUppercase } }
 
     package static func refusal(_ files: [DraftFile]) -> String? {
         guard files.count <= most else { return "A draft holds at most \(most) pictures." }

@@ -333,7 +333,12 @@ struct BoxStateTests {
         let chat = try #require(rig.host.live(hc))
         await chat.startOnce()
         #expect(chat.controls.planAllow && chat.controls.planning)
-        made.last.sink.yield(.approvalRequested(Approval(id: "ap1", title: "Run ls", detail: nil, body: nil, canAlwaysAllow: false, questions: [])))
+        made.last.sink.yield(.approvalRequested({
+            var ask = Approval(id: "ap1", title: "Run ls", detail: nil, body: nil, canAlwaysAllow: false, questions: [])
+            ask.tool = "Bash"
+            ask.command = "ls"
+            return ask
+        }()))
         try await until { made.last.calls.contains("respond ap1") }
         try await until { hc.stream.seq > 0 }
         let items = await logged(hc)

@@ -17,7 +17,7 @@ package enum LinkPace: Int, Comparable, Sendable {
 
     package static let cap = "pace"
     package static let type = "link.pace"
-    package static let quickBelow: Duration = .milliseconds(80)
+    static let quickBelow: Duration = .milliseconds(80)
     package static let buildingAt = 32 * 1024
     package static let backedAt = 256 * 1024
 

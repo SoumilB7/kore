@@ -5,6 +5,7 @@ import Testing
 @testable import KoreUI
 @testable import src
 
+extension HostOverrideTests {
 @MainActor
 @Suite("Arsenal: Auto asks cards", .serialized)
 struct ArsenalAutoAskTests {
@@ -202,3 +203,6 @@ struct ArsenalAutoAskTests {
         #expect(chat.approvals.pending.map(\.id) == [critical.id])
     }
 }
+}
+
+typealias ArsenalAutoAskTests = HostOverrideTests.ArsenalAutoAskTests

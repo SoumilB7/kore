@@ -247,7 +247,7 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
 
     func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
-        !document.readOnly
+        !document.readOnly && !document.frozen
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {

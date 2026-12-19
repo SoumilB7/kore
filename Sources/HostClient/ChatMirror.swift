@@ -32,6 +32,8 @@ package final class ChatMirrors {
         store.noteRolledBack(session)
     }
 
+    func behind(_ alias: String) -> Bool { mirrors.values.contains { $0.moved.alias == alias && $0.acked < $0.count } }
+
     package func count(_ moved: MovedChat) -> Int? {
         let mirror = mirror(moved)
         mirror.write()

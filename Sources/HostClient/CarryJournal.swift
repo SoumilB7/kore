@@ -33,6 +33,8 @@ package struct CarryJournal: Codable, Equatable, Sendable {
         package var replace: Bool
         package var token: String
         package var count: CarryCount?
+        var stamp: CarryStamp?
+        var aside: FilePlace?
 
         package var carry: CarryItem { CarryItem(source: source, name: name, replace: replace) }
     }

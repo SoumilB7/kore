@@ -106,8 +106,13 @@ final class TableCopy: ChatStoryline {
 
         Done counting.
         """
-    static let tabbed = "Name\tQty\nalpha\t3\nbeta\t12"
-    static let markdown = "| Name | Qty |\n|---|--:|\n| alpha | 3 |\n| beta | 12 |"
+    static let markdown = "| Name | Qty |\n|---|--:|\n| alpha | 3 |\n| [beta](https://example.com/beta) | 12 |"
+    static let button = "| Name | Qty |\n|---|---|\n| alpha | 3 |\n| [beta](https://example.com/beta) | 12 |"
+    static let html = "<meta charset=\"utf-8\"><table><thead><tr><th>Name</th><th>Qty</th></tr></thead><tbody>"
+        + "<tr><td>alpha</td><td>3</td></tr><tr><td><a href=\"https://example.com/beta\">beta</a></td><td>12</td></tr></tbody></table>"
+    static let cells = "<meta charset=\"utf-8\"><table><thead><tr><th>Name</th><th>Qty</th></tr></thead><tbody>"
+        + "<tr><td><a href=\"https://example.com/beta\">beta</a></td><td>12</td></tr></tbody></table>"
+    @MainActor static var copiedHTML: String? { TranscriptSelection.pasteboard.string(forType: .html) }
     static let table = StoryID.Transcript.table([1])
     nonisolated(unsafe) static var resting: CGFloat = 0
 
@@ -119,6 +124,7 @@ final class TableCopy: ChatStoryline {
             Send("Count them"), TurnFinished(1), WaitIdle(),
             DragSelect(from: .answer(1, [0], at: "Totals so far:", "so far"), to: .answer(1, [2], at: "Done counting.", " counting")),
             CopySelection("so far:\n\n" + Self.markdown + "\n\nDone"),
+            Expect("no table HTML for a selection beyond the table", found: { _ in Self.copiedHTML }) { _ in Self.copiedHTML == nil },
             Key(.escape),
             WaitForElement(.id(Self.table)),
             Expect("the table at rest, Copy not shown") { _ in
@@ -136,13 +142,17 @@ final class TableCopy: ChatStoryline {
             Snapshot("table-copy"),
             Do("clear the pasteboard") { _ in StoryTranscript.clearCopied() },
             Click(.id(Self.table.part(.copy))),
-            Expect("Copy to take the whole table as tabbed rows, the link as its text", found: { _ in StoryTranscript.copied }) { _ in
-                StoryTranscript.copied == Self.tabbed
+            Expect("Copy to take the whole table as Markdown with its link, and as an HTML table", found: { _ in
+                "\(StoryTranscript.copied.debugDescription) html \(Self.copiedHTML.debugDescription)"
+            }) { _ in
+                StoryTranscript.copied == Self.button && Self.copiedHTML == Self.html
             },
             DragSelect(from: .answer(1, [1, 2, 0], at: "beta", "beta"), to: .answer(1, [1, 2, 1], at: "12", "12").shifted(2)),
-            CopySelection("| Name | Qty |\n|---|---|\n| beta | 12 |"),
+            CopySelection("| Name | Qty |\n|---|---|\n| [beta](https://example.com/beta) | 12 |"),
+            Expect("the cells as an HTML table too", found: { _ in Self.copiedHTML }) { _ in Self.copiedHTML == Self.cells },
             ClickText(.answer(1, [1, 2, 0], at: "beta", "beta"), count: 2),
             CopySelection("beta"),
+            Expect("one cell's text alone, no HTML", found: { _ in Self.copiedHTML }) { _ in Self.copiedHTML == nil },
         ]
     }
 }

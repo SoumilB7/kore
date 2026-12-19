@@ -58,6 +58,38 @@ struct ChatSettingsHostTests {
         #expect(plain.record.account == (cli == "claude" ? "work" : nil))
     }
 
+    @Test(arguments: ["claude", "codex"])
+    func everySettingANewChatIsGivenComesBackFromIt(_ cli: String) throws {
+        let rig = try rig()
+        defer { rig.finish() }
+        let given = ChatSettings(
+            modelId: "haiku", effort: "low", mode: "default", fast: true, plan: true, planAllow: true, autoCompact: 70, login: "work",
+            arsenal: "own", draft: "carried text", at: 5, changed: true, modeCeiling: 2, contextUsed: 1000, contextWindow: 200_000,
+            reminder: LinkReminder(at: 4_000_000_000_000, note: "check back"))
+        let hc = try #require(
+            rig.host.newChat(folder: rig.folder.path, provider: cli, modelId: given.modelId, mode: given.mode, effort: given.effort, settings: given))
+        let back = hc.settings
+        for setting in ChatSettings.Setting.allCases {
+            switch setting {
+            case .modelId: #expect(back.modelId == given.modelId)
+            case .effort: #expect(back.effort == given.effort)
+            case .context: #expect(back.contextUsed == given.contextUsed && back.contextWindow == given.contextWindow)
+            case .modeCeiling: #expect(back.modeCeiling == given.modeCeiling)
+            case .mode: #expect(back.mode == given.mode)
+            case .fast: #expect(back.fast == given.fast)
+            case .plan: #expect(back.plan == (cli == "codex" ? given.plan : nil))
+            case .planAllow: #expect(back.planAllow == given.planAllow)
+            case .autoCompact: #expect(back.autoCompact == given.autoCompact)
+            case .opener: #expect(back.opener == nil)
+            case .draft: #expect(back.draft == given.draft)
+            case .login: #expect(back.login == (cli == "claude" ? given.login : nil))
+            case .reminder: #expect(back.reminder == given.reminder)
+            case .arsenal: #expect(back.arsenal == given.arsenal)
+            case .at, .changed: #expect(back.changed == nil)
+            }
+        }
+    }
+
     @Test func aCopysContextReadingStaysWithItUntilItsCLIReads() throws {
         let rig = try rig()
         defer { rig.finish() }
@@ -67,6 +99,25 @@ struct ChatSettingsHostTests {
         #expect(controls.contextUsed == 170_000 && controls.contextWindow == 200_000 && controls.contextPct == 85)
         #expect(controls.modelId == "haiku" && controls.effort == "low")
         #expect(hc.settings.contextReading?.used == 170_000 && hc.settings.contextWindow == 200_000)
+    }
+
+    @Test(arguments: ["claude", "codex"])
+    func aFreshForkStartsEmptyAndAWokenOneKeepsItsRing(_ cli: String) throws {
+        let rig = try rig()
+        defer { rig.finish() }
+        rig.host.services.backend = { _, _ in StreamStandIn() }
+        let settings = ChatSettings(modelId: "haiku", effort: "low", contextUsed: 170_000, contextWindow: 200_000)
+        let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: cli, modelId: "haiku", effort: "low", settings: settings))
+        let chat = hc.live(services: rig.host.services)
+        #expect(HostMeta.controls(hc).contextUsed == 170_000)
+
+        let fresh = try #require(rig.host.forked(hc, chat, .fresh, draft: "", arsenal: false, fullAccess: false))
+        #expect(HostMeta.controls(fresh).contextUsed == nil && HostMeta.controls(fresh).contextPct == nil)
+
+        let filled = try #require(rig.host.forked(hc, chat, .pending(ForkPoint(from: "s1", at: "u1")), draft: "", arsenal: false, fullAccess: false))
+        #expect(HostMeta.controls(filled).contextPct == 85)
+        _ = filled.live(services: rig.host.services)
+        #expect(HostMeta.controls(filled).contextUsed == 170_000 && HostMeta.controls(filled).contextPct == 85)
     }
 
     @Test func aReminderGoesWithAMoveAndStaysOnACopy() throws {

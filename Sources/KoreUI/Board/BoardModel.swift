@@ -143,7 +143,7 @@ enum BoardTileState: Int, Comparable {
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 
     @MainActor static func of(_ chat: Chat, unseen: Bool) -> BoardTileState {
-        if !chat.approvals.pending.isEmpty { return .waiting }
+        if chat.needsYou != nil { return .waiting }
         let running = TabWork.running(chat)
         if running, chat.isBusy || chat.isWaitingForNetwork, chat.connection.stuck { return .stuck }
         if running { return .working }

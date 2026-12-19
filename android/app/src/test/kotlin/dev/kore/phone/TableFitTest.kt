@@ -11,11 +11,12 @@ class TableFitTest {
     private val min = 72 * 3
 
     @Test fun aTableThatFitsKeepsItsNaturalWidths() {
-        assertEquals(Fit.Grid(listOf(200, 300, 150)), TableFit.fit(listOf(200, 300, 150), listOf(0, 0, 0), 1000, min))
+        assertEquals(Fit(listOf(200, 300, 150), scrolls = false), TableFit.fit(listOf(200, 300, 150), listOf(0, 0, 0), 1000, min))
     }
 
     @Test fun aWideTableWrapsItsWidestColumnsMostAndUsesTheWholeWidth() {
-        val fit = TableFit.fit(listOf(240, 1800, 900), listOf(0, 0, 0), 1000, min) as Fit.Grid
+        val fit = TableFit.fit(listOf(240, 1800, 900), listOf(0, 0, 0), 1000, min)
+        assertEquals(false, fit.scrolls)
         assertEquals(1000, fit.widths.sum())
         assertTrue(fit.widths.all { it >= min })
         assertTrue(fit.widths[0] in min..240)
@@ -23,35 +24,40 @@ class TableFitTest {
         assertTrue(fit.widths.zip(listOf(240, 1800, 900)).all { (w, n) -> w <= n })
     }
 
-    @Test fun tooManyColumnsForTheMinimumStack() {
-        assertEquals(Fit.Stacked, TableFit.fit(List(5) { 400 }, List(5) { 0 }, 1032, min))
-        assertTrue(TableFit.fit(List(4) { 400 }, List(4) { 0 }, 1032, min) is Fit.Grid)
+    @Test fun tooManyColumnsForTheMinimumScrollSideways() {
+        val five = TableFit.fit(List(5) { 400 }, List(5) { 0 }, 1032, min)
+        assertEquals(Fit(List(5) { 400 }, scrolls = true), five)
+        assertEquals(false, TableFit.fit(List(4) { 400 }, List(4) { 0 }, 1032, min).scrolls)
     }
 
     @Test fun narrowColumnsUnderTheMinimumStillFitAsAGrid() {
-        assertEquals(Fit.Grid(listOf(100, 120)), TableFit.fit(listOf(100, 120), listOf(0, 0), 1000, min))
+        assertEquals(Fit(listOf(100, 120), scrolls = false), TableFit.fit(listOf(100, 120), listOf(0, 0), 1000, min))
     }
 
-    @Test fun nothingOrNoRoomIsStacked() {
-        assertEquals(Fit.Stacked, TableFit.fit(emptyList(), emptyList(), 1000, min))
-        assertEquals(Fit.Stacked, TableFit.fit(listOf(100), listOf(0), 0, min))
+    @Test fun nothingIsAnEmptyGrid() {
+        assertEquals(Fit(emptyList(), scrolls = false), TableFit.fit(emptyList(), emptyList(), 1000, min))
     }
 
     @Test fun aColumnNeverGetsLessThanItsLongestWord() {
-        assertEquals(Fit.Stacked, TableFit.fit(listOf(400, 300, 300, 200, 500), listOf(150, 260, 260, 180, 240), 984, 189))
-        val fit = TableFit.fit(listOf(400, 300, 500), listOf(150, 260, 240), 984, 189) as Fit.Grid
+        val wide = TableFit.fit(listOf(400, 300, 300, 200, 500), listOf(150, 260, 260, 180, 240), 984, 189)
+        assertEquals(true, wide.scrolls)
+        assertTrue(wide.widths.zip(listOf(150, 260, 260, 180, 240)).all { (w, word) -> w >= word })
+        val fit = TableFit.fit(listOf(400, 300, 500), listOf(150, 260, 240), 984, 189)
         assertTrue(fit.widths.zip(listOf(150, 260, 240)).all { (w, word) -> w >= maxOf(189, word) })
     }
 
-    @Test fun stackedHeadersFitTheirWidestUpToTheCap() {
-        val min = 156; val cap = 360
-        val short = TableFit.headers(listOf(120, 210, 90), listOf(60, 90, 90), min, cap)
-        assertEquals(210, short.width)
-        assertEquals(listOf(false, false, false), short.above)
-        assertEquals(min, TableFit.headers(listOf(40), listOf(40), min, cap).width)
-        val long = TableFit.headers(listOf(500, 100), listOf(200, 400), min, cap)
-        assertEquals(cap, long.width)
-        assertEquals(listOf(false, true), long.above)
+    @Test fun atTheLargestFontAWideTableScrollsWithShortColumnsWholeAndLongOnesCapped() {
+        val screen = 984; val col = 189; val largest = 2.0
+        val natural = listOf(260, 1400, 200); val words = listOf(150, 230, 140)
+        assertEquals(false, TableFit.fit(natural, words, screen, col).scrolls)
+        val zoomed = TableFit.fit(natural.map { (it * largest).toInt() }, words.map { (it * largest).toInt() }, screen, col)
+        assertEquals(Fit(listOf(520, screen * 2 / 3, 400), scrolls = true), zoomed)
+        assertTrue(zoomed.widths.sum() > screen)
+    }
+
+    @Test fun aWordLongerThanTheCapKeepsItsWidthWhenScrolling() {
+        val fit = TableFit.fit(listOf(900, 1500, 900), listOf(800, 700, 200), 984, 189)
+        assertEquals(Fit(listOf(800, 700, 656), scrolls = true), fit)
     }
 
     @Test fun theRevertLineSaysWhatItDoes() {

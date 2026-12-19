@@ -77,7 +77,13 @@ class ServiceCards(
                                 sheet.dismiss()
                             }
                             "offline" -> sheet.say("${node.name} isn't connected now: nothing was allowed.")
-                            else -> sheet.say("No fingerprint: nothing was allowed yet.")
+                            "unanswered" -> sheet.say("${node.name} didn't answer: nothing may have been allowed.")
+                            "cancelled" -> sheet.say("No fingerprint: nothing was allowed yet.")
+                            else -> {
+                                s.settled = true
+                                sheet.dismiss()
+                                Quiet.say(a, why.removePrefix(dev.kore.link.node.NodeClient.REFUSED).ifBlank { "Not allowed on ${ask.machineName.ifBlank { node.name }}." })
+                            }
                         }
                     }
                 }

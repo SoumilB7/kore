@@ -7,6 +7,7 @@ import Testing
 
 @testable import KoreHost
 @testable import LinkProtocol
+@testable import src
 
 @Suite("box updates from a Mac", .serialized)
 @MainActor
@@ -52,6 +53,31 @@ struct HostUpdatePushTests {
 
         try dialled.send(UpdateWire.Keep(on: false, by: "Soumil's MacBook Air"))
         try await dialled.until { UpdateState.load(rig.rig.paths).keptBy == nil }
+    }
+
+    @Test func aBoxOnAPushedBuildTakesTheSignedReleaseOfItsVersion() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let host = rig.rig.host
+        var spawned: [[String]] = []
+        host.updateSpawn = { arguments, out in
+            spawned.append(arguments)
+            return HostDaemon.spawnDetached("/bin/sh", ["-c", "exit 0"], out: out)
+        }
+        let mac = Device("mac")
+        try rig.allow(mac)
+        let dialled = try await up(rig, mac)
+        try dialled.send(UpdateWire.Update(id: "s1", version: HostVersion.string, by: "mac"))
+        try await dialled.until { !results(dialled).isEmpty }
+        #expect(results(dialled).map(\.outcome) == [.current], "a signed box isn't updated to its own version")
+
+        var state = UpdateState.load(rig.rig.paths)
+        state.pushed = .init(from: "0.0.1", to: HostVersion.string, by: "mac", at: rig.clock.now, unsigned: true)
+        state.save(rig.rig.paths)
+        try dialled.send(UpdateWire.Update(id: "s2", version: HostVersion.string, by: "mac"))
+        try await dialled.until { results(dialled).count == 2 }
+        #expect(results(dialled).last?.outcome == .started)
+        #expect(spawned == [["update", "--by", "mac", "--force"]])
     }
 
     @Test func theBoxPullsTheFilesFromTheMacThenUpdatesFromThem() async throws {
@@ -221,13 +247,41 @@ struct HostUpdatePushTests {
         #expect(UpdateState.load(rig.rig.paths).keptBy == nil)
     }
 
+    @Test(arguments: ["claude", "codex"])
+    func anUpdateWaitsForAChatsHeldSendOrPlanOffer(_ provider: String) throws {
+        let rig = try HostRig()
+        defer { rig.finish() }
+        try rig.host.start()
+        let backend = StreamStandIn()
+        rig.host.services.backend = { _, _ in backend }
+        let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: provider, modelId: nil))
+        let chat = try #require(rig.host.live(hc))
+        #expect(rig.host.restartBusy() == nil)
+        chat.changeArsenalRecord { record in
+            record.queue = [HeldSend(id: "h1", text: "after the limit")]
+            return true
+        }
+        #expect(rig.host.restartBusy() == "1 chat is working")
+        #expect(HostUpdate.chats(rig.paths)?.working == 1)
+        chat.changeArsenalRecord { record in
+            record.queue = []
+            return true
+        }
+        #expect(rig.host.restartBusy() == nil)
+        chat.approvals.offerImplementPlan = true
+        #expect(rig.host.restartBusy() == "1 chat is working")
+        chat.approvals.offerImplementPlan = false
+        #expect(rig.host.restartBusy() == nil && HostUpdate.chats(rig.paths)?.working == 0)
+    }
+
     @Test func chatsStateFollowsTheDaemonsChats() throws {
         let rig = try HostRig()
         defer { rig.finish() }
         try rig.host.start()
         _ = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: "haiku"))
         rig.host.noteChats()
-        #expect(try String(contentsOf: rig.paths.chatsState, encoding: .utf8) == "0 0\n")
-        #expect(HostUpdate.chats(rig.paths).map { [$0.working, $0.open] } == [0, 0])
+        let words = try String(contentsOf: rig.paths.chatsState, encoding: .utf8).split(separator: " ").map(String.init)
+        #expect(words.count == 5 && words[0] == "0" && words[1] == "0" && words[3] == "\(getpid())" && words[4] == "0\n")
+        #expect(HostUpdate.chats(rig.paths).map { [$0.working, $0.open, $0.terminals] } == [0, 0, 0])
     }
 }

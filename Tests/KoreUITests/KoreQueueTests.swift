@@ -5,7 +5,7 @@ import Testing
 
 @testable import KoreUI
 
-extension ArsenalMessagesTests {
+extension HostOverrideTests.ArsenalMessagesTests {
     func queueChat(_ cli: String, _ session: String) async throws -> (Chat, Backend) {
         let backend = Backend(session: session, onStart: [.replayed([])])
         let chat = try await chat(cli, backend, resume: session)
@@ -137,6 +137,38 @@ extension ArsenalMessagesTests {
         cliAgain.sink.yield(.turnFinished("t9", .completed, duration: nil))
         #expect(await until { cliAgain.sent == ["after", "mid"] }, "\(cliAgain.sent)")
         #expect(ArsenalRecords.read("c-\(cli)")?.queue.isEmpty != false)
+    }
+
+    @Test(arguments: clis)
+    func aSendClosedWhileOfflineIsKeptAndGoesOnceOpenAgain(cli: String) async throws {
+        let rig = Rig()
+        defer { rig.finish() }
+        defer { NetworkWatch.shared.pin(nil) }
+        let (b, _) = try await queueChat(cli, "off-\(cli)")
+        NetworkWatch.shared.pin(false)
+        await type(b, "while offline")
+        #expect(await until { b.isWaitingForNetwork })
+        b.close()
+        await settle()
+        #expect(ArsenalRecords.read("off-\(cli)")?.sending.map(\.text) == ["while offline"])
+        NetworkWatch.shared.pin(true)
+        let (_, again) = try await queueChat(cli, "off-\(cli)")
+        #expect(await until { again.sent == ["while offline"] }, "\(again.sent)")
+        #expect(ArsenalRecords.read("off-\(cli)")?.sending.isEmpty != false)
+    }
+
+    @Test(arguments: clis)
+    func aSendStoppedWhileOfflineIsBackInTheComposer(cli: String) async throws {
+        let rig = Rig()
+        defer { rig.finish() }
+        defer { NetworkWatch.shared.pin(nil) }
+        let (b, backend) = try await queueChat(cli, "stop-\(cli)")
+        NetworkWatch.shared.pin(false)
+        await type(b, "not yet")
+        #expect(await until { b.isWaitingForNetwork })
+        b.stop()
+        #expect(await until { b.draft == "not yet" }, "\(b.draft)")
+        #expect(backend.sent.isEmpty && ArsenalRecords.read("stop-\(cli)")?.sending.isEmpty != false)
     }
 
     @Test(arguments: clis)

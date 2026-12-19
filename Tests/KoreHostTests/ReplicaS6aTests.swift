@@ -264,6 +264,20 @@ struct ReplicaS6aTests {
         #expect(apply(rig, .windowClose, ControlArgs(windowId: windowId, force: true)).ok && apply(rig, .windowReopen, ControlArgs()).windowId == windowId)
     }
 
+    @Test func aPhonesGroupCloseKeepsWhatWouldBeLost() throws {
+        let (rig, _) = try rig()
+        defer { rig.finish() }
+        let a = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
+        let b = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
+        #expect(rig.host.layoutImport(LayoutExport(export: "e", dryRun: false, windows: [LayoutWindow(folder: rig.folder.path, chatIds: [a.id, b.id], editedAt: 1)]), id: "1").ok)
+        let group = try #require(apply(rig, .groupSet, ControlArgs(tabId: LayoutWindow.chatTab(a.id), groupId: "new")).tabId)
+        #expect(apply(rig, .groupSet, ControlArgs(tabId: LayoutWindow.chatTab(b.id), groupId: group)).ok)
+        _ = b.setDraft("half a thought")
+        let phone = rig.host.apply(.control(.groupClose, ControlArgs(force: true, groupId: group)), id: "p1", control: .full, phone: true) { _ in }
+        #expect(phone?.ok == false && phone?.code == .confirmClose && rig.host.chat(a.id) != nil && rig.host.chat(b.id) != nil, "\(String(describing: phone))")
+        #expect(apply(rig, .groupClose, ControlArgs(force: true, groupId: group)).ok && rig.host.chat(a.id) == nil && rig.host.chat(b.id) == nil)
+    }
+
     @Test func theWireCarriesTheLayoutState() throws {
         let state = LayoutState(mode: "active", generation: 3, by: "MacBook", refill: true, forgotten: ["/srv"])
         let snapshot = LinkMessage.snapshot(rev: 1, windows: [], chats: [], extras: LinkExtras(layout: state))

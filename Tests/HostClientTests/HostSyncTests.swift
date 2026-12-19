@@ -59,7 +59,7 @@ struct HostSyncTests {
         let tree = SyncTree(root: mac)
         #expect(!tree.plain("docs/secret.txt"))
         #expect(tree.stat("docs/secret.txt") == nil)
-        #expect(tree.list(at: "docs").isEmpty)
+        #expect(tree.listChecked(at: "docs").files.isEmpty)
         #expect(tree.list().keys.sorted() == ["a.txt"])
         let work = root.appendingPathComponent("work")
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)

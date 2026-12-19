@@ -5,6 +5,17 @@ import Testing
 
 @MainActor
 struct TabStripTests {
+    @Test func aGroupsChipKeepsItsPlaceWhenItFolds() {
+        let id = UUID()
+        let folded = TabStrip(count: 28, width: 800, chips: [TabStrip.Chip(id: id, before: 10, named: 60, folded: true)])
+        let kept = folded.offset(keeping: id, at: 50, from: 300)
+        #expect(kept.map { $0 > 0 && abs(folded.chipMinX(0) - $0 - 50) < 0.001 } == true)
+        #expect(folded.offset(keeping: id, at: 5000, from: 300) == 0)
+        #expect(folded.offset(keeping: id, at: -5000, from: 300) == max(0, folded.content - folded.visible))
+        #expect(folded.offset(keeping: id, at: 50, from: 0) == 0)
+        #expect(folded.offset(keeping: UUID(), at: 50, from: 300) == nil)
+    }
+
     @Test func fewTabsShowTheirNamesAtFullWidth() {
         let strip = TabStrip(count: 3, width: 3 * (Size.tabMaxWidth + Size.tabGap))
         #expect(strip.named && strip.name == 0 && !strip.overflows)

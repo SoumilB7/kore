@@ -111,6 +111,7 @@ class NodeClient(
 
     private val serviceAsksFlow = MutableStateFlow<List<dev.kore.link.trust.ServiceWire.Ask>>(emptyList())
     val serviceAsks: StateFlow<List<dev.kore.link.trust.ServiceWire.Ask>> = serviceAsksFlow.asStateFlow()
+    private val serviceOvers = kotlinx.coroutines.flow.MutableSharedFlow<dev.kore.link.trust.ServiceWire.Over>(extraBufferCapacity = SERVICE_ASKS)
 
     @Volatile var lastSeen: Long? = null
         private set
@@ -448,12 +449,8 @@ class NodeClient(
     fun stop(chatId: String): String = command(Control.stop(chatId))
 
     fun answer(chatId: String, cardId: String, action: String, answers: Map<String, List<String>>? = null): String? {
-        card(chatId, cardId) ?: return null
-        return issue {
-            val card = card(chatId, cardId) ?: return@issue null
-            val digest = card.str("digest") ?: return@issue null
-            Control.answer(chatId, cardId, action, digest, answers).toString()
-        }
+        val digest = card(chatId, cardId)?.str("digest") ?: return null
+        return issue { Control.answer(chatId, cardId, action, digest, answers).toString() }
     }
 
     suspend fun raiseKey(pub: ByteArray): JsonObject {
@@ -723,9 +720,17 @@ class NodeClient(
         val link = session ?: return "offline"
         val sig = signer.sign(ask.signed(me).digest) ?: return "cancelled"
         if (session !== link || serviceAsksFlow.value.none { it.id == ask.id }) return "gone"
-        link.send(dev.kore.link.trust.ServiceWire.answer(ask.id, me, sig).bytes())
+        val over = scope.async(start = CoroutineStart.UNDISPATCHED) { serviceOvers.first { it.id == ask.id } }
+        if (!link.send(dev.kore.link.trust.ServiceWire.answer(ask.id, me, sig).bytes())) {
+            over.cancel()
+            return "offline"
+        }
         serviceAsksFlow.update { asks -> asks.filter { it.id != ask.id } }
-        return null
+        val said = withTimeoutOrNull(SERVICE_ANSWER_MS) { over.await() } ?: run { over.cancel(); return "unanswered" }
+        return when (said.ok) {
+            false -> REFUSED + (said.line ?: "")
+            else -> null
+        }
     }
 
     fun denyService(ask: dev.kore.link.trust.ServiceWire.Ask) {
@@ -772,8 +777,9 @@ class NodeClient(
             "logs.get" -> answerLogs(message)
             dev.kore.link.trust.Rekey.ASK -> takeRekey(message)
             dev.kore.link.trust.ServiceWire.ASK -> takeServiceAsk(message)
-            dev.kore.link.trust.ServiceWire.ANSWER -> dev.kore.link.trust.ServiceWire.over(message)?.let { id ->
-                serviceAsksFlow.update { asks -> asks.filter { it.id != id } }
+            dev.kore.link.trust.ServiceWire.ANSWER -> dev.kore.link.trust.ServiceWire.overOf(message)?.let { over ->
+                serviceAsksFlow.update { asks -> asks.filter { it.id != over.id } }
+                serviceOvers.tryEmit(over)
             }
             dev.kore.link.trust.Rekey.CHANGED -> {
                 val device = message.str("device")?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
@@ -812,6 +818,8 @@ class NodeClient(
         const val RESUME_PROBE_MS = 1_000L
         const val RAISE_KEY_MS = 110_000L
         const val SERVICE_ASKS = 8
+        const val SERVICE_ANSWER_MS = 20_000L
+        const val REFUSED = "refused:"
         const val LEAVE_MS = 2_000L
         const val UPLOAD_CHUNK = 48 * 1024
 

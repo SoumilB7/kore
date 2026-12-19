@@ -5,6 +5,7 @@ import Testing
 @testable import KoreUI
 @testable import src
 
+extension HostOverrideTests {
 @MainActor
 @Suite("fork titles")
 struct ForkTitleTests {
@@ -142,3 +143,6 @@ struct ForkTitleTests {
         #expect(Workspace.forkBase("Slive (fork 12)") == "Slive" && Workspace.forkBase("Slive") == nil)
     }
 }
+}
+
+typealias ForkTitleTests = HostOverrideTests.ForkTitleTests

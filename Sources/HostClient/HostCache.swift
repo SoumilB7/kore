@@ -74,6 +74,15 @@ package final class HostCache: Sendable {
     }
 
     static let sendLifetime: TimeInterval = 24 * 3600
+    static let expiredLine = "Not sent: it waited more than a day for the box."
+    nonisolated(unsafe) static var now: () -> Date = { Date() }
+
+    static func sendOrder(_ a: String, _ b: String) -> Bool {
+        let (x, y) = (serial(a), serial(b))
+        return x == y ? a < b : (x ?? .max) < (y ?? .max)
+    }
+
+    static func serial(_ id: String) -> Int? { Int(id.dropFirst().prefix { $0.isNumber }) }
 
     private var outboxFile: URL { folder.appendingPathComponent("outbox.json") }
 
@@ -181,5 +190,12 @@ package final class HostCache: Sendable {
 
     private func make(_ dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    }
+}
+
+extension ChatCommand {
+    var keptUntilTaken: Bool {
+        if case .send = self { return true }
+        return false
     }
 }

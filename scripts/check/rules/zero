@@ -1,0 +1,11 @@
+#!/bin/zsh
+# what must stay at none: native menus in KoreUI, posted window-server events, Keychain calls,
+# "Click to" in what Kore says, and filesystem-wide finds, headless Chrome or a CLI logout in scripts
+cd $KORE_CHECK_ROOT
+count() { rg -c --no-config "$@" 2>/dev/null | awk -F: '{s += $NF} END {print s + 0}' }
+print "menus:native\t$(count -g "*.swift" "\\bNSMenu\\b" Sources/KoreUI)"
+print "zero:window-server-events\t$(count -g '*.swift' 'CGEvent(Post|[A-Za-z]*\.post)\b' Sources Tests)"
+print "zero:keychain\t$(count -g '*.swift' 'SecItem(Add|CopyMatching|Update|Delete)' Sources)"
+print "zero:click-to\t$(count -g '*.swift' -g '*.kt' '"Click to ' Sources android)"
+print "zero:script-dangers\t$(count -g '!scripts/check/**' -e 'find /( |$)' -e 'find ~' -e '--headless' -e 'claude (auth )?logout' scripts)"
+exit 0

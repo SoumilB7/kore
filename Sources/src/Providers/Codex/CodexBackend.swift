@@ -672,8 +672,7 @@ final class CodexBackend: ChatBackend {
         guard let session else { return false }
         switch typed {
         case .compact:
-            translator.compactRequested = true
-            try await session.compact()
+            try await compactNow(session)
             return true
         case .rename(let name):
             guard !name.isEmpty else {
@@ -776,9 +775,18 @@ final class CodexBackend: ChatBackend {
     package func compact(instructions: String) async throws {
         try await start()
         guard let session else { return }
-        translator.compactRequested = true
-        try await session.compact()
+        try await compactNow(session)
         if !instructions.isEmpty { yield(.notice("Codex compacts without instructions, so yours weren't used")) }
+    }
+
+    private func compactNow(_ session: CodexSession) async throws {
+        translator.compactRequested = true
+        do {
+            try await session.compact()
+        } catch {
+            translator.compactRefused()
+            throw error
+        }
     }
 
     package func setModeCeiling(_ level: Int?) { options.modeCeiling = level }

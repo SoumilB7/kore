@@ -523,7 +523,7 @@ package final class TranscriptStore {
 
     @ObservationIgnored private var answerActions: [String: MessageActions] = [:]
 
-    @ObservationIgnored private var drawScheduled = false
+    @ObservationIgnored private(set) var drawScheduled = false
 
     static let drawInterval: TimeInterval = 1.0 / 30
 
@@ -536,9 +536,9 @@ package final class TranscriptStore {
     var unseen: Bool { (hidden || viewed) && !isOnScreen || windowsCovered }
 
     // Off-screen windows run no SwiftUI updates, so a view's own hidden/covered flags can be stale.
-    @ObservationIgnored private var seenIn: [ObjectIdentifier: SeenWindow] = [:]
+    @ObservationIgnored private(set) var seenIn: [ObjectIdentifier: SeenWindow] = [:]
 
-    private struct SeenWindow {
+    struct SeenWindow {
         weak var window: NSWindow?
         let watch: NSObjectProtocol
     }
@@ -561,7 +561,7 @@ package final class TranscriptStore {
         seenIn[key] = SeenWindow(window: window, watch: watch)
     }
 
-    private var windowsCovered: Bool {
+    var windowsCovered: Bool {
         !seenIn.isEmpty && !seenIn.values.contains { $0.window.map(WindowSight.shows) == true }
     }
 
@@ -1710,7 +1710,7 @@ package final class TranscriptStore {
 
     func drawChange() {
         drawScheduled = false
-        if unseen { refreshSummary() } else { rebuild() }
+        if !unseen { rebuild() } else if coveredFront { drawCovered() } else { refreshSummary() }
     }
 
     private func refreshSummary() {

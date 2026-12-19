@@ -68,6 +68,16 @@ trap "rm -rf '$cache.lock' 2>/dev/null; pkill -P $$ 2>/dev/null" EXIT
 phase sync
 mkdir -p $cache/src $out/ref
 git -C $clone archive $sha | tar x -C $out/ref
+extracted=(${pipestatus[@]})
+want_files=$(git -C $clone ls-tree -r $sha | grep -vc '^160000 ')
+got_files=$(find $out/ref \( -type f -o -type l \) | wc -l | tr -d ' ')
+# A short extract (a full disk) must never become the kept source, stamped as this ref.
+if [[ $extracted != "0 0" ]] || (( got_files != want_files )); then
+  { print "ref $sha"; print "✘ sync-INCOMPLETE: the ref's source extracted $got_files of $want_files files (archive|tar exit $extracted): nothing kept, nothing checked"
+    print "== FAIL: 1 ✘"; print "== done $out" } | tee $out/report.txt
+  rm -rf $out/ref
+  exit 1
+fi
 # What the kept folder last held (every gate writes its ref there), and how many files differ now: the release build's
 # line says how warm it is.
 built_from=$(cat $cache/ref 2>/dev/null); built_from=${built_from:-nothing}
@@ -93,28 +103,29 @@ phase head
   print "base $(git -C $clone rev-parse $base)"
   print "== commits"
   git -C $clone log --format='%h %an <%ae> | %cn <%ce> | %ad | %cd | %s' --date=iso $base..$sha
-  back=$(( $(date +%u) % 7 )); sunday=${KORE_COMMIT_DAY:-$(date -v-${back}d +%Y-%m-%d)}
-  floor=$(git -C $clone log -1 --format=%ct $base); now=$(date +%s)
-  dayend=$(date -j -f '%Y-%m-%d %H:%M:%S' "$sunday 23:59:59" +%s); (( dayend > now )) && now=$dayend
-  nine=$(date -j -f '%Y-%m-%d %H:%M:%S' "$sunday 00:00:00" +%s); (( floor < nine )) && floor=$nine
-  bad=0; prev=$floor
-  for line in ${(f)"$(git -C $clone log --reverse --format='%an %ae %cn %ce %at %ct %ad' --date=format:%Y-%m-%d $base..$sha)"}; do
-    f=(${=line})
-    [[ "$f[1] $f[2] $f[3] $f[4]" == "SoumilB7 107888098+SoumilB7@users.noreply.github.com SoumilB7 107888098+SoumilB7@users.noreply.github.com" ]] || { bad=$((bad+1)); continue }
-    (( f[5] == f[6] && f[6] >= prev && f[6] <= now )) && [[ $f[7] == $sunday ]] || bad=$((bad+1))
-    prev=$f[6]
-  done
-  print "identity-or-date-mismatches $bad"
-  # The words are split so this file's own lines never match them.
-  print "trailers $(git -C $clone log --format=%B $base..$sha | grep -ciE 'co-''authored|signed''-off')"
-  print "agent-traces $(git -C $clone diff $base $sha | grep -E '^\+' | grep -ciE 'anthro''pic|claude'' code|op''us|son''net|hai''ku 5|co-''author|kore-''fe|kore-''ef|kore-''design|kore-''f7|kore-''3d|kore-''95|kore-''bb')"
+  # The owner's commit rules, the same as the hooks' (scripts/commit-rules): identity, dates,
+  # titles, trailers and agent traces, a ✘ per problem.
+  if [[ -x $tools/commit-rules ]]; then
+    (cd $clone && $tools/commit-rules check $base..$sha 2>&1)
+  else
+    print "✘ commit-rules missing: the commits weren't checked"
+  fi
+  print "== waits"
+  (cd $src && [[ -x scripts/check-waits ]] && scripts/check-waits 2>&1 | grep -E '^(✘|waits )' || print "waits: no check in this ref")
+  print "== checks"
+  (cd $src && [[ -x scripts/check/run ]] && scripts/check/run 2>&1 | grep -E '^(✘|checks:)' || print "checks: none in this ref")
   print "== lint"
-  (cd $src && ./scripts/lint-theme.sh 2>&1 | tail -3)
+  # The base's own count is the bar: a change may not add style literals.
+  lint_hits() { (cd $1 && ./scripts/lint-theme.sh 2>&1) | grep -cE '^[^ :]+\.swift:[0-9]+:' }
+  mkdir -p $out/base-src && git -C $clone archive $base Sources scripts/lint-theme.sh | tar x -C $out/base-src
+  ref_lint=$(lint_hits $src); base_lint=$(lint_hits $out/base-src); rm -rf $out/base-src
+  if (( ref_lint > base_lint )); then print "✘ theme-lint $ref_lint (base $base_lint)"; else print "theme-lint $ref_lint (base $base_lint)"; fi
 } > $out/r-head.txt 2>&1
 done_ head
 
 # ---- the radius (before any build: dump-package takes SwiftPM's lock on .build)
-android=0; [[ -x $src/android/scripts/check.sh && -x $HOME/Library/Android/jdk-17/Contents/Home/bin/java && -d $HOME/Library/Android/sdk/platforms ]] && android=1
+android=1; android_tools=0
+[[ -x $src/android/scripts/check.sh && -x $HOME/Library/Android/jdk-17/Contents/Home/bin/java && -d $HOME/Library/Android/sdk/platforms ]] && android_tools=1
 all_tests=(${(f)"$(cd $src/Tests && ls -d *Tests(/) 2>/dev/null)"})
 test_targets=($all_tests)
 story_names=""; all_stories=1
@@ -234,8 +245,10 @@ if (( plan )); then
   exit 0
 fi
 
-# ---- the Android check
-if (( android )); then
+# ---- the Android check: a gate that selected it and can't run it fails
+if (( android && ! android_tools )); then
+  print "== android\n✘ android-NOT-RUN: the gate selected the Android check, but its check script, JDK 17 or SDK is missing" > $out/r-android.txt
+elif (( android )); then
   phase android
   ( { print "== android"; cd $src/android && ./scripts/check.sh 2>&1 | grep -E '^(✔|✘|·|    |android check)' } > $out/r-android.txt 2>&1; print $EPOCHREALTIME > $out/t-android ) &
   android_pid=$!
@@ -298,6 +311,20 @@ if (( ${#test_targets} )); then
         pids+=($!)
       done
       wait
+      # A failing test on the known-flakes list runs once more, alone: it counts as flaky only if
+      # that run passes (scripts/known-flakes.tsv).
+      if [[ -f $tools/known-flakes.tsv ]]; then
+        mkdir -p $out/reruns
+        logs=(); for t in $test_targets; do logs+=("$t=$out/swift-test-$t.log"); done
+        for line in ${(f)"$(python3 -I $tools/gate-tests.py --failing $logs)"}; do
+          t=${line%%$'\t'*} n=${line#*$'\t'}; n=${n%%\(*}
+          awk -F'\t' -v t=$t -v n=$n '$1 == t && $2 == n { found = 1 } END { exit !found }' $tools/known-flakes.tsv || continue
+          b=$bins/$t.xctest/Contents/MacOS/$t
+          DYLD_FRAMEWORK_PATH=$clt/Library/Developer/Frameworks DYLD_LIBRARY_PATH=$clt/Library/Developer/usr/lib \
+            $out/helpers/swiftpm-testing-helper-$t --test-bundle-path $b $b --testing-library swift-testing --filter "/$n\\(" \
+            > $out/reruns/$t.$n.log 2>&1
+        done
+      fi
     else
       # A ref from before its test processes could run side by side: one after another, as swift test does.
       swift test --skip-build --scratch-path .build-test $plugin > $out/swift-test-all.log 2>&1
@@ -406,15 +433,18 @@ if [[ -n $fixtures && -x $rel/kore-storylines ]]; then
   wait $spids
   for f in ${(s:;:)fixtures}; do name=${f%%|*}; cp $out/storylines/s1/$name.dump $out/$name.dump 2>/dev/null; done
   # Every shard's failures, then one total, as one run's report reads; the times kept for next time.
-  python3 -I - $out/storylines $times >> $out/r-stories.txt <<'PY'
+  python3 -I - $out/storylines $times $out/stories-run.txt >> $out/r-stories.txt <<'PY'
 import glob, json, os, sys
-root, times = sys.argv[1], sys.argv[2]
+root, times, wanted = sys.argv[1], sys.argv[2], sys.argv[3]
+want = {l.strip() for l in open(wanted) if l.strip()} if os.path.exists(wanted) else set()
+seen = set()
 passed = failed = skipped = 0
 names = []
 lines, took = [], {}
 for path in sorted(glob.glob(os.path.join(root, "s*", "report.json")), key=lambda p: int(p.split("/s")[-1].split("/")[0])):
     for story in json.load(open(path)).get("stories", []):
         took[story["name"]] = took.get(story["name"], 0) + int(story.get("ms", 0))
+        seen.add(story["name"])
         steps = [s.get("outcome") for s in story.get("steps", [])]
         if any(o == "fail" for o in steps):
             failed += 1
@@ -436,6 +466,11 @@ for name in names:
     print(f"✘ storyline {name}")
 if reports < shards:
     print(f"✘ storylines-INCOMPLETE: {reports} of {shards} shards reported")
+if not want:
+    print("✘ storylines-NONE: no gate storyline was selected (an empty --list?)")
+missing = sorted(want - seen)
+if missing:
+    print(f"✘ storylines-MISSING: {len(missing)} of {len(want)} never reported: {', '.join(missing[:20])}")
 old = {}
 if os.path.exists(times):
     for line in open(times):
@@ -447,6 +482,22 @@ with open(times, "w") as f:
     for k in sorted(old):
         f.write(f"{k}\t{old[k]}\n")
 PY
+  # A failed storyline on the known-flakes list (target "storyline") runs once more, alone, in a
+  # host of its own: it counts as flaky only if that run passes.
+  if [[ -f $tools/known-flakes.tsv ]]; then
+    for name in ${(f)"$(sed -n 's/^✘ storyline //p' $out/r-stories.txt)"}; do
+      why=$(awk -F'\t' -v n=$name '$1 == "storyline" && $2 == n { print $3 }' $tools/known-flakes.tsv)
+      [[ -n $why ]] || continue
+      bin=$rel/kore-storylines-rerun; ln -sf kore-storylines $bin
+      rout=$out/storylines/rerun-$name; mkdir -p $rout
+      (cd $src && defaults delete ${bin:t} >/dev/null 2>&1; KORE_STORY_WAIT_SCALE=3 $bin --tag gate --name $name --cassettes $src/Tests/Fixtures/cassettes --out $rout > $rout/stdout.log 2>&1; defaults delete ${bin:t} >/dev/null 2>&1)
+      if python3 -I $tools/gate-stories.py rerun-passed $rout/report.json $out/storylines $name 2>/dev/null; then
+        sed -i '' "s/^✘ storyline $name\$/flaky storyline $name: failed, passed on its rerun alone ($why)/" $out/r-stories.txt
+      else
+        sed -i '' "s/^✘ storyline $name\$/✘ storyline $name [known flaky: failed on its rerun too]/" $out/r-stories.txt
+      fi
+    done
+  fi
   for f in ${(s:;:)fixtures}; do
     name=${f%%|*}
     print "$name $(wc -l < $out/$name.dump 2>/dev/null | tr -d ' ') rows, sha $(cut -d'|' -f1-4 $out/$name.dump 2>/dev/null | shasum | cut -c1-12)" >> $out/r-stories.txt
@@ -465,9 +516,10 @@ if [[ -n ${tests_pid:-} ]]; then
       print "✘ swift-test-build failed (exit $(<$out/tests-build-failed)): no tests ran"
       sed 's/^/    /' $out/swift-test.log
     else
-      grep -E 'Test run with|failed|error:' $out/swift-test.log | tail -20
-      summaries=$(grep -c 'Test run with' $out/swift-test.log)
-      (( summaries < ${#test_targets} )) && print "✘ swift-test-INCOMPLETE: $summaries of ${#test_targets} test targets reported"
+      grep -E '(^|: )error:' $out/swift-test-build.log | head -20
+      logs=(); for t in $test_targets; do logs+=("$t=$out/swift-test-$t.log"); done
+      flaky=(); [[ -f $tools/known-flakes.tsv ]] && flaky=(--flakes $tools/known-flakes.tsv --reruns $out/reruns)
+      python3 -I $tools/gate-tests.py $flaky $logs || print "✘ gate-tests: the test logs couldn't be read (exit $?)"
     fi
   } > $out/r-tests.txt 2>&1
 fi
@@ -475,6 +527,7 @@ fi
 (( ${#held} )) && rm -rf $held
 
 r=$out/report.txt
+: > $r
 {
   cat $out/r-head.txt
   print "parallel: $parallel"
@@ -493,6 +546,14 @@ r=$out/report.txt
   [[ -f $out/shards.txt ]] && print "storyline shards $(wc -l < $out/shards.txt | tr -d ' '), stories $(wc -l < $out/stories-run.txt | tr -d ' ')"
   total=$(( EPOCHREALTIME - start )); queued=$(( ended[wait-slots] - began[wait-slots] + ended[wait-cache] - began[wait-cache] ))
   printf "total       %6.1f s: %.1f s queued (kept build folder, build slots), %.1f s the gate's own\n" $total $queued $(( total - queued ))
-  print "== done $out"
-} > $r 2>&1
+} >> $r 2>&1
+{
+  [[ -n $fixtures ]] || print "✘ storylines-SKIPPED: KORE_VERIFY_FIXTURES isn't set"
+  if [[ -f $out/r-android.txt ]] && ! grep -qE '^android check: .*passed|android-NOT-RUN' $out/r-android.txt; then
+    print "✘ android-INCOMPLETE: the check ended without its passed line"
+  fi
+} >> $r
+crosses=$(grep -c '✘' $r)
+{ (( crosses )) && print "== FAIL: $crosses ✘" || print "== PASS"; print "== done $out" } >> $r
 cat $r
+(( crosses == 0 ))

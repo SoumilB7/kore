@@ -29,10 +29,44 @@ final class MessageRailTracksReader: ChatStoryline {
                 guard let transcript = story.app.chat?.storyTranscript, let current = transcript.railCurrent else { return false }
                 return abs(current - transcript.railMarks.count / 2) <= 1
             },
+            JumpThenScroll(),
             Scrolls(up: true), MessageRailMaps.reads("scrolled to the top"),
             Scrolls(up: false), MessageRailMaps.reads("scrolled back to the end", end: true),
             Streams(away: 120),
         ]
+    }
+
+    private struct JumpThenScroll: Step {
+        var label: String { "Click a mark and scroll up as it lands: the view stays where the reader put it" }
+        var timeout: Duration? { .seconds(10) }
+
+        func run(_ story: StoryContext) async throws {
+            let transcript = try story.activeChat().storyTranscript
+            guard let scroll = transcript.scrollView else { throw StoryFailure.modelMissing("the transcript's scroll view") }
+            let y = { scroll.contentView.bounds.minY }
+            let before = y()
+            let marks = transcript.railMarks
+            let current = transcript.railCurrent ?? marks.count - 1
+            let inside = marks.indices.dropFirst().dropLast().filter { marks[$0] == "built" && abs($0 - current) >= 6 }
+            guard let target = inside.min(by: { abs($0 - (current - 8)) < abs($1 - (current - 8)) }) else {
+                throw StoryFailure.modelMissing("a built mark mid-chat, six messages away: \(marks)")
+            }
+            transcript.railJump(target)
+            let asked = Date()
+            while abs(y() - before) < 1, Date() < asked + 2 { try await Task.sleep(for: .milliseconds(4)) }
+            let landed = y()
+            guard abs(landed - before) >= 1 else { throw StoryFailure.expectation("the jump moved the view: \(MessageRailMaps.describe(story))") }
+            transcript.readerScrolled()
+            transcript.scrollContent(by: -900)
+            let put = y()
+            guard abs(landed - put) > 100 else { throw StoryFailure.modelMissing("room above the mark for the reader's scroll: \(MessageRailMaps.describe(story))") }
+            try await Task.sleep(for: .milliseconds(1200))
+            try await story.idle()
+            guard abs(y() - put) < 40 else {
+                throw StoryFailure.expectation(
+                    "the view left where the reader put it: jump landed at \(Int(landed)), reader put it at \(Int(put)), now \(Int(y())): \(MessageRailMaps.describe(story))")
+            }
+        }
     }
 
     private struct Scrolls: Step {

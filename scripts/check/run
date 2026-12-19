@@ -1,0 +1,40 @@
+#!/bin/zsh
+# usage: scripts/check/run [--tighten | --init] [rule ...]
+# Every rule in scripts/check/rules prints "<key>\t<count>" lines; a count may only go down from
+# scripts/check/baseline (a key not there starts at 0). A rise is a ✘ and exit 1. --tighten
+# writes the counts that fell; --init writes them all (to start a rule).
+cd "${0:A:h}/../.." || exit 2
+mode=check; [[ ${1:-} == --tighten || ${1:-} == --init ]] && { mode=${1#--}; shift }
+rules=(${@:-${(f)"$(ls scripts/check/rules)"}})
+baseline=scripts/check/baseline
+typeset -A was now
+[[ -f $baseline ]] && for line in ${(f)"$(grep -v '^#' $baseline)"}; do was[${line%%$'\t'*}]=${line##*$'\t'}; done
+export KORE_CHECK_ROOT=$PWD
+zmodload zsh/datetime; start=$EPOCHREALTIME
+bad=0
+tmp=$(mktemp -d); trap 'rm -rf $tmp' EXIT
+for rule in $rules; do ( scripts/check/rules/$rule > $tmp/$rule 2>&1; print $? > $tmp/$rule.rc ) & done
+wait
+for rule in $rules; do
+  out=$(<$tmp/$rule)
+  (( $(<$tmp/$rule.rc) == 0 )) || { print "✘ $rule: the rule itself failed: ${out%%$'\n'*}"; bad=1; continue }
+  for line in ${(f)out}; do
+    [[ $line == *$'\t'* ]] || { print -r -- "$line"; continue }
+    key=${line%%$'\t'*} n=${line##*$'\t'}
+    now[$key]=$n
+    if [[ $mode == check ]] && (( n > ${was[$key]:-0} )); then
+      print "✘ $key: $n (was ${was[$key]:-0})"
+      KORE_CHECK_SHOW=${key#*:} scripts/check/rules/$rule 2>/dev/null | grep -v $'\t' | head -5 | sed 's/^/    /'
+      bad=1
+    fi
+  done
+done
+if [[ $mode != check ]]; then
+  [[ $mode == tighten || -n $@ ]] && for key in ${(k)was}; do [[ -n ${now[$key]:-} ]] || now[$key]=${was[$key]}; done
+  for key in ${(k)now}; do [[ $mode == tighten && -n ${was[$key]:-} ]] && (( now[$key] > was[$key] )) && now[$key]=${was[$key]}; done
+  { print "# scripts/check/run: per-rule counts that may only go down (--tighten after they fall)"
+    for key in ${(ok)now}; do print -r -- "$key	${now[$key]}"; done } > $baseline
+  print "baseline: ${#now} counts written"
+fi
+printf "checks: %d rules, %s, %.1f s\n" ${#rules} "$( (( bad )) && print "a count rose" || print "none rose" )" $(( EPOCHREALTIME - start ))
+exit $bad

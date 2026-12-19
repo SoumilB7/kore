@@ -39,6 +39,21 @@ class DraftPicturesTest {
         assertEquals(emptyList<Pic>(), gone.add)
     }
 
+    @Test fun twoPicturesFromTheDeviceAreNotSaidBackShortWhileTheSecondStillLoads() {
+        d.remote(emptyList(), emptyList())
+        val change = d.remote(listOf(pic(1), pic(2)), emptyList())!!
+        assertEquals(listOf(pic(1), pic(2)), change.add)
+        assertNull(d.toSay(listOf(Mine(pic(1), DraftPictures.REF + pic(1).sha))))
+        d.landed(pic(1).sha)
+        assertNull(d.toSay(listOf(Mine(pic(1), DraftPictures.REF + pic(1).sha))))
+        assertNull(d.remote(listOf(pic(1), pic(2)), listOf(pic(1))))
+        assertEquals(true, d.wanted(pic(2).sha))
+        d.landed(pic(2).sha)
+        val both = listOf(Mine(pic(1), DraftPictures.REF + pic(1).sha), Mine(pic(2), DraftPictures.REF + pic(2).sha))
+        assertNull(d.toSay(both))
+        assertEquals(listOf(pic(2) to null), d.toSay(both.drop(1)))
+    }
+
     @Test fun aRemovalHereIsSaidAsTheWholeListWithoutBytes() {
         d.remote(listOf(pic(1), pic(2)), listOf(pic(1), pic(2)))
         val say = d.toSay(listOf(Mine(pic(2), "blob-2")))!!

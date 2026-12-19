@@ -137,7 +137,7 @@ extension AgentChannelTests.SendWakeTests {
     }
 
     @Test(arguments: ["claude", "codex"])
-    func theOwnersMessageWhileHeldEndsIt(other: String) async throws {
+    func theOwnersMessageWhileHeldKeepsIt(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")
         defer { done(rig) }
         let grace = Grace()
@@ -147,12 +147,12 @@ extension AgentChannelTests.SendWakeTests {
         await quiet()
         b.draft = "actually, wait"
         b.send()
-        #expect(!b.arsenalReportHeld && b.arsenalReportTo == nil)
+        #expect(b.arsenalReportTo != nil)
         cliB.sink.yield(.commandEnded(id: "c1", .completed, at: .now))
         await quiet()
         grace.run()
         turn(cliB, "t2")
-        await quiet()
-        #expect(reports().isEmpty, "\(reports())")
+        #expect(await settles { !reports().isEmpty }, "\(reports())")
+        #expect(reports().contains { $0.contains(Chat.ownerJoinedLine) }, "\(reports())")
     }
 }

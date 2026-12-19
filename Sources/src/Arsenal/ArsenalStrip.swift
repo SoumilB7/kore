@@ -59,7 +59,7 @@ package struct ArsenalStrip: Equatable, Sendable {
 
     package func members(of group: String) -> [String] { tabs.filter { member[$0] == group } }
 
-    package func groupName(_ group: Group) -> String { group.name.isEmpty ? "@" + (members(of: group.id).first.map(name) ?? "") : group.name }
+    func groupName(_ group: Group) -> String { group.name.isEmpty ? "@" + (members(of: group.id).first.map(name) ?? "") : group.name }
 
     package func tab(_ ref: String) -> String? {
         let ref = ref.trimmingCharacters(in: .whitespaces).lowercased()
@@ -332,7 +332,7 @@ package struct ArsenalStrip: Equatable, Sendable {
         return nil
     }
 
-    package func orderLine(_ window: String) -> String {
+    func orderLine(_ window: String) -> String {
         var parts: [String] = []
         var index = 0
         let mark = { (tab: String) in (tab == self.front ? "*" : "") + self.name(tab) }

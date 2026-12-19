@@ -88,11 +88,30 @@ package struct UpdateState: Codable, Equatable, Sendable {
 }
 
 extension HostUpdate {
-    package static func chats(_ paths: HostPaths) -> (working: Int, open: Int)? {
+    package static func chats(_ paths: HostPaths) -> (working: Int, open: Int, terminals: Int)? {
         guard HostLock.held(paths.lock) else { return nil }
-        let said = (try? String(contentsOf: paths.chatsState, encoding: .utf8))?.split(separator: " ").compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        guard let said, said.count == 2 else { return (0, 0) }
-        return (said[0], said[1])
+        let words = (try? String(contentsOf: paths.chatsState, encoding: .utf8))?.split(separator: " ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let words, words.count >= 2, let working = Int(words[0]), let open = Int(words[1]) else { return (0, 0, 0) }
+        return (working, open, words.count > 4 ? Int(words[4]) ?? 0 : 0)
+    }
+
+    static func busyLine(working: Int, terminals: Int) -> String? {
+        var parts: [String] = []
+        if working > 0 { parts.append(working == 1 ? "1 chat is working" : "\(working) chats are working") }
+        if terminals > 0 { parts.append(terminals == 1 ? "1 terminal is running a command" : "\(terminals) terminals are running commands") }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    static func busyShort(working: Int, terminals: Int) -> String {
+        [working > 0 ? (working == 1 ? "1 chat working" : "\(working) chats working") : nil,
+         terminals > 0 ? (terminals == 1 ? "1 terminal busy" : "\(terminals) terminals busy") : nil].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    static func running(_ paths: HostPaths) -> String? {
+        guard HostLock.held(paths.lock), let said = try? String(contentsOf: paths.chatsState, encoding: .utf8),
+              let pid = try? String(contentsOf: paths.pid, encoding: .utf8) else { return nil }
+        let words = said.split(separator: " ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return words.count >= 4 && words[3] == pid.trimmingCharacters(in: .whitespacesAndNewlines) ? words[2] : nil
     }
 
     func fetchManifest(into folder: URL, from base: String) throws {
@@ -118,13 +137,14 @@ package struct UpdateFlow {
     package var tty: Bool
     package var say: (String) -> Void
     package var now: () -> Date = Date.init
-    package var chats: () -> (working: Int, open: Int)?
+    package var chats: () -> (working: Int, open: Int, terminals: Int)?
     package var restart: () -> (running: Bool, line: String)
+    var running: () -> String?
     package var signer = "SoumilB7 release key"
 
     package init(
         updater: HostUpdate, paths: HostPaths, base: String, scratch: URL, tty: Bool, say: @escaping (String) -> Void,
-        chats: @escaping () -> (working: Int, open: Int)?, restart: @escaping () -> (running: Bool, line: String)
+        chats: @escaping () -> (working: Int, open: Int, terminals: Int)?, restart: @escaping () -> (running: Bool, line: String)
     ) {
         self.updater = updater
         self.paths = paths
@@ -134,6 +154,7 @@ package struct UpdateFlow {
         self.say = say
         self.chats = chats
         self.restart = restart
+        self.running = { HostUpdate.running(paths) }
     }
 
     var source: String {
@@ -150,6 +171,12 @@ package struct UpdateFlow {
     }
 
     private func chatsWord(_ n: Int) -> String { n == 1 ? "1 chat" : "\(n) chats" }
+
+    private func busy(now: Bool) -> Int32? {
+        guard let said = chats(), let words = HostUpdate.busyLine(working: said.working, terminals: said.terminals) else { return nil }
+        line("\(words) · run again when they finish\(now ? ", or --now" : "")", "error", HostUpdate.busyShort(working: said.working, terminals: said.terminals))
+        return 1
+    }
 
     private func offline(_ error: Error, hint: Bool) -> Int32 {
         let why: String
@@ -219,10 +246,7 @@ package struct UpdateFlow {
 
     package func update(file given: URL? = nil, now anyway: Bool = false, force: Bool = false, by: String? = nil) -> Int32 {
         let current = updater.current
-        if !anyway, let working = chats()?.working, working > 0 {
-            line("\(chatsWord(working)) \(working == 1 ? "is" : "are") working · run again when they finish, or --now", "error", "\(chatsWord(working)) working")
-            return 1
-        }
+        if !anyway, let refused = busy(now: true) { return refused }
 
         let sumsAt: URL
         if let given {
@@ -239,6 +263,10 @@ package struct UpdateFlow {
         let folder = sumsAt.deletingLastPathComponent()
         if !force {
             if latest == current {
+                if let running = running(), ReleaseManifest.newer(current, than: running) {
+                    line("kore-host \(running) is still running, \(current) is installed · restarting", "update", "restart \(running) → \(current)")
+                    return restartNow(current)
+                }
                 line("kore-host \(current) is the latest", "update", "latest (\(current))")
                 if !FileManager.default.isExecutableFile(atPath: updater.tailnetTarget.path),
                    let said = updater.placeTailnet(manifest, folder: folder, base: given == nil ? base : nil, pin: paths.tailnetPin) {
@@ -269,13 +297,10 @@ package struct UpdateFlow {
         switch chats() {
         case nil:
             step("kore-host isn't running, safe to swap", "chats", "none (not running)")
-        case let (working, open)? where working > 0:
-            guard anyway else {
-                line("\(chatsWord(working)) \(working == 1 ? "is" : "are") working · run again when they finish, or --now", "error", "\(chatsWord(working)) working")
-                return 1
-            }
+        case let (working, open, terminals)? where working > 0 || terminals > 0:
+            if !anyway, let refused = busy(now: true) { return refused }
             step("--now: \(chatsWord(working)) of \(open) stop mid-turn", "chats", "\(working) working, --now")
-        case let (_, open)?:
+        case let (_, open, _)?:
             step(open == 0 ? "no chats open, safe to restart" : "\(chatsWord(open)) idle, safe to restart", "chats", "\(open) idle")
         }
 
@@ -293,21 +318,23 @@ package struct UpdateFlow {
         state.save(paths)
         if let by { HostJournal.note("updated", ["from": current, "to": latest, "by": by]) }
         step("swapped, restarting… phones and Macs reconnect by themselves", "swapped", latest)
+        return restartNow(latest)
+    }
+
+    private func restartNow(_ version: String) -> Int32 {
         let restarted = restart()
         if restarted.running {
-            line("kore-host \(latest) is running", "running", latest)
+            line("kore-host \(version) is running", "running", version)
             return 0
         }
+        if restarted.line.hasPrefix("restart it:") { return refuse(restarted.line) }
         line(restarted.line, "restart", restarted.line)
         return 0
     }
 
     package func updateUnsigned(file: URL, want: String, sha256: String, commit: String?, by: String, device: String? = nil, downgrade: Bool) -> Int32 {
         let current = updater.current
-        if let working = chats()?.working, working > 0 {
-            line("\(chatsWord(working)) \(working == 1 ? "is" : "are") working · run again when they finish", "error", "\(chatsWord(working)) working")
-            return 1
-        }
+        if let refused = busy(now: false) { return refused }
         line("kore-host \(current) → \(want), \(by)'s own build", "update", "\(current) → \(want) (unsigned, from \(by))")
         do {
             _ = try updater.applyUnsigned(file, want: want, sha256: sha256, downgrade: downgrade)
@@ -328,13 +355,7 @@ package struct UpdateFlow {
             "from": current, "to": want, "by": by, "device": device, "commit": commit, "sha256": sha256, "unsigned": "1", "kept": updater.previous.lastPathComponent,
         ])
         step("swapped (\(current) kept as \(updater.previous.lastPathComponent)), restarting… phones and Macs reconnect by themselves", "swapped", want)
-        let restarted = restart()
-        if restarted.running {
-            line("kore-host \(want) is running", "running", want)
-            return 0
-        }
-        line(restarted.line, "restart", restarted.line)
-        return 0
+        return restartNow(want)
     }
 
     private func size(_ file: URL) -> String {

@@ -1,5 +1,8 @@
+import AppKit
+import CoreGraphics
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 
 @testable import KoreUI
 @testable import src
@@ -29,6 +32,50 @@ struct NotebookOutputKitTests {
     ])
     func carriageReturnsRedrawTheLine(_ raw: String, _ shown: String) {
         #expect(NotebookTerminal.settled(raw) == shown)
+    }
+
+    @Test func anOutputWithOnlyJSONVegaLiteOrPDFStillShowsSomething() throws {
+        let json = MimeBundle(["application/json": .object(["a": .int(1)])])
+        guard case .text(let shown) = NotebookRich.pick(json) else { Issue.record("JSON showed nothing"); return }
+        #expect(shown.contains("\"a\"") && shown.contains("1"))
+        let vega = MimeBundle(["application/vnd.vegalite.v5+json": .object(["mark": .string("bar")])])
+        guard case .text(let spec) = NotebookRich.pick(vega) else { Issue.record("Vega-Lite showed nothing"); return }
+        #expect(spec.contains("\"mark\"") && spec.contains("\"bar\""))
+        let page = try #require(Self.pdf())
+        #expect(NotebookRich.pick(MimeBundle(["application/pdf": .string(page.base64EncodedString())])) == .image(page))
+        #expect(NotebookPicture.decode(page, side: 64) != nil)
+        #expect(NotebookRich.pick(MimeBundle(["application/x-odd": .string("?")])) == .text(NotebookRich.noRenderer + "application/x-odd"))
+        #expect(NotebookRich.pick(MimeBundle(["text/plain": .string("plain"), "application/json": .object([:])])) == .text("plain"))
+        #expect(NotebookRich.pick(MimeBundle([:])) == .nothing)
+    }
+
+    @Test func aPictureOutputIsSavedAndCopiedAsItsOwnType() throws {
+        let page = try #require(Self.pdf())
+        #expect(NotebookScratch.type(page) == .pdf && NotebookScratch.ext(page) == "pdf")
+        let png = try #require(Self.bitmap(.png))
+        #expect(NotebookScratch.type(png) == .png && NotebookScratch.ext(png) == "png")
+        let jpeg = try #require(Self.bitmap(.jpeg))
+        #expect(NotebookScratch.type(jpeg) == .jpeg && NotebookScratch.ext(jpeg) == "jpeg")
+        #expect(NotebookScratch.type(Data("not a picture".utf8)) == nil)
+    }
+
+    static func bitmap(_ type: NSBitmapImageRep.FileType) -> Data? {
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        return rep?.representation(using: type, properties: [:])
+    }
+
+    static func pdf() -> Data? {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 72, height: 72)
+        guard let consumer = CGDataConsumer(data: data as CFMutableData), let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return nil }
+        context.beginPDFPage(nil)
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(box)
+        context.endPDFPage()
+        context.closePDF()
+        return data as Data
     }
 
     @Test func aLongOutputShowsItsFirstLinesAndTheCount() {

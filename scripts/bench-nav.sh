@@ -127,7 +127,8 @@ restore() {  # restore <fixture> → sets project, resume, codex_home, model
     local date=${${file#rollout-}[1,10]}
     mkdir -p "$codex_home/sessions/${date//-//}"
     cp "$home/fixtures/$name/$file" "$codex_home/sessions/${date//-//}/"
-    ln -s "$HOME/.codex/auth.json" "$codex_home/auth.json"
+    # Its own placeholder login, never the owner's: a refresh would rotate his token away.
+    print -r -- '{"OPENAI_API_KEY":"kore-bench-fixture"}' > "$codex_home/auth.json"
     [[ -f "$HOME/.codex/config.toml" ]] && cp "$HOME/.codex/config.toml" "$codex_home/"
     resume="codex:$session"
   fi

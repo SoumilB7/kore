@@ -141,6 +141,38 @@ struct BoxEditTests {
         #expect(!document.isDirty)
     }
 
+    @Test func closingDuringASaveStillSendsTheNewestTextAndSaveNeverOverwritesAConflict() async throws {
+        let box = Self.fake()
+        let document = FileDocument(box: "/w/a.txt", source: box, standIn: URL(fileURLWithPath: "/fakebox/w/a.txt"))
+        document.load()
+        try await until { document.loaded }
+        let (opened, open) = AsyncStream<Void>.makeStream()
+        box.writeGate = Task { for await _ in opened { return } }
+        document.storage.replaceCharacters(in: NSRange(location: 0, length: 2), with: "first")
+        document.edited()
+        #expect(document.save())
+        document.storage.replaceCharacters(in: NSRange(location: 0, length: 5), with: "newest")
+        document.edited()
+        #expect(document.save())
+        document.closeAutoSave()
+        open.finish()
+        try await until { box.files["/w/a.txt"]?.text == "newest\n" }
+        #expect(!document.isDirty)
+
+        box.writeGate = nil
+        box.files["/w/a.txt"] = BoxFileRead(path: "/w/a.txt", kind: .text, size: 6, text: "theirs", image: nil, truncated: false, stamp: FileStamp(size: 6, mtime: 99))
+        document.resumeAutoSave()
+        document.reloadFromBox()
+        try await until { document.storage.string == "theirs" }
+        box.files["/w/a.txt"] = BoxFileRead(path: "/w/a.txt", kind: .text, size: 5, text: "agent", image: nil, truncated: false, stamp: FileStamp(size: 5, mtime: 120))
+        document.storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "mine ")
+        document.edited()
+        document.save()
+        try await until { document.notice == .changed }
+        #expect(!document.save())
+        #expect(box.files["/w/a.txt"]?.text == "agent" && document.notice == .changed && document.isDirty)
+    }
+
     @Test func changesShowAtOnceAndGoBackWhenTheBoxRefuses() async throws {
         let box = Self.fake()
         let store = BoxExplorerStore(root: "/w", source: box)

@@ -257,13 +257,16 @@ public actor CodexSession {
     }
 
     public func backgroundTerminals(of thread: String? = nil) async throws -> [JSONValue] {
-        try await server.request("thread/backgroundTerminals/list", ["threadId": .string(thread ?? threadId)])["data"]?.array ?? []
+        let result = try await server.request("thread/backgroundTerminals/list", ["threadId": .string(thread ?? threadId)])
+        guard let list = result["data"]?.array else { throw CodexAppServer.Failure.rpc(code: 0, message: "Codex sent no terminal list.") }
+        return list
     }
 
     public func terminate(process: String, in thread: String? = nil) async throws -> Bool {
         let result = try await server.request(
             "thread/backgroundTerminals/terminate", ["threadId": .string(thread ?? threadId), "processId": .string(process)])
-        return result["terminated"]?.bool ?? false
+        guard let terminated = result["terminated"]?.bool else { throw CodexAppServer.Failure.rpc(code: 0, message: "Codex didn't say whether it stopped.") }
+        return terminated
     }
 
     public func setPermissions(_ permissions: Permissions) {
@@ -507,6 +510,9 @@ public actor CodexSession {
                     ])
                     result = try replies[0].get()
                     page = (try? replies[1].get()).map(Self.page)
+                    if page?.turns.isEmpty ?? true {
+                        page = (try? await server.request("thread/turns/list", Self.turnsParams(resume, nil, limit, .full))).map(Self.page)
+                    }
                 } else {
                     result = try await server.request("thread/resume", options.thread(params))
                 }

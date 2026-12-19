@@ -87,7 +87,7 @@ extension Workspace {
 
     package func arsenalNewChat(provider id: String, model: String?, mode: String?, under caller: Chat, quiet: Bool = false) -> Result<Chat, ArsenalRefusal> {
         let rank = caller.arsenalRank
-        let cap = { (mode: String) in Chat.noFreer(mode, unreviewed: false, than: rank.id, unreviewed: rank.unreviewed) }
+        let cap = { (mode: String) in Chat.mayGive(mode, under: rank.id, unreviewed: rank.unreviewed) }
         guard let provider = Registry.provider(id) else { return .failure(.init("Kore runs claude or codex.")) }
         let boxCap = { (mode: String) in self.box == nil || LinkPolicy.cappedMode(mode, provider: provider.id) == mode }
         let modes = provider.modes.filter { $0.listed || $0.id == CodexModes.readOnly }
@@ -177,15 +177,15 @@ extension Workspace {
             return .failure(.init(found.isEmpty ? "No past chat in \(folder.lastPathComponent) has that id." : "Several past chats match that id: \(named). Name one by its id."))
         }
         if paired != nil, boxRowPlace(summary.id) != nil { return .failure(.init("That chat is on the box: open it from History.")) }
-        if box == nil, let tab = tabs.first(where: { $0.chat?.sessionId == summary.id && $0.agent == nil }), let chat = tab.chat {
-            if !quiet { select(tab) }
-            return .success((chat, false))
+        if box == nil, let found = shown(summary.id, provider: Registry.provider(for: summary.agent).id) {
+            if !quiet { show(found) }
+            return .success((found.chat, false))
         }
         let provider = Registry.provider(for: summary.agent)
         let rank = caller?.arsenalRank
         func cap(_ mode: String) -> Bool {
             guard let rank else { return true }
-            return Chat.noFreer(mode, unreviewed: false, than: rank.id, unreviewed: rank.unreviewed)
+            return Chat.mayGive(mode, under: rank.id, unreviewed: rank.unreviewed)
         }
         let capped = provider.modes.filter { $0.listed || $0.id == CodexModes.readOnly }.filter { cap($0.id) }
         guard !capped.isEmpty else {

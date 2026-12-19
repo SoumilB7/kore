@@ -51,7 +51,7 @@ struct ChatView: View {
 
     static func replicaAction(_ chat: Chat, in workspace: Workspace) -> (title: String, run: () -> Void)? {
         if let back = sendBack(chat, in: workspace) { return ("Send back", back) }
-        guard (chat.services as? BoxChatServices)?.mirror == true else { return nil }
+        guard let services = chat.services as? BoxChatServices, services.mirror, !services.away else { return nil }
         return ("Continue here", { ChatMirrorTabs.continueHere(chat, in: workspace) })
     }
 
@@ -328,13 +328,15 @@ struct ChatView: View {
         if let id = editor.pendingID {
             if !editor.strokes.isEmpty {
                 let made = editor.render()
-                Task { if let url = await made.value { chat.replaceAttachment(id, with: url) } }
+                PendingRenders.add(chat) {
+                    if let url = await made.value { chat.replaceAttachment(id, with: url) } else { chat.removeAttachment(id) }
+                }
             }
         } else if editor.strokes.isEmpty, let url = editor.url {
             chat.attach([url])
         } else {
             let made = editor.render()
-            Task { if let url = await made.value { chat.attach([url]) } }
+            PendingRenders.add(chat) { if let url = await made.value { chat.attach([url]) } }
         }
         closeViewer()
     }
@@ -560,5 +562,32 @@ extension TranscriptActions {
         actions.cancelContinue = { chat.cancelContinue() }
         actions.continueTurn = { chat.continueTurn() }
         return actions
+    }
+}
+
+@MainActor
+enum PendingRenders {
+    private static var running: [ObjectIdentifier: Task<Void, Never>] = [:]
+
+    static func add(_ chat: Chat, _ work: @escaping @MainActor () async -> Void) {
+        let key = ObjectIdentifier(chat)
+        let before = running[key]
+        let task = Task { @MainActor in
+            await before?.value
+            await work()
+        }
+        running[key] = task
+        Task { @MainActor in
+            await task.value
+            if running[key] == task { running[key] = nil }
+        }
+    }
+
+    static func after(_ chat: Chat, _ go: @escaping @MainActor () -> Void) {
+        guard let task = running[ObjectIdentifier(chat)] else { return go() }
+        Task { @MainActor in
+            await task.value
+            go()
+        }
     }
 }

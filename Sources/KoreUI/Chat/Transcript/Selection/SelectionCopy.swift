@@ -103,8 +103,8 @@ enum SelectionCopy {
 
     static func markdownText(_ source: Substring, _ clip: Clip, settled: Bool = true) -> String {
         let clip = Clip(lo: clip.lo, hi: clip.hi)
-        if clip.whole { return MarkdownLinks.unlinked(source.trimmingCharacters(in: .whitespacesAndNewlines)) }
         var blocks = MarkdownParser.parse(source, base: 0, zoom: Zoom.shared.scale)
+        if clip.whole { return linkedTables(source, blocks).trimmingCharacters(in: .whitespacesAndNewlines) }
         if !settled, blocks.last?.isOpen == true { blocks.removeLast() }
         if let lo = clip.lo, let hi = clip.hi, lo.path == hi.path {
             return shown(blocks, lo.path[...]).map { Clip.slice($0, lo.offset, hi.offset) } ?? ""
@@ -117,12 +117,44 @@ enum SelectionCopy {
                 let from = utf8.index(utf8.startIndex, offsetBy: block.id)
                 let to = i + 1 < blocks.count ? utf8.index(utf8.startIndex, offsetBy: blocks[i + 1].id) : utf8.endIndex
                 let text = String(source[from..<to]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if case .code = block.kind { out.append(text) } else { out.append(MarkdownLinks.unlinked(text)) }
+                switch block.kind {
+                case .code, .table: out.append(text)
+                default: out.append(MarkdownLinks.unlinked(text))
+                }
             } else if let part = clip.block(block, [i]) {
                 out.append(part)
             }
         }
         return out.joined(separator: "\n\n")
+    }
+
+    private static func linkedTables(_ source: Substring, _ blocks: [MarkdownBlock]) -> String {
+        guard blocks.contains(where: { if case .table = $0.kind { true } else { false } }) else { return MarkdownLinks.unlinked(String(source)) }
+        let utf8 = source.utf8
+        var out = "", from = utf8.startIndex
+        for (i, block) in blocks.enumerated() {
+            guard case .table = block.kind else { continue }
+            let start = utf8.index(utf8.startIndex, offsetBy: block.id)
+            let end = i + 1 < blocks.count ? utf8.index(utf8.startIndex, offsetBy: blocks[i + 1].id) : utf8.endIndex
+            out += MarkdownLinks.unlinked(String(source[from..<start])) + source[start..<end]
+            from = end
+        }
+        return out + MarkdownLinks.unlinked(String(source[from...]))
+    }
+
+    static func tableHTML(_ source: Substring, _ clip: Clip, settled: Bool = true) -> String? {
+        guard let lo = clip.lo, let hi = clip.hi, lo.path != hi.path else { return nil }
+        var blocks = MarkdownParser.parse(source, base: 0, zoom: Zoom.shared.scale)
+        if !settled, blocks.last?.isOpen == true { blocks.removeLast() }
+        let shown = blocks.indices.filter { clip.touches([$0]) && !(clip.block(blocks[$0], [$0]) ?? "").isEmpty }
+        guard shown.count == 1, case .table(let table) = blocks[shown[0]].kind else { return nil }
+        return clip.htmlTable(table, [shown[0]])
+    }
+
+    static func tableHTML(_ store: TranscriptStore, from start: TextPoint, to end: TextPoint) -> String? {
+        guard start.entry == end.entry, let row = rows(store).first(where: { $0.entry.id == start.entry }), row.kind == .answer else { return nil }
+        let e = row.entry
+        return tableHTML(e.done ? Substring(e.text) : MarkdownParser.settled(e.text), Clip(lo: start, hi: end), settled: e.done)
     }
 
     static func shown(_ blocks: [MarkdownBlock], _ path: ArraySlice<Int>) -> String? {
@@ -225,7 +257,6 @@ struct Clip {
     }
 
     func block(_ block: MarkdownBlock, _ path: [Int]) -> String? {
-        if plainText { return text(block, path) }
         switch block.kind {
         case .heading(let level, let text):
             return span(path).map { String(repeating: "#", count: level) + " " + inline(text, $0) }
@@ -260,66 +291,49 @@ struct Clip {
             return lines.isEmpty ? nil : lines.joined(separator: "\n")
         case .table(let table):
             guard touches(path) else { return nil }
-            let width = max(table.header.count, table.rows.map(\.count).max() ?? 0)
-            func row(_ cells: [AttributedString], _ r: Int) -> String? {
-                let texts = (0..<width).map { c -> String? in
-                    c < cells.count ? span(path + [r, c]).map { inline(cells[c], $0).replacingOccurrences(of: "|", with: "\\|") } : nil
-                }
-                guard texts.contains(where: { $0 != nil }) else { return nil }
-                return "| " + texts.map { $0 ?? "" }.joined(separator: " | ") + " |"
-            }
-            var out = [row(table.header, 0) ?? "| " + table.header.map { inline($0, (0, .max)).replacingOccurrences(of: "|", with: "\\|") }.joined(separator: " | ") + " |"]
-            out.append("|" + String(repeating: "---|", count: width))
-            for (r, cells) in table.rows.enumerated() { if let line = row(cells, r + 1) { out.append(line) } }
-            return out.joined(separator: "\n")
+            return markdownTable(table, path)
         }
+    }
+
+    func markdownTable(_ table: MarkdownTable, _ path: [Int]) -> String {
+        let width = max(table.header.count, table.rows.map(\.count).max() ?? 0)
+        func cell(_ text: AttributedString, _ span: (Int, Int)) -> String {
+            inline(text, span, links: true).replacingOccurrences(of: "|", with: "\\|")
+        }
+        func row(_ cells: [AttributedString], _ r: Int, all: Bool = false) -> String? {
+            let texts = (0..<width).map { c -> String? in
+                c < cells.count ? (all ? (0, .max) : span(path + [r, c])).map { cell(cells[c], $0) } : nil
+            }
+            guard texts.contains(where: { $0 != nil }) else { return nil }
+            return "| " + texts.map { $0 ?? "" }.joined(separator: " | ") + " |"
+        }
+        var out = [row(table.header, 0) ?? row(table.header, 0, all: true) ?? "|"]
+        out.append("|" + String(repeating: "---|", count: width))
+        for (r, cells) in table.rows.enumerated() { if let line = row(cells, r + 1) { out.append(line) } }
+        return out.joined(separator: "\n")
+    }
+
+    func htmlTable(_ table: MarkdownTable, _ path: [Int]) -> String {
+        let width = max(table.header.count, table.rows.map(\.count).max() ?? 0)
+        func row(_ cells: [AttributedString], _ r: Int, _ tag: String, all: Bool = false) -> String? {
+            let texts = (0..<width).map { c -> String? in
+                c < cells.count ? (all ? (0, .max) : span(path + [r, c])).map { html(cells[c], $0) } : nil
+            }
+            guard texts.contains(where: { $0 != nil }) else { return nil }
+            return "<tr>" + texts.map { "<\(tag)>" + ($0 ?? "") + "</\(tag)>" }.joined() + "</tr>"
+        }
+        let head = row(table.header, 0, "th") ?? row(table.header, 0, "th", all: true) ?? ""
+        let body = table.rows.enumerated().compactMap { row($1, $0 + 1, "td") }.joined()
+        return "<meta charset=\"utf-8\"><table><thead>" + head + "</thead><tbody>" + body + "</tbody></table>"
     }
 
     private func blocks(_ blocks: [MarkdownBlock], _ prefix: [Int]) -> [String] {
         blocks.enumerated().compactMap { i, block in self.block(block, prefix + [i]) }
     }
 
-    private func text(_ block: MarkdownBlock, _ path: [Int]) -> String? {
-        switch block.kind {
-        case .heading(_, let text), .paragraph(let text):
-            return span(path).map { inline(text, $0) }
-        case .code(_, let text):
-            return span(path).map { Self.slice(text, $0.0, $0.1) }
-        case .rule:
-            return nil
-        case .quote(let inner):
-            guard touches(path) else { return nil }
-            let body = blocks(inner, path).joined(separator: "\n\n")
-            return body.isEmpty ? nil : body
-        case .list(let list):
-            guard touches(path) else { return nil }
-            var lines: [String] = []
-            for (n, item) in list.items.enumerated() {
-                let body = blocks(item.blocks, path + [n]).joined(separator: "\n")
-                guard !body.isEmpty else { continue }
-                let marker = item.task.map { $0 ? "☑ " : "☐ " } ?? (list.ordered ? "\(list.start + n). " : "• ")
-                let pad = String(repeating: " ", count: marker.count)
-                let indented = body.split(separator: "\n", omittingEmptySubsequences: false).enumerated()
-                    .map { $0 == 0 ? marker + $1 : ($1.isEmpty ? "" : pad + $1) }
-                lines.append(indented.joined(separator: "\n"))
-            }
-            return lines.isEmpty ? nil : lines.joined(separator: "\n")
-        case .table(let table):
-            guard touches(path) else { return nil }
-            func row(_ cells: [AttributedString], _ r: Int) -> String? {
-                let texts = cells.indices.map { c in span(path + [r, c]).map { inline(cells[c], $0) } }
-                guard texts.contains(where: { $0 != nil }) else { return nil }
-                return texts.map { $0 ?? "" }.joined(separator: "\t")
-            }
-            var out = [row(table.header, 0) ?? table.header.map { String($0.characters) }.joined(separator: "\t")]
-            for (r, cells) in table.rows.enumerated() { if let line = row(cells, r + 1) { out.append(line) } }
-            return out.joined(separator: "\n")
-        }
-    }
-
-    func inline(_ text: AttributedString, _ span: (Int, Int)) -> String {
+    private func pieces(_ text: AttributedString, _ span: (Int, Int)) -> [(text: String, intent: InlinePresentationIntent, link: URL?)] {
         let (a, b) = span
-        var out = ""
+        var out: [(text: String, intent: InlinePresentationIntent, link: URL?)] = []
         var start = 0
         for run in text.runs {
             let piece = String(text[run.range].characters)
@@ -327,16 +341,62 @@ struct Clip {
             defer { start = end }
             let lo = max(start, a), hi = min(end, b)
             guard lo < hi else { continue }
-            var part = Self.slice(piece, lo - start, hi - start)
-            if plainText { out += part; continue }
-            let intent = run.inlinePresentationIntent ?? []
-            if intent.contains(.code) { part = "`" + part + "`" }
-            if intent.contains(.stronglyEmphasized) { part = "**" + part + "**" }
-            if intent.contains(.emphasized) { part = "*" + part + "*" }
-            if intent.contains(.strikethrough) { part = "~~" + part + "~~" }
-            out += part
+            out.append((Self.slice(piece, lo - start, hi - start), run.inlinePresentationIntent ?? [], run.link))
         }
         return out
+    }
+
+    func inline(_ text: AttributedString, _ span: (Int, Int), links: Bool = false) -> String {
+        var out = ""
+        var group = "", link: URL?
+        func flush() {
+            if let link {
+                let url = link.absoluteString
+                out += "[" + group + "](" + (url.contains(where: { " ()".contains($0) }) ? "<" + url + ">" : url) + ")"
+            } else {
+                out += group
+            }
+            group = ""
+        }
+        for (piece, intent, url) in pieces(text, span) {
+            var part = piece
+            if !plainText {
+                if intent.contains(.code) { part = "`" + part + "`" }
+                if intent.contains(.stronglyEmphasized) { part = "**" + part + "**" }
+                if intent.contains(.emphasized) { part = "*" + part + "*" }
+                if intent.contains(.strikethrough) { part = "~~" + part + "~~" }
+            }
+            let next = links && !plainText ? url : nil
+            if next != link { flush(); link = next }
+            group += part
+        }
+        flush()
+        return out
+    }
+
+    func html(_ text: AttributedString, _ span: (Int, Int)) -> String {
+        var out = ""
+        var group = "", link: URL?
+        func flush() {
+            out += link.map { "<a href=\"" + Self.escaped($0.absoluteString) + "\">" + group + "</a>" } ?? group
+            group = ""
+        }
+        for (piece, intent, url) in pieces(text, span) {
+            var part = Self.escaped(piece)
+            if intent.contains(.code) { part = "<code>" + part + "</code>" }
+            if intent.contains(.stronglyEmphasized) { part = "<strong>" + part + "</strong>" }
+            if intent.contains(.emphasized) { part = "<em>" + part + "</em>" }
+            if intent.contains(.strikethrough) { part = "<del>" + part + "</del>" }
+            if url != link { flush(); link = url }
+            group += part
+        }
+        flush()
+        return out
+    }
+
+    static func escaped(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 }
 
@@ -440,5 +500,9 @@ extension TranscriptStore: SelectionSource {
 
     func selectionMarkdown(from start: TextPoint, to end: TextPoint) -> String {
         SelectionCopy.text(self, from: start, to: end)
+    }
+
+    func selectionHTML(from start: TextPoint, to end: TextPoint) -> String? {
+        SelectionCopy.tableHTML(self, from: start, to: end)
     }
 }

@@ -119,7 +119,7 @@ package enum DevScroller {
         return result
     }
 
-    private static func send(_ scroll: NSScrollView, deltaY: Double, phase: NSEvent.Phase) {
+    private static func send(_ scroll: NSScrollView, deltaY: Double, phase: CGScrollPhase) {
         guard
             let event = CGEvent(
                 scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(deltaY.rounded()), wheel2: 0, wheel3: 0)

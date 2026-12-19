@@ -1,0 +1,4 @@
+#!/bin/zsh
+own=$(git rev-parse --git-common-dir)/hooks/commit-msg
+[[ -x $own ]] && { "$own" "$@" || exit 1 }
+exec "$(git rev-parse --show-toplevel)/scripts/commit-rules" message "$1"

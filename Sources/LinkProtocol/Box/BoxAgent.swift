@@ -82,7 +82,7 @@ package enum BoxAgent: String, CaseIterable, Sendable, Codable {
 }
 
 extension BoxMachine {
-    package static let installable: Set<String> = ["rsync", "git", "node", "curl", "bash", "tar", "unzip"]
+    static let installable: Set<String> = ["rsync", "git", "node", "curl", "bash", "tar", "unzip"]
 
     package func toolScript(_ tool: String) -> String? {
         guard Self.installable.contains(tool), installsWithoutPassword(tool), let command = installCommand(tool) else { return nil }

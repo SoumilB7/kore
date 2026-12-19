@@ -1,0 +1,5 @@
+#!/bin/zsh
+# style literals in views (scripts/lint-theme.sh's hits): use Theme tokens or Kit parts
+cd $KORE_CHECK_ROOT
+print "theme-literals:KoreUI\t$(./scripts/lint-theme.sh 2>&1 | grep -cE '^[^ :]+\.swift:[0-9]+:')"
+exit 0

@@ -76,9 +76,10 @@ final class FolderInfo {
 
     static func lines(_ usage: FolderUsage, failure: String?, now: Date = Date()) -> [OptionItem] {
         if let failure { return [.fact(failure, tint: Theme.secondary)] }
+        if usage.unreadable { return [.fact(Self.unreadable, tint: Theme.secondary)] }
         let size = bytes(usage.bytes)
         var lines: [OptionItem] = [
-            .fact("Size", usage.limited ? "at least \(size)" : size),
+            .fact("Size", usage.partial ? "at least \(size)" : size),
             .fact("Holds", holds(usage)),
         ]
         if !usage.biggest.isEmpty {
@@ -92,11 +93,13 @@ final class FolderInfo {
         return lines
     }
 
+    static let unreadable = "Can't read this folder"
+
     static func bytes(_ count: Int64) -> String { ByteCountFormatter.string(fromByteCount: count, countStyle: .file) }
 
     static func holds(_ usage: FolderUsage) -> String {
         guard usage.files + usage.folders > 0 else { return usage.done ? "Nothing" : "—" }
-        let at = usage.limited ? "at least " : ""
+        let at = usage.partial ? "at least " : ""
         func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n.formatted()) \(n == 1 ? one : many)" }
         return at + count(usage.files, "file", "files") + " · " + count(usage.folders, "folder", "folders")
     }

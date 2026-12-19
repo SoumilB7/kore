@@ -303,6 +303,7 @@ extension AgentChannel {
             }
             to = (session.lowercased(), AgentReads.title(chat.title))
         }
+        client.askingOwner = true
         Task { @MainActor [weak self, weak client] in
             guard let me = await Self.serviceReady(), me.approver != nil || !Self.servicePhones().isEmpty else {
                 guard let self, let client else { return }
@@ -473,7 +474,8 @@ extension AgentChannel {
 
     private static func decide(_ id: String, _ decision: ServiceDecision) {
         guard let pending = macAsks.removeValue(forKey: id) else { return }
-        let over = BoxTools.encode(ServiceWire.Answer(id: id, by: nil, signature: nil))
+        let refusal: String? = if case .refused(let line, _) = decision { line } else { nil }
+        let over = BoxTools.encode(ServiceWire.Answer(id: id, by: nil, signature: nil, ok: refusal == nil, line: refusal))
         for phone in pending.phones.values { phone.tell(over) }
         if let card = pending.card { serviceAsks().cancel(card) }
         pending.done(decision)

@@ -141,7 +141,7 @@ extension Workspace {
         let picked = offer.items.filter { ticked?.contains($0.tab) ?? $0.picked }.compactMap { item in
             tabs.first(where: { $0.id == item.tab })?.chat.map { ($0, Self.resumeText(agents: item.agents, commands: item.commands)) }
         }
-        let sent = picked.filter { chat, text in chat.sendFromLink(text, done: nil) }.count
+        let sent = picked.filter { chat, text in chat.sendContinuing(text) }.count
         UILog.event("resume-work", ["chats": String(sent), "offered": String(offer.items.count)])
     }
 

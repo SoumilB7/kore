@@ -63,7 +63,9 @@ struct BoxExplorerTests {
         private func parent(_ path: String) -> String { (path as NSString).deletingLastPathComponent }
         private func name(_ path: String) -> String { (path as NSString).lastPathComponent }
 
+        var writeGate: Task<Void, Never>?
         func write(_ path: String, _ bytes: Data, base: FileStamp?) async -> Result<FileStamp, BoxWriteFailure> {
+            await writeGate?.value
             if let why = refuseEdits { return .failure(.refused(why)) }
             let now = files[path]?.stamp
             if let base, base != now { return .failure(.conflict(now)) }

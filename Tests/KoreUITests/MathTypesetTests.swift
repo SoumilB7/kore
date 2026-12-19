@@ -178,4 +178,11 @@ struct MathTypesetTests {
         if case .formula(let tex) = pieces[1] { #expect(tex == out.formulas[0]) } else { Issue.record("no formula in the middle") }
         #expect(MarkdownMath.extract("# Plain\nNo math here.").formulas.isEmpty)
     }
+
+    @Test func parenAndBracketDelimitersAreMathToo() {
+        let out = MarkdownMath.extract("Energy \\(E = mc^2\\) and\n\\[\\int_0^1 x\\,dx\\]\nthen `\\(code\\)` and \\(unclosed")
+        #expect(out.formulas == [#"E = mc^2"#, #"\int_0^1 x\,dx"#])
+        #expect(out.text.contains("Energy \u{E000}0\u{E001} and") && out.text.contains("\n\n\u{E002}1\u{E001}\n\n"))
+        #expect(out.text.contains(#"`\(code\)`"#) && out.text.hasSuffix(#"\(unclosed"#))
+    }
 }

@@ -19,6 +19,8 @@ extension Workspace {
         }
     }
 
+    func hint(_ title: String, _ key: String, _ command: WorkspaceCommand) -> String { can(command) ? "\(title) (\(key))" : title }
+
     package func perform(_ command: WorkspaceCommand) {
         guard can(command) else { return }
         switch command {

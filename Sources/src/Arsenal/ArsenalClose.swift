@@ -4,6 +4,7 @@ import KoreCore
 package struct ArsenalCloseHold: Equatable, Sendable {
     package var turn = false
     package var network = false
+    var held = false
     package var card = false
     package var draft = false
     package var attachments = false
@@ -19,6 +20,7 @@ package struct ArsenalCloseHold: Equatable, Sendable {
     package var refusal: String? {
         if turn { return Self.turnLine }
         if network { return "A message in it waits for the network." }
+        if held { return "A message in it waits to be sent." }
         if card { return "A card in it waits for an answer." }
         if draft { return "Its composer has text not sent." }
         if attachments { return "Its composer has files not sent." }
@@ -35,6 +37,7 @@ extension Chat {
         var hold = ArsenalCloseHold()
         hold.turn = isBusy || queuedCount > 0
         hold.network = isWaitingForNetwork
+        hold.held = heldCount > 0
         hold.card = !approvals.pending.isEmpty
         hold.draft = command != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         hold.attachments = !attachments.isEmpty
@@ -42,4 +45,5 @@ extension Chat {
         hold.commands = commands.summary.total > 0
         return hold
     }
+
 }

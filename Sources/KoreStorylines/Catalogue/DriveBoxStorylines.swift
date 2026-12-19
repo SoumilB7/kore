@@ -222,7 +222,7 @@ final class ScriptedDriveBox: StoryFinishing {
     private var files: [String: String]
     private var served: [String]
     private let caps: [String]
-    private let chats: [DriveBoxChat]
+    private var chats: [DriveBoxChat]
     private var signedIn: Set<String> = []
     private var signIns: [String: String] = [:]
     var holdStat = false
@@ -399,6 +399,12 @@ final class ScriptedDriveBox: StoryFinishing {
 
     func hangUp() { transport?.close() }
 
+    func adopt(_ chat: DriveBoxChat) {
+        asked.append("chat.adopt " + chat.title)
+        chats.append(chat)
+        snapshot()
+    }
+
     func keep() {
         connection.retain(.keep)
         restores.append { [connection] in connection.release(.keep) }
@@ -471,6 +477,14 @@ final class ScriptedDriveBox: StoryFinishing {
     private func arrived(_ data: Data) {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let type = object["t"] as? String else { return }
         if type == "hello" { return welcome() }
+        if type == "chat.call", !talking, let call = try? JSONDecoder().decode(ChatCall.self, from: data) {
+            if case .close = call.command {
+                asked.append("chat.close " + call.chatId)
+                chats.removeAll { $0.id == call.chatId }
+            }
+            transport?.send(StreamWire.encode(ChatCallResult(id: call.id, ok: true, code: nil, message: nil, value: nil)))
+            return snapshot()
+        }
         if talking {
             switch type {
             case "chat.follow": return follow(object["chatId"] as? String ?? "")

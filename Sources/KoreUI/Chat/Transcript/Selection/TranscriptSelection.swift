@@ -13,6 +13,7 @@ struct TextPoint: Equatable, CustomStringConvertible {
     func index(of entry: UUID) -> Int?
     var selectionBounds: (first: UUID, last: UUID)? { get }
     func selectionMarkdown(from start: TextPoint, to end: TextPoint) -> String
+    func selectionHTML(from start: TextPoint, to end: TextPoint) -> String?
 }
 
 struct SelectionSlot {
@@ -103,11 +104,25 @@ package final class TranscriptSelection: ObservableObject {
         if let chosen = pool.max(by: { $0.stamp < $1.stamp }) {
             let was = slots[entry]?[path]
             slots[entry, default: [:]][path] = chosen.slot
-            if was?.frame != chosen.slot.frame || was?.text != chosen.slot.text { textLaidOut?(entry) }
+            if was?.frame != chosen.slot.frame || was?.text != chosen.slot.text {
+                textLaidOut?(entry)
+                placeLaidOut?()
+            }
         }
     }
 
     var textLaidOut: ((UUID) -> Void)?
+    var placeLaidOut: (() -> Void)?
+
+    func place(at p: CGPoint) -> (text: TextPoint, y: CGFloat, size: CGSize)? {
+        guard let text = hit(p), let at = y(of: text), let slot = slots[text.entry]?[text.path] else { return nil }
+        return (text, at, slot.frame.size)
+    }
+
+    func y(of text: TextPoint, laidOutFrom size: CGSize? = nil) -> CGFloat? {
+        guard let slot = slots[text.entry]?[text.path], slot.frame.size != size, let p = layout(text.entry, text.path)?.point(at: text.offset) else { return nil }
+        return slot.frame.minY + p.y
+    }
     weak var find: TranscriptFind?
 
     private static func on(_ row: CGRect, _ text: CGRect) -> Bool { text.minY >= row.minY - 1 && text.minY <= row.maxY + 1 }
@@ -261,6 +276,8 @@ package final class TranscriptSelection: ObservableObject {
         return TextPoint(entry: entry, path: path, offset: layout.offset(at: CGPoint(x: p.x - frame.minX, y: p.y - frame.minY)))
     }
 
+    func onScreen(_ entry: UUID) -> Bool { shown[entry] != nil }
+
     func text(at p: CGPoint) -> (entry: UUID, path: [Int])? {
         for (entry, texts) in slots where shown[entry] != nil {
             for (path, slot) in texts where slot.visible.contains(p) { return (entry, path) }
@@ -397,6 +414,7 @@ package final class TranscriptSelection: ObservableObject {
         let board = Self.pasteboard
         board.clearContents()
         board.setString(text, forType: .string)
+        if let store, let range, let html = store.selectionHTML(from: range.start, to: range.end) { board.setString(html, forType: .html) }
         return true
     }
 }

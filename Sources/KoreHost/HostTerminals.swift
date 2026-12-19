@@ -13,8 +13,10 @@ import Musl
 
 @MainActor
 final class HostTerminals {
+    var sides: HostSides?
     private var ptys: [String: HostPty] = [:]
     var ran: ((String) -> Void)?
+    var changed: (() -> Void)?
     var base: [String: String]?
 
     func busy(in folder: String) -> Bool {
@@ -30,10 +32,14 @@ final class HostTerminals {
             return .refused(ask.id, .deniedPath, "Only folders this box serves.")
         }
         guard let shell = Self.shell(ask.shell) else { return .refused(ask.id, .invalid, "That shell isn't one this box lists.") }
+        if let refusal = sides?.refusal(cwd) { return .refused(ask.id, refusal.code, refusal.message) }
         let live = ptys.values.filter { $0.grant == grant && $0.exitCode == nil }
         if live.count >= PtyWire.maxPerGrant {
-            guard let oldest = live.filter({ $0.client == nil }).min(by: { $0.detachedAt ?? .distantFuture < $1.detachedAt ?? .distantFuture }) else {
-                return .refused(ask.id, .busy, "\(PtyWire.maxPerGrant) terminals are open on this box already.")
+            let left = live.filter { $0.client == nil }
+            guard let oldest = left.filter({ !$0.busy }).min(by: { $0.opened < $1.opened }) else {
+                let line = left.isEmpty ? "\(PtyWire.maxPerGrant) terminals are open on this box already."
+                    : "\(PtyWire.maxPerGrant) terminals are open on this box, each running something."
+                return .refused(ask.id, .busy, line)
             }
             close(oldest.id)
         }
@@ -42,7 +48,10 @@ final class HostTerminals {
             return .refused(ask.id, .busy, "The box couldn't start a shell.")
         }
         pty.onExit = { [weak self] pty in self?.exited(pty) }
-        pty.onRan = { [weak self] folder in self?.ran?(folder) }
+        pty.onRan = { [weak self] folder in
+            self?.ran?(folder)
+            self?.changed?()
+        }
         ptys[id] = pty
         GuardRoots.shared.register(pty.pid, start: GuardHere.start(pty.pid), owner: .terminal(id))
         HostResourceGuard.current?.track()
@@ -78,12 +87,40 @@ final class HostTerminals {
         close(pty.id)
     }
 
+    func stop(in folder: String) -> [HostPty] {
+        let inside = ptys.values.filter { SyncPaths.within($0.cwd, folder) }
+        for pty in inside { close(pty.id) }
+        return inside.filter { $0.exitCode == nil }
+    }
+
+    func ended(_ pty: HostPty, within limit: Duration = .seconds(5)) async {
+        guard pty.exitCode == nil else { return }
+        let gone = AsyncStream<Void> { done in
+            let before = pty.onExit
+            pty.onExit = { pty in
+                before?(pty)
+                done.finish()
+            }
+            Task {
+                try? await Task.sleep(for: limit)
+                done.finish()
+            }
+        }
+        for await _ in gone {}
+    }
+
     private func close(_ id: String) {
         guard let pty = ptys.removeValue(forKey: id) else { return }
         HostJournal.note("pty close", ["grant": pty.grant, "pty": id])
+        defer { changed?() }
         if pty.exitCode == nil {
             closing[id] = pty
-            pty.onExit = { [weak self] pty in self?.closing[pty.id] = nil }
+            let client = pty.client
+            pty.onExit = { [weak self, weak client] pty in
+                self?.closing[pty.id] = nil
+                self?.exited(pty)
+                if let code = pty.exitCode { client?.sendRaw(StreamWire.encode(PtyExit(ptyId: pty.id, code: code))) }
+            }
         }
         pty.hangUp()
     }
@@ -128,9 +165,11 @@ final class HostTerminals {
         GuardRoots.shared.ended(pty.pid)
         HostJournal.note("pty exit", ["grant": pty.grant, "pty": pty.id, "code": "\(pty.exitCode ?? -1)"])
         if pty.client != nil { ptys[pty.id] = nil }
+        changed?()
     }
 
     var ids: [String] { ptys.values.filter { $0.exitCode == nil }.map(\.id) }
+    var running: Int { ptys.values.filter(\.busy).count }
 
     func showGuardLine(_ id: String, _ line: String) { ptys[id]?.showGuardLine(line) }
 
@@ -187,6 +226,7 @@ final class HostPty {
     private(set) var exitCode: Int32?
     private(set) weak var client: LinkClient?
     private(set) var detachedAt: Date?
+    let opened = DispatchTime.now().uptimeNanoseconds
     private var expiry: DispatchWorkItem?
     private var killLater: DispatchWorkItem?
 

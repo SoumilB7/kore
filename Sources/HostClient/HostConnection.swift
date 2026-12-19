@@ -155,16 +155,14 @@ package final class HostConnection {
     @ObservationIgnored package private(set) var probes = 0
     @ObservationIgnored private var bulkAt: ContinuousClock.Instant?
     @ObservationIgnored private var bulkAsks = 0
+    @ObservationIgnored private var probeWhy = ""
     @ObservationIgnored package var bulkAlive: Duration = .seconds(20)
-    static let bulkAsksMax = 3
+    static let bulkAsksMax = 2
     static let patientProbes: Set<String> = ["network"]
     static let patientAsksMax = 2
     static let patientAsksShown = 1
 
-    package func bulkMoved() {
-        bulkAt = .now
-        bulkAsks = 0
-    }
+    package func bulkMoved() { bulkAt = now() }
     @ObservationIgnored private var shownBy: Set<String> = []
     @ObservationIgnored private var looker: Task<Void, Never>?
     @ObservationIgnored package var onScreenCheck: Duration = .seconds(15)
@@ -181,6 +179,12 @@ package final class HostConnection {
     @ObservationIgnored package let linkBytes = LinkBytes()
     @ObservationIgnored private var lane = LinkZipLane()
     @ObservationIgnored var takesDeflate = true
+
+    @ObservationIgnored private var reads: [String: Data] = [:]
+    private func ask(_ id: String, _ payload: Data) {
+        reads[id] = payload
+        put(payload)
+    }
 
     private func put(_ payload: Data, urgent: Bool = false) {
         guard let transport else { return }
@@ -260,7 +264,7 @@ package final class HostConnection {
             usageCursor = state.usageCursor
             attention = BoxAttention(heardAt: state.attnAt)
         }
-        let now = Date()
+        let now = HostCache.now()
         for pending in self.cache.outbox() {
             guard let at = pending.at, now.timeIntervalSince(at) < HostCache.sendLifetime else {
                 if let chat = pending.chatId { expired[chat, default: 0] += 1 }
@@ -552,7 +556,7 @@ package final class HostConnection {
             asked = id
             calls.insert(id)
             return StreamWire.encode(ChatCall(id: id, chatId: chatId, command: command, arsenal: arsenal, arsenalUntil: arsenalUntil, note: note))
-        }, resending: true, keeping: Self.keeps(command) ? chatId : nil, urgent: urgent)
+        }, resending: true, keeping: command.keptUntilTaken ? chatId : nil, urgent: urgent)
         calls.remove(asked)
         return answers.removeValue(forKey: result.id) ?? ChatCallResult(id: result.id, ok: result.ok, code: result.code, message: result.message)
     }
@@ -583,7 +587,7 @@ package final class HostConnection {
             guard ready, transport != nil else { return nil }
             serial += 1
             let id = "g\(serial).\(tag)"
-            put(HostWire.encode(.blobGet(id: id, chatId: chatId, ref: ref, variant: .full, offset: data.count)))
+            ask(id, HostWire.encode(.blobGet(id: id, chatId: chatId, ref: ref, variant: .full, offset: data.count)))
             guard let piece = await withCheckedContinuation({ pieceWaits[id] = $0 }), piece.offset == data.count, piece.total <= most,
                 let bytes = Data(base64Encoded: piece.data), !bytes.isEmpty || piece.total == data.count
             else { return nil }
@@ -632,7 +636,7 @@ package final class HostConnection {
         guard ready, transport != nil else { return folders }
         serial += 1
         let id = "f\(serial)"
-        put(HostWire.foldersList(id: id))
+        ask(id, HostWire.foldersList(id: id))
         let timeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
             self?.answerFolders(id, nil)
@@ -646,7 +650,7 @@ package final class HostConnection {
         guard ready, transport != nil else { return [] }
         serial += 1
         let id = "h\(serial).\(tag)"
-        put(HostWire.encode(.historyList(id: id, windowId: windowId, query: nil, archived: archived, offset: 0)))
+        ask(id, HostWire.encode(.historyList(id: id, windowId: windowId, query: nil, archived: archived, offset: 0)))
         let timeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(20))
             self?.historyAsks.removeValue(forKey: id)?.resume(returning: [])
@@ -810,6 +814,7 @@ package final class HostConnection {
         for id in Array(folderAsks.keys) { answerFolders(id, nil) }
         for (_, ask) in historyAsks { ask.resume(returning: []) }
         historyAsks = [:]
+        reads = [:]
     }
 
     private func endLink(_ reason: String?) {
@@ -847,7 +852,7 @@ package final class HostConnection {
         endSideLinks()
         endLink(reason)
         teardown()
-        for id in inFlight.sorted() {
+        for id in inFlight.sorted(by: HostCache.sendOrder) {
             if let data = resend[id] { outbox.append((id, data)) } else { finish(id, ok: false, message: lostLine) }
         }
         inFlight = []
@@ -951,6 +956,7 @@ package final class HostConnection {
             probing.cancel()
             self.probing = nil
         }
+        bulkAsks = 0
         let inbound: HostInbound
         do {
             inbound = try HostWire.decode(data)
@@ -1133,7 +1139,7 @@ package final class HostConnection {
                 if wantsNet { preferNet() }
             } else if result.id.hasSuffix(HostWire.doneSuffix) {
                 early[result.id] = result
-            }
+            } else if !result.ok, let ending = waiting.removeValue(forKey: result.id + HostWire.doneSuffix) { ending.resume(returning: result) }
         case .unknown(let type) where type == HostWire.syncChanged:
             if let folder = HostWire.syncFolder(raw) { syncReaders[folder]?(raw) }
         case .unknown(let type) where type == BoxToolCall.type:
@@ -1264,6 +1270,7 @@ package final class HostConnection {
                 for watcher in self?.fileWatchers.values.map({ $0 }) ?? [] { watcher.changed?(BoxChange(folders: watcher.folders)) }
             }
         }
+        for (id, entry) in kept where HostCache.now().timeIntervalSince(entry.at) >= HostCache.sendLifetime { outbox.removeAll { $0.id == id }; finish(id, ok: false, message: HostCache.expiredLine) }
         let queued = outbox.filter { urgentIds.contains($0.0) } + outbox.filter { !urgentIds.contains($0.0) }
         outbox = []
         for (id, payload) in queued {
@@ -1287,24 +1294,17 @@ package final class HostConnection {
         if caps.contains(LinkLogins.cap) { Self.loginsReady?(self) }
     }
 
-    package static var loginsReady: (@MainActor (HostConnection) -> Void)?
-
     private func answered(_ id: String) {
         guard resend.removeValue(forKey: id) != nil else { return }
         let wasKept = kept.removeValue(forKey: id) != nil
         if wasKept { keepOutbox() }
     }
 
-    private static func keeps(_ command: ChatCommand) -> Bool {
-        if case .send = command { return true }
-        return false
-    }
-
     private func keepOutbox() {
         guard !cacheHeld else { return heldWrites = true }
         let kept = self.kept.compactMap { id, entry in
             resend[id].map { HostCache.Pending(id: id, payload: $0, at: entry.at, chatId: entry.chatId) }
-        }.sorted { $0.id < $1.id }
+        }.sorted { HostCache.sendOrder($0.id, $1.id) }
         cache.saveOutbox(kept)
     }
 
@@ -1436,7 +1436,9 @@ package final class HostConnection {
             }
             return
         }
-        guard ready, probing == nil else { return }
+        guard ready else { return }
+        guard probing == nil else { return probeWhy = Self.patientProbes.contains(why) ? why : probeWhy }
+        probeWhy = why
         serial += 1
         probes += 1
         let heard = heardCount
@@ -1450,14 +1452,15 @@ package final class HostConnection {
             guard let self, !Task.isCancelled, self.transport === transport else { return }
             self.probing = nil
             guard self.heardCount == heard else { return }
-            if let at = self.bulkAt, ContinuousClock.now - at < self.bulkAlive, self.bulkAsks < Self.bulkAsksMax {
+            let why = self.probeWhy
+            if let at = self.bulkAt, self.now() - at < self.bulkAlive, self.bulkAsks < Self.bulkAsksMax {
                 self.bulkAsks += 1
                 HostLog.note(self.alias, "probe late", "bytes moving · asked again")
                 return self.probe(why, wait: wait * 2)
             }
             if Self.patientProbes.contains(why), asked < (self.shownBy.isEmpty ? Self.patientAsksMax : Self.patientAsksShown) {
                 HostLog.note(self.alias, "probe late", "\(why) · asked again")
-                return self.probe(why, wait: wait * 2, asked: asked + 1)
+                return self.probe(why, wait: max(wait, self.probeWait) * 2, asked: asked + 1)
             }
             HostLog.note(self.alias, "probe unanswered", why)
             if self.route == .net { self.netDead = true }
@@ -1663,7 +1666,7 @@ package final class HostConnection {
         guard ready, transport != nil else { return nil }
         serial += 1
         let id = "u\(serial).\(tag)"
-        put(StreamWire.encode(UsageWire.Since(id: id, cursor: cursor, plan: true)))
+        ask(id, StreamWire.encode(UsageWire.Since(id: id, cursor: cursor, plan: true)))
         let (sleep, wait) = (sleep, handshakeLimit)
         let timeout = Task { [weak self] in
             await sleep(wait)
@@ -1879,7 +1882,9 @@ package final class HostConnection {
         netMoves += 1
         HostLog.note(alias, "korenet", "moved the link to KoreNet")
         lane.flush()
-        retire(old, owed: inFlight.union(uploadWaits.keys))
+        reads = reads.filter { pieceWaits[$0.key] != nil || usageWaits[$0.key] != nil || folderAsks[$0.key] != nil || historyAsks[$0.key] != nil }
+        let asked = reads.sorted { $0.key < $1.key }
+        retire(old, owed: inFlight.union(uploadWaits.keys).union(jobWaits.keys).union(rekeyWaits.keys))
         inFlight = []
         endLink("moved to KoreNet")
         pinger?.cancel()
@@ -1896,6 +1901,7 @@ package final class HostConnection {
         catchingUpFrom = next.at
         for frame in next.frames { take(frame) }
         catchingUpFrom = nil
+        for (_, payload) in asked { put(payload) }
         paceSaid = nil
         sayPace()
         (linkId, linkUp) = (LogTurns.make(), Date())
@@ -1954,10 +1960,12 @@ package final class HostConnection {
                 case .result(let result):
                     left.owed.remove(result.id)
                     handle(message, raw: data)
-                case .historyPage:
+                case .historyPage, .blobChunk:
                     handle(message, raw: data)
+                    if let id = Self.answerID(data) { left.owed.remove(id) }
                 case .unknown(let type) where Self.answers.contains(type):
                     handle(message, raw: data)
+                    if let id = Self.answerID(data) { left.owed.remove(id) }
                 default:
                     return
                 }
@@ -1968,6 +1976,7 @@ package final class HostConnection {
         }
     }
 
+    private static func answerID(_ data: Data) -> String? { ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["id"] as? String }
     private static let answers: Set<String> = [UsageWire.page, JobWire.result, NetSwitchWire.result, RekeyWire.result, UpdateWire.result]
 
     private func closeRetiring(_ left: Retiring, closed: Bool) {
@@ -1979,7 +1988,11 @@ package final class HostConnection {
             left.transport.close()
         }
         for id in left.owed.sorted() {
-            if let wait = uploadWaits.removeValue(forKey: id) {
+            if let wait = jobWaits.removeValue(forKey: id) {
+                wait.resume(returning: nil)
+            } else if let rekey = rekeyWaits.removeValue(forKey: id) {
+                rekey.wait.resume(returning: nil)
+            } else if let wait = uploadWaits.removeValue(forKey: id) {
                 wait.resume(returning: LinkMessage.Result(id: id, ok: false, code: .unknown, message: lostLine))
             } else if let data = resend[id] {
                 if ready, transport != nil {

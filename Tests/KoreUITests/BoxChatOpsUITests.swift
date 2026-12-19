@@ -68,7 +68,7 @@ struct BoxChatOpsUITests {
             let caller = Chat(provider: provider, folder: URL(fileURLWithPath: "/tmp"))
             caller.controls.mode = full
             let mac = Chat(provider: provider, folder: URL(fileURLWithPath: "/tmp"))
-            #expect(!chat.arsenalMayMove(to: full, under: caller) && mac.arsenalMayMove(to: full, under: caller))
+            #expect(!chat.arsenalMayMove(to: full, under: caller) && !mac.arsenalMayMove(to: full, under: caller), "other chats stop at Auto")
             for (caps, control) in [([String](), LinkControlLevel.full), ([LinkPolicy.fullAccessCap], .standard)] {
                 box.connection.welcomed(caps: caps, control: control)
                 #expect(chat.controls.cappedModes.map(\.id) == [full] && chat.controls.levelCapNote == "Box chats go up to Auto")

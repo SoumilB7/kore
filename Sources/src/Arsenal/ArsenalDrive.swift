@@ -28,6 +28,7 @@ extension Chat {
         _ text: String, from caller: String, sender: MessageSender? = nil, reportTo: UUID? = nil, when: SendWhen = .now,
         done: (@MainActor (Result<Bool, Error>) -> Void)?
     ) -> Result<String, ArsenalRefusal> {
+        if let held = heldLine { return .failure(.init(held)) }
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let refusal = Self.arsenalRefusal(text) { return .failure(refusal) }
         if MessageSender.serviceLed(sender?.isService == true ? MessageSender.shownText(text, sender: sender) : text) { return .failure(Self.serviceLedRefusal) }
@@ -53,7 +54,7 @@ extension Chat {
         if let done {
             let once = CallOnce(done)
             started = { (error: Error?) in
-                if let error { once(.failure(error)) } else { once(.success(true)) }
+                if let error { once(.failure(error)) }
             }
             taken = { (result: Result<Bool, Error>) in once(result) }
         }
@@ -142,10 +143,12 @@ extension Chat {
     }
 
     package func arsenalAnswer(
-        _ cardId: String, _ choices: [String], deny: Bool, allow: Bool = false, always: Bool = false, by caller: Chat? = nil, tier: ArsenalTier? = nil
+        _ cardId: String, _ choices: [String], deny: Bool, allow: Bool = false, always: Bool = false, by caller: Chat? = nil, opened: Bool = false,
+        tier: ArsenalTier? = nil
     ) -> Result<String, ArsenalRefusal> {
         guard let card = approvals.pending.first(where: { $0.id == cardId }) else { return .failure(.init("That card was answered or withdrawn.")) }
         guard !card.signIn else { return .failure(.init("Only you answer a sign-in.")) }
+        guard !card.fileGuard || caller == nil || opened else { return .failure(.init(Self.helperCardLine)) }
         let by = Self.answeredBy(caller, in: self)
         if deny {
             answer(card, .deny)
@@ -248,6 +251,8 @@ extension Chat {
         }
         return nil
     }
+
+    static let helperCardLine = "Only you or the chat that opened this helper answers a card about deleting or overwriting files."
 
     static let harmsLine = "Only you allow this: it removes or overwrites the working folder or one above it, a home folder, a system path or a disk."
 

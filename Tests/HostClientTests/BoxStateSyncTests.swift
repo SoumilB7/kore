@@ -60,7 +60,12 @@ struct BoxStateSyncTests {
         chat.setMode("plan")
         chat.setPlanAllow(true)
         #expect(await until { hc.record.planAllow == true && hc.chat?.controls.planAllow == true && hc.chat?.controls.mode == "plan" })
-        rig.cli.sink.yield(.approvalRequested(Approval(id: "ap1", title: "Run ls", detail: nil, body: nil, canAlwaysAllow: false, questions: [])))
+        rig.cli.sink.yield(.approvalRequested({
+            var ask = Approval(id: "ap1", title: "Run ls", detail: nil, body: nil, canAlwaysAllow: false, questions: [])
+            ask.tool = "Bash"
+            ask.command = "ls"
+            return ask
+        }()))
         #expect(await until { rig.cli.calls.contains("respond ap1") })
         #expect(await until { chat.approvals.pending.isEmpty })
         #expect(rig.cli.calls.filter { $0 == "respond ap1" }.count == 1)

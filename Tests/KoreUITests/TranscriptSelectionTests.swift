@@ -220,28 +220,53 @@ struct TranscriptSelectionTests {
 
     private static let linked = "Before.\n\n| Key | `code` | Link |\n|---|---|---|\n| **bold** | *it* | [site](https://example.com) |\n| x |  | ~~old~~ |\n\nAfter."
 
-    @Test func aLinkCellIsItsVisibleText() {
+    private static let linkedHTML = "<meta charset=\"utf-8\"><table><thead><tr><th>Key</th><th><code>code</code></th><th>Link</th></tr></thead><tbody>"
+        + "<tr><td><strong>bold</strong></td><td><em>it</em></td><td><a href=\"https://example.com\">site</a></td></tr>"
+        + "<tr><td>x</td><td></td><td><del>old</del></td></tr></tbody></table>"
+
+    @Test func aLinkCellKeepsItsLinkAcrossCells() {
         #expect(copy(Self.linked, from: at([1, 1, 2], 0), to: at([1, 1, 2], .max)) == "site")
         #expect(copy(Self.linked, from: at([1, 1, 2], 1), to: at([1, 1, 2], 3)) == "it")
-        #expect(copy(Self.linked, from: at([1, 1, 1], 0), to: at([1, 1, 2], .max))
-            == "| Key | `code` | Link |\n|---|---|---|\n|  | *it* | site |")
+        #expect(SelectionCopy.tableHTML(Self.linked[...], Clip(lo: at([1, 1, 2], 0), hi: at([1, 1, 2], .max))) == nil)
+        let lo = at([1, 1, 1], 0), hi = at([1, 1, 2], .max)
+        #expect(copy(Self.linked, from: lo, to: hi) == "| Key | `code` | Link |\n|---|---|---|\n|  | *it* | [site](https://example.com) |")
+        #expect(SelectionCopy.tableHTML(Self.linked[...], Clip(lo: lo, hi: hi)) == "<meta charset=\"utf-8\"><table><thead><tr><th>Key</th><th><code>code</code></th><th>Link</th></tr></thead><tbody>"
+            + "<tr><td></td><td><em>it</em></td><td><a href=\"https://example.com\">site</a></td></tr></tbody></table>")
     }
 
-    @Test func aWholeTableWithALinkCopiesItsText() throws {
+    @Test func aWholeTableCopiesMarkdownAndHTMLWithItsLinks() throws {
         let blocks = MarkdownParser.parse(Self.linked[...], base: 0, zoom: 1)
         guard case .table(let table) = blocks[1].kind else { Issue.record("no table"); return }
-        #expect(table.copyText(markdown: false) == "Key\tcode\tLink\nbold\tit\tsite\nx\t\told")
-        #expect(table.copyText(markdown: true) == "| Key | `code` | Link |\n|---|---|---|\n| **bold** | *it* | site |\n| x |  | ~~old~~ |")
-        let dragged = copy(Self.linked, from: at([1, 0, 0], 0), to: at([2], 0))
-        #expect(dragged == "| Key | `code` | Link |\n|---|---|---|\n| **bold** | *it* | site |\n| x |  | ~~old~~ |")
+        let markdown = "| Key | `code` | Link |\n|---|---|---|\n| **bold** | *it* | [site](https://example.com) |\n| x |  | ~~old~~ |"
+        #expect(table.copyText() == markdown)
+        #expect(table.copyHTML() == Self.linkedHTML)
+        let dragged = Clip(lo: at([1, 0, 0], 0), hi: at([2], 0))
+        #expect(SelectionCopy.markdownText(Self.linked[...], dragged) == markdown)
+        #expect(SelectionCopy.tableHTML(Self.linked[...], dragged) == Self.linkedHTML)
+        #expect(SelectionCopy.tableHTML(Self.linked[...], Clip(lo: at([0], 0), hi: at([2], 0))) == nil)
     }
 
-    @Test func aTablesCopyIsTabbedAndItsSelectionMarkdown() throws {
+    @Test func aWholeAnswerKeepsLinksOnlyInItsTables() {
+        #expect(copy(Self.linked, from: nil, to: nil) == Self.linked)
+        let mixed = "See [docs](https://d.x).\n\n| A |\n|---|\n| [b](https://b.x) |\n\nAnd [more](https://m.x)."
+        #expect(copy(mixed, from: nil, to: nil) == "See docs.\n\n| A |\n|---|\n| [b](https://b.x) |\n\nAnd more.")
+        #expect(copy(mixed, from: at([0], 0), to: at([2], .max)) == "See docs.\n\n| A |\n|---|\n| [b](https://b.x) |\n\nAnd more.")
+    }
+
+    @Test func aCellsPipesAreEscapedAndOddLinksWrapped() throws {
+        let source = "| A | B |\n|---|---|\n| [x](https://a.b/c_(d)) | a \\| b & c > d |"
+        let blocks = MarkdownParser.parse(source[...], base: 0, zoom: 1)
+        guard case .table(let table) = blocks[0].kind else { Issue.record("no table"); return }
+        #expect(table.copyText() == "| A | B |\n|---|---|\n| [x](<https://a.b/c_(d)>) | a \\| b & c > d |")
+        #expect(table.copyHTML() == "<meta charset=\"utf-8\"><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody>"
+            + "<tr><td><a href=\"https://a.b/c_(d)\">x</a></td><td>a | b &amp; c &gt; d</td></tr></tbody></table>")
+    }
+
+    @Test func aTablesCopyIsItsSelectionMarkdown() throws {
         let blocks = MarkdownParser.parse(Self.reply[...], base: 0, zoom: 1)
         guard case .table(let table) = blocks[4].kind else { Issue.record("no table"); return }
-        #expect(table.copyText(markdown: false) == "Name\tKind\nalpha\tone\nbeta\ttwo")
-        #expect(table.copyText(markdown: true) == "| Name | Kind |\n|---|---|\n| alpha | one |\n| beta | two |")
-        #expect(table.copyText(markdown: true) == copy(from: at([4, 0, 0], 0), to: at([5], 0)))
+        #expect(table.copyText() == "| Name | Kind |\n|---|---|\n| alpha | one |\n| beta | two |")
+        #expect(table.copyText() == copy(from: at([4, 0, 0], 0), to: at([5], 0)))
     }
 
     @Test func linksInSourceAreTheirText() {
@@ -333,6 +358,30 @@ struct TranscriptSelectionTests {
         selection.textLeft(entry, path, by: later)
         selection.textLeft(entry, path, by: real)
         #expect(selection.slots[entry]?[path]?.frame.minY == 1035)
+    }
+
+    @Test func aPlaceIsFoundAgainOnceItsTextIsLaidOutAnew() throws {
+        let selection = TranscriptSelection(store: nil)
+        let (entry, path, view) = (UUID(), [0], UUID())
+        let text = AttributedString(String(repeating: "Paragraph long enough to wrap at a narrow width, and on ", count: 8))
+        let slot = { (y: CGFloat, w: CGFloat) in
+            let size = SlotLayout(SelectionStyle.body.attributed(text, zoom: Zoom.shared.scale), size: CGSize(width: w, height: 10_000), maximumLines: 0).lineOrigins().count
+            return SelectionSlot(frame: CGRect(x: 40, y: y, width: w, height: CGFloat(size) * 40), text: text, style: .body)
+        }
+        var laidOut = 0
+        selection.placeLaidOut = { laidOut += 1 }
+        selection.rowAppeared(entry)
+        selection.textMoved(entry, path, slot(1000, 600), by: view)
+        let kept = try #require(selection.place(at: CGPoint(x: 100, y: 1090)))
+        #expect(kept.text.entry == entry && kept.text.offset > 0)
+        #expect(selection.y(of: kept.text, laidOutFrom: kept.size) == nil)
+        laidOut = 0
+        selection.textMoved(entry, path, slot(1300, 300), by: view)
+        #expect(laidOut == 1)
+        let y = try #require(selection.y(of: kept.text, laidOutFrom: kept.size))
+        let narrow = try #require(SlotLayout(SelectionStyle.body.attributed(text, zoom: Zoom.shared.scale), size: slot(1300, 300).frame.size, maximumLines: 0).point(at: kept.text.offset))
+        #expect(y == 1300 + narrow.y)
+        #expect(y - 1300 > kept.y - 1000 + 10)
     }
 
     @Test func aTextBuiltAgainKeepsItsNewestPlace() {

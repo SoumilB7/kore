@@ -27,6 +27,7 @@ final class ChatPlaces {
         var name: String
         var moving = false
         var mirror = false
+        var away: Bool?
     }
 
     init(store: MovedChats = .shared) {
@@ -71,7 +72,9 @@ final class ChatPlaces {
     func replica(_ chat: Chat) -> Replica? {
         _ = revision
         guard let services = chat.services as? BoxChatServices, let id = services.chatId else { return nil }
-        if services.mirror { return Replica(here: false, name: NodeNames.name(services.connection.alias), mirror: true) }
+        if services.mirror {
+            return Replica(here: false, name: NodeNames.name(services.connection.alias), mirror: true, away: services.away ? services.connection.isOnline : nil)
+        }
         return replica(alias: services.connection.alias, chatId: id, meta: services.connection.chats[id])
     }
 
@@ -141,6 +144,13 @@ struct ChatLanding {
 
 extension Workspace {
     static var pendingLandings: [String: [ChatLanding]] = [:]
+    static var resumeLanded: @MainActor (Chat, String) -> Bool = { chat, text in
+        chat.cancelContinue()
+        MacSides.resuming.insert(ObjectIdentifier(chat))
+        defer { MacSides.resuming.remove(ObjectIdentifier(chat)) }
+        return chat.sendContinuing(text)
+    }
+    static var resumeOnLand: [String: String] = [:]
 
     static func local(_ folder: URL) -> Workspace? {
         let paths = [folder.standardizedFileURL.path, AppModel.canonical(folder).standardizedFileURL.path]
@@ -168,24 +178,42 @@ extension Workspace {
         open(landing.session, after: anchor)
         guard let chat = tabs.first(where: { $0.agent == nil && $0.chat?.status.sessionId == landing.session.id })?.chat else { return nil }
         let settings = landing.settings
-        let models = ArsenalModels.seen[chat.provider.id] ?? []
-        let fitted = CarriedControls.fitted(model: settings.modelId, effort: settings.effort, among: models, place: "on this Mac")
-        chat.startOn(model: fitted.model, effort: fitted.effort, models: models)
-        for line in fitted.notes { chat.note(line) }
-        if let reading = settings.contextReading { chat.context.seedFork(reading, filled: true) }
-        let known = settings.mode.flatMap { mode in chat.provider.modes.contains { $0.id == mode } ? mode : nil }
-        let mode = known.map { landing.alias.isEmpty ? $0 : LinkPolicy.cappedMode($0, provider: chat.provider.id) } ?? chat.provider.modes[0].id
-        if mode != chat.controls.mode { chat.setMode(mode, remember: false, raises: false) }
-        if let fast = settings.fast { chat.launchFastMode = fast }
-        if chat.provider.planToggle != nil, let plan = settings.plan, plan != chat.controls.planMode { chat.setPlanMode(plan) }
-        if let allow = settings.planAllow, allow != chat.controls.planAllow { chat.setPlanAllow(allow) }
-        if let point = settings.point { chat.setAutoCompact(point) }
-        if let text = settings.draft, !text.isEmpty, chat.draft.isEmpty, chat.command == nil { chat.restoreDraft(text, commands: chat.controls.commands) }
-        if let login = settings.login, login != LinkAccount.main { chat.note("\(login) isn't signed in on this Mac · on this Mac's login") }
-        if let reminder = settings.reminder, chat.reminder == nil { Self.remind(chat, reminder) }
-        Self.carryArsenal(settings.arsenal.flatMap(ArsenalTier.init(rawValue:)), whole: landing.whole, to: chat)
+        for setting in ChatSettings.Setting.allCases {
+            switch setting {
+            case .modelId:
+                let models = ArsenalModels.seen[chat.provider.id] ?? []
+                let fitted = CarriedControls.fitted(model: settings.modelId, effort: settings.effort, among: models, place: "on this Mac")
+                chat.startOn(model: fitted.model, effort: fitted.effort, models: models)
+                for line in fitted.notes { chat.note(line) }
+            case .effort, .modeCeiling, .opener, .at, .changed:
+                break
+            case .context:
+                if let reading = settings.contextReading { chat.context.seedFork(reading, filled: true) }
+            case .mode:
+                let known = settings.mode.flatMap { mode in chat.provider.modes.contains { $0.id == mode } ? mode : nil }
+                let mode = known.map { landing.alias.isEmpty ? $0 : LinkPolicy.cappedMode($0, provider: chat.provider.id) } ?? chat.provider.modes[0].id
+                if mode != chat.controls.mode { chat.setMode(mode, remember: false, raises: false) }
+            case .fast:
+                if let fast = settings.fast { chat.launchFastMode = fast }
+            case .plan:
+                if chat.provider.planToggle != nil, let plan = settings.plan, plan != chat.controls.planMode { chat.setPlanMode(plan) }
+            case .planAllow:
+                if let allow = settings.planAllow, allow != chat.controls.planAllow { chat.setPlanAllow(allow) }
+            case .autoCompact:
+                if let point = settings.point { chat.setAutoCompact(point) }
+            case .draft:
+                if let text = settings.draft, !text.isEmpty, chat.draft.isEmpty, chat.command == nil { chat.restoreDraft(text, commands: chat.controls.commands) }
+            case .login:
+                if let login = settings.login, login != LinkAccount.main { chat.note("\(login) isn't signed in on this Mac · on this Mac's login") }
+            case .reminder:
+                if let reminder = settings.reminder, chat.reminder == nil { Self.remind(chat, reminder) }
+            case .arsenal:
+                Self.carryArsenal(settings.arsenal.flatMap(ArsenalTier.init(rawValue:)), whole: landing.whole, to: chat)
+            }
+        }
         for line in landing.notes { chat.note(line) }
         chat.settingsChangedAt = nil
+        if let text = Self.resumeOnLand.removeValue(forKey: landing.session.id), Self.resumeLanded(chat, text) { WindowFlipping.resumed(session: landing.session.id) }
         return chat
     }
 
@@ -225,6 +253,7 @@ extension Workspace {
 
     func landPending() {
         let key = folder.standardizedFileURL.path
+        defer { landFlip() }
         guard let landings = Self.pendingLandings.removeValue(forKey: key) else { return }
         for landing in landings { land(landing) }
     }

@@ -62,6 +62,7 @@ package enum LinkPolicy {
     }
 
     package static let maxTitle = SlashCommand.maxTitle
+    static let sectionSwatches: Set<String> = ["b200", "b300", "b400", "b600", "neutral"]
     static let maxSignInInput = 4096
     package static let arsenalTiers = ["watch", "own", "drive", "device"]
 
@@ -181,7 +182,7 @@ package enum LinkPolicy {
             .accountList, .chatSetPlanAllow, .arsenalStopAll, .arsenalSwitch, .foldersList, .folderAdd, .folderTrust, .authGh, .syncWatch,
             .syncUnwatch, .syncTree, .layoutImport, .layoutRollback, .chatReminder, .attnAck, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch,
             .fsWatch, .fsCopy, .fsCount,
-            .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork,
+            .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy, .windowSide, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork,
             .accountImport, .accountExport, .accountFingerprints, .pipeOpen, .pipeExpect, .pipeSend: break
         }
         return .allow
@@ -490,6 +491,14 @@ package enum LinkPolicy {
             }
             if let folder = args.folder, !folder.hasPrefix("/") || folder.contains("\0") { return .deny(.invalid, "Name the folder.") }
             return .allow
+        case .windowSide:
+            if case .deny(let code, let message) = full() { return .deny(code, message) }
+            guard let phase = args.phase.flatMap(SidePhase.init(rawValue:)) else { return .deny(.invalid, "Name the phase.") }
+            guard let folder = args.folder, folder.hasPrefix("/"), !folder.contains("\0") else { return .deny(.invalid, "Name the folder.") }
+            guard phase == .get || (LinkMoves.plainMoveID(args.moveId) && (args.gen ?? -1) >= 0) else { return .deny(.invalid, "Name the switch and the gen.") }
+            guard phase != .prepare || ["box", "mac"].contains(args.side ?? "") else { return .deny(.invalid, "Say which side.") }
+            if let host = args.host, host.count > 100 || host.contains(where: \.isNewline) { return .deny(.invalid, "A name is one line.") }
+            return .allow
         case .chatAdoptCopy:
             if case .deny(let code, let message) = full() { return .deny(code, message) }
             guard let phase = args.phase.flatMap(MovePhase.init(rawValue:)), LinkMoves.plainMoveID(args.moveId) else { return .deny(.invalid, "Name the move and the phase.") }
@@ -532,7 +541,10 @@ package enum LinkPolicy {
         case .boardSection:
             guard plainID(args.boardTabId), plainID(args.sectionId) else { return .deny(.invalid, "Name the board and the section.") }
             if let name = args.name, name.count > maxTitle || name.contains(where: \.isNewline) { return .deny(.invalid, "A section's name is one line.") }
-            return (args.name != nil) != (args.remove == true) ? .allow : .deny(.invalid, "One change at a time: a name, or remove.")
+            if let swatch = args.swatch, !sectionSwatches.contains(swatch) { return .deny(.invalid, "No such colour.") }
+            if let into = args.mergeInto, !plainID(into) || into == args.sectionId { return .deny(.invalid, "Name another section to merge into.") }
+            let changes = [args.name != nil, args.remove == true, args.mergeInto != nil, args.swatch != nil].filter { $0 }.count
+            return changes <= 1 ? .allow : .deny(.invalid, "One change at a time: a name, a colour, a merge, or remove.")
         case .boardClose:
             return plainID(args.boardTabId) ? .allow : .deny(.invalid, "Name the board.")
         case .windowReopen:

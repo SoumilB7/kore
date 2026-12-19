@@ -100,19 +100,38 @@ extension AgentChannelTests.SendWakeTests {
     }
 
     @Test(arguments: ["claude", "codex"])
-    func nothingAfterTheOwnersMessage(other: String) async throws {
+    func theOwnerJoiningKeepsTheReport(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")
         defer { done(rig) }
         _ = try await send(rig, "Builder", "build it")
         let cliB = try await backend(of: "build it")
         turn(cliB, "t1")
         #expect(await settles { reports().count == 1 }, "a report at all: \(reports())")
+        let cliA = try #require(WakeBackend.made.first { $0.sent.contains { $0.hasPrefix(KoreReportWords.wakeHead) } })
+        turn(cliA, "a1")
         _ = try await send(rig, "Builder", "and test it")
         b.draft = "no, leave it"
         b.send()
+        #expect(await settles { cliB.queuedIDs.count == 1 }, "\(cliB.queuedIDs)")
+        let owners = try #require(cliB.queuedIDs.first)
         turn(cliB, "t2")
         await quiet()
-        #expect(reports().count == 1, "\(reports())")
+        #expect(reports().count == 1, "while the owner's message waits: \(reports())")
+        cliB.sink.yield(.queuedMessage(id: owners, .nextTurn("t3")))
+        turn(cliB, "t3")
+        #expect(await settles { reports().count == 2 }, "\(reports())")
+        #expect(reports().last == line(b, .endedTurn, last: Chat.ownerJoinedLine), "\(reports())")
+    }
+
+    @Test(arguments: ["claude", "codex"])
+    func aFailedTurnReportsFailed(other: String) async throws {
+        let (rig, b) = try reportRig("claude", other, "Builder")
+        defer { done(rig) }
+        _ = try await send(rig, "Builder", "build it")
+        let cliB = try await backend(of: "build it")
+        turn(cliB, "t1", .failed("API Error: 529 Overloaded"))
+        #expect(await settles { reports().count == 1 }, "\(reports())")
+        #expect(reports().last == line(b, .endedTurn, last: "Failed: API Error: 529 Overloaded"), "\(reports())")
     }
 
     @Test(arguments: ["claude", "codex"])

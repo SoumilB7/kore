@@ -15,6 +15,10 @@ package enum PlanAllowRails {
 
     static let shellTools: Set<String> = ["Bash", "commandExecution", "commandExecution.network"]
 
+    static func mayAllow(_ ask: Approval) -> Bool {
+        ask.isPermission && ask.command != nil && shellTools.contains(ask.tool ?? "") && !ask.autoStop && ask.allowNote == nil && ask.held == nil
+    }
+
     package static func stop(
         _ ask: Approval, cwd: String, helper: Bool,
         exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }

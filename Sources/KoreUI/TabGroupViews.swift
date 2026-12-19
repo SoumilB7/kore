@@ -14,7 +14,9 @@ struct GroupChip: View {
 
     private var line: String {
         let name = group.name.isEmpty ? "Group" : group.name
-        return "\(name) · \(members.count) \(members.count == 1 ? "tab" : "tabs")"
+        let line = "\(name) · \(members.count) \(members.count == 1 ? "tab" : "tabs")"
+        let waiting = NeedsYou.waiting(members).count
+        return waiting == 0 ? line : line + " · \(waiting) \(waiting == 1 ? "needs" : "need") you"
     }
 
     var body: some View {
@@ -58,9 +60,10 @@ private struct FoldedPoint: View {
     let group: UUID
 
     var body: some View {
-        let chats = members.compactMap { $0.agent == nil ? $0.chat : nil }
-        let waiting = chats.contains { BoardTileState.of($0, unseen: false) == .waiting }
-        let working = chats.contains { TabWork.running($0) }
+        let waiting = members.contains { NeedsYou.ask($0) != nil }
+        let working = members.contains { tab in
+            tab.board?.orderedChats.contains { TabWork.running($0) } ?? tab.chat.map { TabWork.running($0, agent: tab.agent) } ?? false
+        }
         Circle()
             .fill(waiting ? Theme.TabGroups.waiting : Theme.TabGroups.working)
             .frame(width: waiting || working ? Size.TabGroup.point : 0, height: Size.TabGroup.point)

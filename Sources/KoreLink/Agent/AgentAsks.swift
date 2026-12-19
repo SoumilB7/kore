@@ -229,7 +229,7 @@ package final class ArsenalAsks {
                 asker.note("⊘ Not asked: this chat's Arsenal tier was lowered before the ask reached \(ask.targetName)")
                 continue
             }
-            guard !busy.contains(ask.target), ask.now || (target.workEnded && target.heldCount == 0) else {
+            guard !busy.contains(ask.target), target.heldLine == nil, ask.now || (target.workEnded && target.heldCount == 0) else {
                 busy.insert(ask.target)
                 continue
             }

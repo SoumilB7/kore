@@ -61,8 +61,7 @@ package final class PipeTransport: HostTransport, @unchecked Sendable {
 
     package func start() throws {
         input.readabilityHandler = { [weak self] handle in
-            let read = handle.readNow()
-            guard let self else { return }
+            guard let self, let read = lock.withLock({ ended ? nil : handle.readNow() }) else { return }
             switch read {
             case .data(let data): self.take(data)
             case .nothing: break
@@ -112,12 +111,13 @@ package final class PipeTransport: HostTransport, @unchecked Sendable {
 
     private func end(_ reason: String?) {
         let first = lock.withLock {
-            defer { ended = true }
-            return !ended
+            guard !ended else { return false }
+            ended = true
+            input.readabilityHandler = nil
+            try? input.close()
+            return true
         }
         guard first else { return }
-        input.readabilityHandler = nil
-        try? input.close()
         writes.async { [self] in
             outputClosed = true
             try? output.close()

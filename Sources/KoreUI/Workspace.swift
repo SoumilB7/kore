@@ -81,6 +81,7 @@ package final class Workspace {
                 if let self, self.resumeOffer != nil, !self.resumeAsked { await self.askResume() }
             }
             tellBoxTrust()
+            placeFromLocalCopy(window)
             box?.watchScreen(window)
             if Self.quietOpens.remove(windowKey) != nil { ArsenalWindows.lower(window) }
             if Self.agentOpens.remove(windowKey) != nil {
@@ -119,6 +120,7 @@ package final class Workspace {
         let workspace = Workspace(folder: folder, restore: restore)
         open[key] = workspace
         workspace.landPending()
+        workspace.adoptLocalCopy()
         SessionLog.shared.window("opened", folder: folder, tabs: workspace.tabs.count)
         return workspace
     }
@@ -152,6 +154,7 @@ package final class Workspace {
         SessionLog.shared.window("closed", folder: folder, tabs: tabs.count)
         if box == nil { AppModel.shared?.rememberClosedWorkspace(folder: folder, snapshot: persistenceSnapshot()) }
         closeAll()
+        endLocalCopy()
         box?.windowClosed()
         if LinkTaps.on { LinkTaps.layout?() }
         let key = box?.key ?? folder.standardizedFileURL.path
@@ -185,6 +188,7 @@ package final class Workspace {
     var chats: [SessionSummary] { history.chats }
     private(set) var paired: PairedBox?
     @ObservationIgnored var mirrorBinding: BoxBinding?
+    var localCopy: LocalCopy?
     private(set) var boxRows: [SessionSummary] = []
     @ObservationIgnored private var boxOpen: Set<String> = []
     var loaded: Bool { history.loaded }
@@ -438,7 +442,7 @@ package final class Workspace {
     }
 
     func openQuietly(_ session: SessionSummary) {
-        if tab(for: session.id, provider: Registry.provider(for: session.agent).id) != nil { return }
+        if shown(session.id, provider: Registry.provider(for: session.agent).id) != nil { return }
         if activeTab.isEmpty {
             activeTab.chat = chat(session)
             return
@@ -455,15 +459,15 @@ package final class Workspace {
             return
         }
         if box != nil {
-            if let tab = boxTab(session.id) {
-                select(tab)
+            if let chat = box?.shownChat(session.id), let tab = tab(showing: chat) {
+                show((tab, chat))
                 return
             }
             Task { _ = await openBoxSession(session) }
             return
         }
-        if let tab = tab(for: session.id, provider: Registry.provider(for: session.agent).id) {
-            select(tab)
+        if let found = shown(session.id, provider: Registry.provider(for: session.agent).id) {
+            show(found)
             return
         }
         if !activeTab.isEmpty { newTab(after: anchor) }
@@ -473,7 +477,7 @@ package final class Workspace {
     func openBoxSession(_ session: SessionSummary, quiet: Bool = false, ceiling: Int? = nil) async -> (chat: Chat, opened: Bool)? {
         guard let box else { return nil }
         if let shown = box.shownChat(session.id) {
-            if !quiet, let tab = tab(showing: shown) { select(tab) }
+            if !quiet, let tab = tab(showing: shown) { show((tab, shown)) }
             return (shown, false)
         }
         guard let chat = await box.openSession(session, ceiling: ceiling) else { return nil }
@@ -486,7 +490,7 @@ package final class Workspace {
         return (chat, true)
     }
 
-    private func tab(showing chat: Chat) -> ChatTab? {
+    func tab(showing chat: Chat) -> ChatTab? {
         tabs.first { $0.agent == nil && ($0.chat === chat || $0.board?.orderedChats.contains { $0 === chat } == true) }
     }
 
@@ -661,6 +665,7 @@ package final class Workspace {
         }
         if tab.agent == nil, let chat = tab.chat {
             for agentTab in tabs where agentTab.chat === chat && agentTab.agent != nil { remove(agentTab) }
+            if let id = Self.boxChatId(chat) { localCopy?.closedAway(id) }
             box?.tabClosed(chat)
             if box == nil, !tab.isMirror, let session = chat.sessionId { FileHistory.drop(session) }
         }
@@ -1099,38 +1104,43 @@ package final class Workspace {
         let byId = Dictionary(chats.map { (SavedTabs.draftKey(Registry.provider(for: $0.agent).id, $0.id), $0) }, uniquingKeysWith: { first, _ in first })
         for entry in closedTabs {
             guard let provider = entry.tab.provider, let id = entry.tab.session, listed.contains(provider) else { continue }
-            if byId[SavedTabs.draftKey(provider, id)]?.archived != false { discardRecovery(provider: provider, session: id) }
+            if byId[SavedTabs.draftKey(provider, id)]?.archived == true { discardRecovery(provider: provider, session: id) }
         }
         for tab in tabs where tab.agent == nil {
             guard let chat = tab.chat, restoredChats.contains(ObjectIdentifier(chat)), chat.resumed, let id = chat.sessionId else { continue }
-            if let session = byId[SavedTabs.draftKey(chat.provider.id, id)] {
-                if session.archived { discardRecovery(provider: chat.provider.id, session: id); close(tab, remember: false) } else { chat.adoptName(session.title) }
-            } else if listed.contains(chat.provider.id) {
-                discardRecovery(provider: chat.provider.id, session: id)
-                close(tab, remember: false)
-            }
+            guard let session = byId[SavedTabs.draftKey(chat.provider.id, id)] else { continue }
+            if session.archived { discardRecovery(provider: chat.provider.id, session: id); close(tab, remember: false) } else { chat.adoptName(session.title) }
         }
     }
 
-    func archive(_ session: SessionSummary) async {
+    @discardableResult
+    func archive(_ session: SessionSummary, asked: Bool = false) async -> Bool {
         if let box {
-            guard await box.archiveSession(session.id, true) else { return }
+            let busy = tabs.first { ($0.chat?.services as? BoxChatServices)?.chatId == session.id && $0.agent == nil }?.chat?.isBusy == true
+            if !asked, busy, await !Self.archiveAsk(session.title) { return false }
+            guard await box.archiveSession(session.id, true, force: busy) else { return false }
             if let tab = tabs.first(where: { ($0.chat?.services as? BoxChatServices)?.chatId == session.id && $0.agent == nil }) {
                 close(tab, remember: false)
             }
-            return setArchived(session.id, true)
+            setArchived(session.id, true)
+            return true
         }
         let provider = Registry.provider(for: session.agent).id
-        discardRecovery(provider: provider, session: session.id)
-        if let tab = tab(for: session.id, provider: provider) { close(tab, remember: false) }
+        let open = tab(for: session.id, provider: provider)
+        if !asked, open?.chat?.isBusy == true, await !Self.archiveAsk(session.title) { return false }
+        if let open { close(open) }
         if KoreForks.shared.find(cli: provider, id: session.id)?.made == false {
+            discardRecovery(provider: provider, session: session.id)
             KoreForks.shared.forget(cli: provider, id: session.id)
             history.remove(session.id)
-            return
+            return true
         }
-        await history.cliArchive(session, true)
+        guard await history.cliArchive(session, true) else { return false }
+        discardRecovery(provider: provider, session: session.id)
         setArchived(session.id, true)
+        return true
     }
+
 
     func rename(_ session: SessionSummary, to name: String) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1146,7 +1156,7 @@ package final class Workspace {
         }
         let provider = Registry.provider(for: session.agent).id
         KoreForks.shared.rename(cli: provider, id: session.id, to: name)
-        if let chat = tab(for: session.id)?.chat {
+        if let chat = shown(session.id)?.chat {
             await chat.applyRename(name)
         } else if KoreForks.shared.find(cli: provider, id: session.id)?.made == false {
         } else {
@@ -1201,9 +1211,9 @@ package final class Workspace {
     }
 
     func openChat(_ session: SessionSummary) -> Chat? {
-        if let chat = tab(for: session.id, provider: Registry.provider(for: session.agent).id)?.chat { return chat }
-        guard box != nil else { return nil }
-        return tabs.first { $0.agent == nil && ($0.chat?.services as? BoxChatServices)?.chatId == session.id }?.chat
+        if let chat = shown(session.id, provider: Registry.provider(for: session.agent).id)?.chat { return chat }
+        guard let box else { return nil }
+        return tabs.first { $0.agent == nil && ($0.chat?.services as? BoxChatServices)?.chatId == session.id }?.chat ?? box.shownChat(session.id)
     }
 
     func historyIsCurrent(_ row: SessionSummary) -> Bool {
@@ -1280,6 +1290,7 @@ package final class Workspace {
         saveQueued = false
         guard !isClosed, Self.persists(folder) else { return }
         if let box { return boxLaysOut ? sayBoxLayout() : saveBoxGroups(box.key) }
+        localCopy?.keepStarted(tabs)
         SavedTabs.store(persistenceSnapshot(), for: folder)
     }
 
@@ -1315,17 +1326,6 @@ package final class Workspace {
 
     static func boxWindows(_ alias: String) -> [Workspace] {
         open.values.filter { !$0.isClosed && $0.box?.alias == alias }.sorted { ($0.box?.folder ?? "") < ($1.box?.folder ?? "") }
-    }
-
-    static func boxChat(alias: String, id: String) -> Chat? {
-        for workspace in boxWindows(alias) {
-            for tab in workspace.tabs {
-                for chat in [tab.chat] + (tab.board.map { Array($0.chats.values) } ?? []) {
-                    if let chat, (chat.services as? BoxChatServices)?.chatId == id { return chat }
-                }
-            }
-        }
-        return nil
     }
 
     static func keptBoxGroups(alias: String) -> [(folder: String, groups: KeptTabGroups)] {
@@ -1393,13 +1393,7 @@ package final class Workspace {
                 if chat.services is BoxChatServices { return BoxOpeners.keep(chat) }
                 save()
             }
-            chat.onDraftChanged = { [weak self, weak chat] in
-                guard let self, let chat else { return }
-                if LinkTaps.on { LinkTaps.draft?(chat) }
-                if let services = chat.services as? BoxChatServices { return services.draftChanged(chat) }
-                rememberDraft(chat)
-                save()
-            }
+            watchDraft(chat)
         }
     }
 
@@ -1409,7 +1403,7 @@ package final class Workspace {
         return "/" + command.name + (draft.text.isEmpty ? "" : " " + draft.text)
     }
 
-    private func rememberDraft(_ chat: Chat) {
+    func rememberDraft(_ chat: Chat) {
         guard let session = chat.listedId else { return }
         let key = SavedTabs.draftKey(chat.provider.id, session)
         let draft = chat.composerDraft
@@ -1492,7 +1486,7 @@ package final class Workspace {
                 select(existing); return true
             }
             if let provider = entry.tab.provider, let id = entry.tab.session,
-                let existing = self.tab(for: id, provider: provider) { select(existing); return true }
+                let existing = shown(id, provider: provider) { show(existing); return true }
             var value = entry.tab
             if let provider = value.provider, let id = value.session,
                 let latest = drafts[SavedTabs.draftKey(provider, id)] { value.draft = latest }
@@ -1612,7 +1606,7 @@ extension Workspace {
         if let displaced, let index = tabs.firstIndex(where: { $0 === tab }) { tabs.insert(displaced, at: index) }
         for other in tabs where other.chat === chat && other.agent != nil { tabs.removeAll { $0 === other } }
         tab.onChatChanged = nil
-        chat.onDraftChanged = nil
+        watchDraft(chat)
         tabs.removeAll { $0 === tab }
         if tabs.isEmpty { tabs = [ChatTab()] }
         if activeID == tab.id || !tabs.contains(where: { $0.id == activeID }) { activeID = boardTab.id }
@@ -1654,7 +1648,7 @@ extension Workspace {
 
     func returnToStrip(_ chats: [Chat], after boardTab: ChatTab, select: Bool = false) {
         guard !chats.isEmpty else { return }
-        var index = (tabs.firstIndex { $0 === boardTab } ?? tabs.count - 1) + 1
+        var index = newTabIndex((tabs.firstIndex { $0 === boardTab } ?? tabs.count - 1) + 1, from: boardTab)
         for chat in chats {
             let tab = ChatTab()
             tab.chat = chat
@@ -1674,7 +1668,9 @@ extension Workspace {
     }
 
     func bindBoard(_ tab: ChatTab) {
-        tab.board?.onChange = { [weak self] in
+        watchTiles(tab)
+        tab.board?.onChange = { [weak self, weak tab] in
+            if let tab { self?.watchTiles(tab) }
             self?.save()
             if self?.boxLaysOut == true { self?.boxLayoutSoon() }
         }

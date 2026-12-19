@@ -3,6 +3,7 @@ import ImageIO
 import WebKit
 import KoreCore
 import SwiftUI
+import UniformTypeIdentifiers
 import src
 
 @MainActor final class NotebookRichCache {
@@ -186,8 +187,8 @@ private struct NotebookOutputItem: View {
         }
     }
 
-    private func openPicture(_ data: Data, ext: String = "png") {
-        if let url = NotebookScratch.write(data, name: "Output \(index + 1)", ext: ext) { open(url) }
+    private func openPicture(_ data: Data, ext: String? = nil) {
+        if let url = NotebookScratch.write(data, name: "Output \(index + 1)", ext: ext ?? NotebookScratch.ext(data)) { open(url) }
     }
 }
 
@@ -197,9 +198,9 @@ private struct NotebookOutputItem: View {
         board.clearContents()
         let outputs = cell.outputs
         if outputs.count == 1, let only = outputs.first, case .image(let data) = rich(only, cell.id, 0, editor),
-            let type = ImageDecode.source(data).flatMap(CGImageSourceGetType)
+            let type = NotebookScratch.type(data)
         {
-            board.setData(data, forType: .init(type as String))
+            board.setData(data, forType: .init(type.identifier))
         } else if outputs.count == 1, let only = outputs.first, case .table(let table) = rich(only, cell.id, 0, editor) {
             board.setString(table.tsv, forType: .string)
         } else {
@@ -211,7 +212,7 @@ private struct NotebookOutputItem: View {
         let outputs = cell.outputs
         if outputs.count == 1, let only = outputs.first {
             switch rich(only, cell.id, 0, editor) {
-            case .image(let data): if let url = NotebookScratch.write(data, name: "Output", ext: "png") { open(url) }; return
+            case .image(let data): if let url = NotebookScratch.write(data, name: "Output", ext: NotebookScratch.ext(data)) { open(url) }; return
             case .svg(let svg): if let url = NotebookScratch.write(Data(svg.utf8), name: "Output", ext: "svg") { open(url) }; return
             case .table(let table): if let url = NotebookScratch.write(Data(table.csv.utf8), name: "Output", ext: "csv") { open(url) }; return
             default: break
@@ -247,6 +248,13 @@ enum NotebookScratch {
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }()
+
+    static func type(_ data: Data) -> UTType? {
+        if data.starts(with: Data("%PDF".utf8)) { return .pdf }
+        return ImageDecode.source(data).flatMap(CGImageSourceGetType).flatMap { UTType($0 as String) }
+    }
+
+    static func ext(_ data: Data) -> String { type(data)?.preferredFilenameExtension ?? "png" }
 
     static func write(_ data: Data, name: String, ext: String) -> URL? {
         let stamp = UUID().uuidString.prefix(6)
@@ -412,7 +420,7 @@ private struct NotebookTraceback: View {
     }
 }
 
-private struct NotebookPicture: View {
+struct NotebookPicture: View {
     static func size(_ data: Data) -> CGSize? {
         guard data.count >= 24, data.starts(with: [0x89, 0x50, 0x4E, 0x47]) else { return nil }
         func int(_ at: Int) -> CGFloat {

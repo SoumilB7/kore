@@ -66,4 +66,20 @@ struct TransportReadErrorTests {
         #expect(all.data == Data("said".utf8) && all.failed == nil)
         #expect(pipe.fileHandleForReading.readNow() == .end)
     }
+
+    @Test func aReadAlreadyUnderWayWhenTheLinkClosesNeverReadsTheClosedHandle() async throws {
+        let input = Pipe()
+        let output = Pipe()
+        let transport = PipeTransport(input: input.fileHandleForReading, output: output.fileHandleForWriting)
+        try transport.start()
+        let read = try #require(input.fileHandleForReading.readabilityHandler)
+        transport.close()
+        read(input.fileHandleForReading)
+        var got: [TransportEvent] = []
+        for await event in transport.events {
+            got.append(event)
+            if case .closed = event { break }
+        }
+        #expect(got.count == 1)
+    }
 }

@@ -32,7 +32,9 @@ enum MarkdownMath {
     }
 
     static func extract(_ source: String) -> Extracted {
-        guard hasDollar(source) || source.contains("\\begin{") else { return Extracted(text: source, formulas: []) }
+        guard hasDollar(source) || source.contains("\\begin{") || source.contains("\\(") || source.contains("\\[") else {
+            return Extracted(text: source, formulas: [])
+        }
         if let found = kept.object(forKey: source as NSString) { return found.extracted }
         let extracted = scan(source)
         kept.setObject(Kept(extracted), forKey: source as NSString)
@@ -98,6 +100,22 @@ enum MarkdownMath {
             }
             lineStart = c == "\n"
             switch c {
+            case "\\" where i + 1 < chars.count && chars[i + 1] == "(":
+                if let at = find(["\\", ")"], from: i + 2) {
+                    out += token(inline, String(chars[(i + 2)..<at]))
+                    i = at + 2
+                } else {
+                    out += "\\("
+                    i += 2
+                }
+            case "\\" where i + 1 < chars.count && chars[i + 1] == "[":
+                if let at = find(["\\", "]"], from: i + 2) {
+                    out += "\n\n" + token(display, String(chars[(i + 2)..<at])) + "\n\n"
+                    i = at + 2
+                } else {
+                    out += "\\["
+                    i += 2
+                }
             case "\\" where i + 1 < chars.count:
                 out.append(c)
                 out.append(chars[i + 1])

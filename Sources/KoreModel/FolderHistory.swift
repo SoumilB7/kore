@@ -89,10 +89,14 @@ package final class FolderHistory {
         await afterRead?()
     }
 
-    package func cliArchive(_ session: SessionSummary, _ on: Bool) async {
+    @discardableResult
+    package func cliArchive(_ session: SessionSummary, _ on: Bool) async -> Bool {
         let provider = Registry.provider(for: session.agent)
-        if let seam = archiveSeam() { return seam(provider.id, session.id, on) }
-        await provider.setArchived(session.id, on, place().folder)
+        if let seam = archiveSeam() {
+            seam(provider.id, session.id, on)
+            return true
+        }
+        return await provider.setArchived(session.id, on, place().folder)
     }
 
     package func setArchived(_ id: String, _ archived: Bool) {

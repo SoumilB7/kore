@@ -295,7 +295,7 @@ struct ComposerView: View {
                 return true
             }
             let queue = view.key.map(ComposerTextView.isQueueKey) ?? false
-            if acceptSlash() == .ignored, acceptMentionKey() == .ignored { chat.send(queue: queue) }
+            if acceptSlash() == .ignored, acceptMentionKey() == .ignored { PendingRenders.after(chat) { chat.send(queue: queue) } }
             return true
         case #selector(NSResponder.insertBacktab(_:)):
             chat.cycleMode()
@@ -426,10 +426,13 @@ struct ComposerView: View {
         switch action {
         case .copy, .cut:
             guard view.wholeDraft, view.shown == chat.draft else { return false }
+            let board = DraftClipboard.pasteboard
+            let before = board.changeCount
             DraftClipboard.copy(
-                provider: chat.provider.id, text: chat.draft, command: chat.command, attachments: chat.attachments, to: DraftClipboard.pasteboard)
+                provider: chat.provider.id, text: chat.draft, command: chat.command, attachments: chat.attachments,
+                box: (chat.services as? BoxChatServices)?.connection.alias, to: board)
             UILog.event(action == .cut ? "composer-cut-all" : "composer-copy-all", Self.counts(chat.attachments, command: chat.command))
-            if action == .cut {
+            if action == .cut, board.changeCount != before, DraftClipboard.isOn(board) {
                 if view.string.isEmpty {
                     setMore(attachments: [], command: nil)
                     view.endWholeDraft()
@@ -444,7 +447,7 @@ struct ComposerView: View {
     }
 
     private func pasteDraft(from board: NSPasteboard, into chat: Chat) -> Bool {
-        guard let pasting = DraftClipboard.pasting(from: board) else { return false }
+        guard let pasting = DraftClipboard.pasting(from: board, box: (chat.services as? BoxChatServices)?.connection.alias) else { return false }
         Task { @MainActor in
             guard let (draft, urls) = await pasting.value, pasteChat.value === chat else { return }
             paste(draft, urls: urls, into: chat)

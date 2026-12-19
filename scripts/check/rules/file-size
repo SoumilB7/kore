@@ -1,0 +1,5 @@
+#!/bin/zsh
+# Swift files over 1,500 lines: none new, and each only shrinks
+cd $KORE_CHECK_ROOT
+find Sources Tests -name '*.swift' -not -path '*/.build*' -print0 | xargs -0 wc -l | awk '$2 != "total" && $1 > 1500 { printf "file-size:%s\t%d\n", $2, $1 }'
+exit 0

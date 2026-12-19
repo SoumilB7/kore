@@ -1,0 +1,36 @@
+#!/bin/zsh
+# usage: scripts/check-waits [--update]: real-time waits in tests (sleeps, wall-clock deadlines),
+# counted per file against scripts/waits.baseline. A file may only go down; a new file starts at 0.
+# --update writes today's counts (only after counts fell, or to start the baseline).
+cd "${0:A:h}/.." || exit 2
+baseline=scripts/waits.baseline
+pattern='Task\.sleep|usleep\(|Thread\.sleep|(^|[^.A-Za-z])sleep\(|Date\(\)\.addingTimeInterval\(|Date\(timeIntervalSinceNow:|ContinuousClock\.now \+|DispatchTime\.now\(\) \+|\.now\(\) \+ \.(seconds|milliseconds)'
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then files=(${(f)"$(git ls-files -co --exclude-standard -- 'Tests/*.swift')"})
+else files=(${(f)"$(find Tests -name '*.swift' -not -path '*/.build*' | sort)"}); fi
+now=$(print -l $files | xargs rg -c --no-config --with-filename -e "$pattern" 2>/dev/null | sort)
+if [[ ${1:-} == --update ]]; then
+  print -r -- "$now" > $baseline
+  print "waits baseline: $(print -r -- "$now" | awk -F: '{s+=$2} END{print s+0}') in $(print -r -- "$now" | grep -c .) files"
+  exit 0
+fi
+typeset -A was
+[[ -f $baseline ]] && for line in ${(f)"$(<$baseline)"}; do was[${line%:*}]=${line##*:}; done
+bad=0 total=0
+for line in ${(f)now}; do
+  f=${line%:*} n=${line##*:}
+  total=$(( total + n ))
+  if (( n > ${was[$f]:-0} )); then
+    print "✘ waits $f: $n real-time waits (was ${was[$f]:-0}): wait on an event or a virtual clock"
+    grep -nE "$pattern" $f | sed 's/^/    /' | head -5
+    bad=1
+  fi
+done
+if [[ -f scripts/known-flakes.tsv ]]; then
+  for line in ${(f)"$(grep -v '^#' scripts/known-flakes.tsv)"}; do
+    t=${line%%$'\t'*} rest=${line#*$'\t'}; n=${rest%%$'\t'*}
+    if [[ $t == storyline ]]; then grep -rqE "class $n\b" Sources/KoreStorylines/Catalogue 2>/dev/null
+    else grep -rqE "func $n\(" Tests/$t 2>/dev/null; fi || { print "✘ known-flakes: $t $n is no test there any more"; bad=1 }
+  done
+fi
+print "waits $total in tests (baseline $(awk -F: '{s+=$2} END{print s+0}' $baseline 2>/dev/null || print 0))"
+exit $bad

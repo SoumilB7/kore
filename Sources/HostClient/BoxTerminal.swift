@@ -30,12 +30,17 @@ package final class BoxPty {
     package private(set) var shell: String?
     package private(set) var exitCode: Int32?
     package private(set) var busy = false
-    package private(set) var stood: Int64 = 0
+    private(set) var stood: Int64 = 0
 
     package var output: (@MainActor (Data, _ reset: Bool) -> Void)?
     package var exited: (@MainActor (Int32) -> Void)?
     package var failed: (@MainActor (String) -> Void)?
     package var opened: (@MainActor (String) -> Void)?
+    package var unsent: (@MainActor (String?) -> Void)?
+    private(set) var unsentLine: String?
+
+    private final class Holder { weak var pty: BoxPty? }
+    private static var holders: [String: Holder] = [:]
 
     private var size: (cols: Int, rows: Int)
     private var sentSize: (cols: Int, rows: Int)?
@@ -57,6 +62,32 @@ package final class BoxPty {
         ptyId = left.ptyId
         shell = left.shell
         resuming = true
+        hold(left.ptyId)
+    }
+
+    static func held(_ alias: String, _ ptyId: String) -> Bool { holders[alias + "\u{0}" + ptyId]?.pty != nil }
+
+    private func hold(_ id: String) {
+        let key = connection.alias + "\u{0}" + id
+        if let other = Self.holders[key]?.pty, other !== self { return }
+        let holder = Holder()
+        holder.pty = self
+        Self.holders[key] = holder
+    }
+
+    private func holds(_ id: String) -> Bool { Self.holders[connection.alias + "\u{0}" + id]?.pty === self }
+
+    private func stopListening(_ id: String) {
+        guard holds(id) else { return }
+        Self.holders[connection.alias + "\u{0}" + id] = nil
+        connection.boxReaders[BoxStreams.pty(id)] = nil
+        connection.onSnapshot(BoxStreams.pty(id), nil)
+    }
+
+    private func say(unsent line: String?) {
+        guard line != unsentLine else { return }
+        unsentLine = line
+        unsent?(line)
     }
 
     private var resuming = false
@@ -104,13 +135,15 @@ package final class BoxPty {
         shell = answer?.shell
         opened?(answer?.shell ?? "shell")
         if !early.isEmpty {
-            input(early)
+            _ = send(early, to: id)
             early = Data()
         }
         if size != ask { resize(cols: size.cols, rows: size.rows) }
     }
 
     private func listen(_ id: String) {
+        hold(id)
+        guard holds(id) else { return }
         connection.boxReaders[BoxStreams.pty(id)] = { [weak self] data in self?.pushed(data) }
         connection.onSnapshot(BoxStreams.pty(id)) { [weak self] in self?.reattach() }
     }
@@ -118,16 +151,27 @@ package final class BoxPty {
     package func input(_ bytes: Data) {
         guard !closed, exitCode == nil else { return }
         guard let ptyId else {
-            if early.count < PtyWire.inputMax { early.append(bytes) }
+            guard early.count + bytes.count <= PtyWire.inputMax else { return say(unsent: Self.tooEarly) }
+            early.append(bytes)
             return
         }
+        if send(bytes, to: ptyId) { say(unsent: nil) }
+    }
+
+    private func send(_ bytes: Data, to ptyId: String) -> Bool {
         var at = bytes.startIndex
         while at < bytes.endIndex {
             let end = bytes.index(at, offsetBy: PtyWire.inputMax, limitedBy: bytes.endIndex) ?? bytes.endIndex
-            connection.post(StreamWire.encode(PtyInput(ptyId: ptyId, data: bytes[at..<end])))
+            guard connection.post(StreamWire.encode(PtyInput(ptyId: ptyId, data: bytes[at..<end]))) else {
+                say(unsent: "Not sent: \(NodeNames.name(connection.alias)) is offline")
+                return false
+            }
             at = end
         }
+        return true
     }
+
+    static let tooEarly = "Not sent: too much typed before the shell opened"
 
     package func resize(cols: Int, rows: Int) {
         guard PtyWire.validSize(cols, rows) else { return }
@@ -140,16 +184,14 @@ package final class BoxPty {
         closed = true
         if let waitingKey { connection.onSnapshot(waitingKey, nil) }
         guard let ptyId else { return }
-        connection.boxReaders[BoxStreams.pty(ptyId)] = nil
-        connection.onSnapshot(BoxStreams.pty(ptyId), nil)
+        stopListening(ptyId)
     }
 
     package func close() {
         closed = true
         if let waitingKey { connection.onSnapshot(waitingKey, nil) }
         guard let ptyId else { return }
-        connection.boxReaders[BoxStreams.pty(ptyId)] = nil
-        connection.onSnapshot(BoxStreams.pty(ptyId), nil)
+        stopListening(ptyId)
         if exitCode == nil { connection.post(StreamWire.encode(PtyClose(ptyId: ptyId))) }
     }
 
@@ -174,10 +216,7 @@ package final class BoxPty {
             guard let end = try? decoder.decode(PtyExit.self, from: data), exitCode == nil else { return }
             exitCode = end.code
             busy = false
-            if let ptyId {
-                connection.boxReaders[BoxStreams.pty(ptyId)] = nil
-                connection.onSnapshot(BoxStreams.pty(ptyId), nil)
-            }
+            if let ptyId { stopListening(ptyId) }
             exited?(end.code)
         default:
             break
@@ -196,8 +235,7 @@ package final class BoxPty {
             if result.ok { sentSize = size }
             guard !result.ok, answer?.gone == true, !closed, exitCode == nil else { return }
             exitCode = -1
-            connection.boxReaders[BoxStreams.pty(ptyId)] = nil
-            connection.onSnapshot(BoxStreams.pty(ptyId), nil)
+            stopListening(ptyId)
             failed?("This terminal ended on \(NodeNames.name(connection.alias))")
             exited?(-1)
         }
@@ -219,6 +257,6 @@ extension HostConnection {
         guard isOnline, caps.contains(PtyWire.listCap) else { return [] }
         let (result, raw) = await commandRaw { StreamWire.encode(PtyList(id: $0)) }
         guard result.ok, let raw, let listed = try? JSONDecoder().decode(PtyListed.self, from: raw) else { return [] }
-        return listed.ptys
+        return listed.ptys.filter { !BoxPty.held(alias, $0.ptyId) }
     }
 }

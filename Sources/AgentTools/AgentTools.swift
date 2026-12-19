@@ -72,7 +72,7 @@ package enum AgentTools {
             ], required: ["chat"]),
         Tool(
             name: "kore_pending", command: "cards.list",
-            description: "Cards waiting on the user across chats (permissions, questions, plans). Read only: only the user answers them.",
+            description: "Cards waiting on the user across chats (permissions, questions, plans). Read only: kore_answer answers them.",
             args: [("chat", "string", "Only this chat's cards.")], required: []),
         Tool(
             name: "kore_history", command: "history.list", description: "A Kore window's past chats, newest first.",

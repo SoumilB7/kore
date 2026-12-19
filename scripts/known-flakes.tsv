@@ -1,0 +1,8 @@
+# Known flaky tests: <test target, or storyline>	<test function or storyline>	<why, and where it was seen>. The gate reruns one alone once when it fails; it counts as flaky only if that rerun passes. Take a line out once its test waits on events.
+KoreNetSystemTests	c07BoxTailscaledStopsWithAWindowOpen	a real-time 10 s bound: 22 s under a busy gate (2026-12-12)
+KoreUITests	resumeSendsOnlyTheTickedChats	failed in gates 548db98e (12-09) and 91f75d8d (12-12), passes alone
+storyline	TranscriptEndHoldsOnResize	a resize hold that misses under load (gates 80d6e7ab, 91f75d8d)
+storyline	TranscriptHoldsOnResize	a resize hold that misses under load (gates 9eac06c4, base storyline flakes 12-12)
+storyline	PinchZoomAnswerActions	pinch under load (gate 9eac06c4, base storyline flakes 12-12)
+storyline	ScrollJumpClaude	scroll under load (base storyline flakes 12-12)
+storyline	ZoomKeepsPlace	a live pinch drifts 6–7 pt or never finishes, never via ⌘± (codex: base 07d8e793 1/10 pinch out 6.1 pt; 2/15 with scroll attribution: pinch in 7.4 pt, pinch out timed out; 2026-12-14)

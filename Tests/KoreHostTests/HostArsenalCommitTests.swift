@@ -492,6 +492,24 @@ struct HostArsenalCommitTests {
         #expect(said?.ok == false && said?.code == .confirmClose && rig.host.chat(target.id) != nil, "\(String(describing: said))")
     }
 
+    @Test func aHelperAloneInItsWindowClosesOrArchivesItself() async throws {
+        let made = Made()
+        let (rig, hc, other) = try kit.rig(made)
+        defer { rig.finish() }
+        let sub = rig.folder.appendingPathComponent("helpers")
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        let served = try #require(rig.host.addFolder(sub.path))
+        let helper = try #require(rig.host.newChat(folder: served, provider: "claude", modelId: nil))
+        rig.host.spentNew(helper, by: hc)
+        #expect(!rig.host.lastTab(helper, by: hc), "its opener opened all of that window")
+        #expect(rig.host.archiveHold(helper, by: helper) == nil, "a helper alone in its window archives itself at turn end")
+        #expect(rig.host.lastTab(helper, by: other), "another chat didn't open it")
+        let stranger = try #require(rig.host.newChat(folder: served, provider: "claude", modelId: nil))
+        #expect(!rig.host.lastTab(helper, by: other) && !rig.host.lastTab(stranger, by: hc), "two tabs: neither is the last")
+        rig.host.close(helper)
+        #expect(rig.host.lastTab(stranger, by: hc) && rig.host.archiveHold(stranger, by: stranger) != nil, "the owner's own chat stays for the owner")
+    }
+
     @Test func theBoxsWordsAssumeNoMac() {
         let text = HostServices.instructions(host: "mybox") + HostServices.toolInstructions
         #expect(!text.contains("on their Mac.") && text.contains("whether or not Kore on the user's Mac or phone is connected"))

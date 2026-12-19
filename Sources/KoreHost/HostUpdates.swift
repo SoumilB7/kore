@@ -26,12 +26,29 @@ struct UpdateReceive {
     }
 }
 
+extension HostChat {
+    var restartEnds: Bool {
+        guard let chat else { return false }
+        return running || !idle || chat.approvals.offerImplementPlan || !chat.arsenalRecord.queue.isEmpty
+            || !chat.transcriptView.runningAgents.isEmpty
+    }
+}
+
 extension HostDaemon {
+    var restartEnds: (chats: Int, terminals: Int) { (chats.filter(\.restartEnds).count, terminals.running) }
+
     func noteChats() {
-        let now = [chats.filter(\.running).count, chats.filter(\.cliRunning).count]
+        let ends = restartEnds
+        let now = [ends.chats, chats.filter(\.cliRunning).count, ends.terminals]
         guard now != chatsNoted else { return }
         chatsNoted = now
-        try? HostPaths.privateFile(Data("\(now[0]) \(now[1])\n".utf8), to: paths.chatsState)
+        try? HostPaths.privateFile(Data("\(now[0]) \(now[1]) \(Self.version) \(getpid()) \(now[2])\n".utf8), to: paths.chatsState)
+    }
+
+    func restartBusy() -> String? {
+        noteChats()
+        let ends = restartEnds
+        return HostUpdate.busyLine(working: ends.chats, terminals: ends.terminals)
     }
 
     func updateKeep(_ data: Data, from client: LinkClient) {
@@ -57,14 +74,14 @@ extension HostDaemon {
             client.denied(UpdateWire.update)
             return answer(.failed, "Updating this box needs a Mac with full control.")
         }
-        let working = chats.filter(\.running).count
-        if working > 0 { return answer(.busy, working == 1 ? "1 chat is working" : "\(working) chats are working") }
-        if !ReleaseManifest.newer(ask.version, than: Self.version) { return answer(.current, "kore-host \(Self.version) is current") }
+        if let busy = restartBusy() { return answer(.busy, busy) }
+        let signs = ask.version == Self.version && UpdateState.load(paths).unsignedBy(current: Self.version) != nil
+        if !ReleaseManifest.newer(ask.version, than: Self.version), !signs { return answer(.current, "kore-host \(Self.version) is current") }
         guard updating == nil, receiving == nil else { return answer(.busy, "an update is already running") }
         let by = Self.oneLine(ask.by)
         if ask.from == UpdateWire.fromMac { return receive(ask, by: by, from: client) }
         HostJournal.note("update asked", ["to": ask.version, "by": by])
-        guard runUpdate(["update", "--by", by], id: ask.id, client: client, online: true) else { return answer(.failed, "couldn't start kore-host update") }
+        guard runUpdate(["update", "--by", by] + (signs ? ["--force"] : []), id: ask.id, client: client, online: true) else { return answer(.failed, "couldn't start kore-host update") }
         answer(.started, "updating to \(ask.version)")
     }
 
@@ -108,8 +125,7 @@ extension HostDaemon {
             return answer(.failed, "Putting a build on this box needs a Mac with full control.")
         }
         guard !version.isEmpty, version.allSatisfy({ $0.isNumber || $0 == "." }) else { return answer(.failed, "that build has no version") }
-        let working = chats.filter(\.running).count
-        if working > 0 { return answer(.busy, working == 1 ? "1 chat is working" : "\(working) chats are working") }
+        if let busy = restartBusy() { return answer(.busy, busy) }
         if ReleaseManifest.newer(Self.version, than: version), push.downgrade != true {
             return answer(.older, "kore-host \(Self.version) here is newer than \(version)")
         }

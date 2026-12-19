@@ -6,6 +6,7 @@ import Testing
 @testable import KoreUI
 @testable import src
 
+extension HostOverrideTests {
 @MainActor
 @Suite("Arsenal: agents' Always rules at a chat", .serialized)
 struct AgentRulesChatTests {
@@ -119,3 +120,6 @@ struct AgentRulesChatTests {
         #expect(ClaudeBackend.askHook(for: "default", pass: nil, agentRules: nil) == nil)
     }
 }
+}
+
+typealias AgentRulesChatTests = HostOverrideTests.AgentRulesChatTests

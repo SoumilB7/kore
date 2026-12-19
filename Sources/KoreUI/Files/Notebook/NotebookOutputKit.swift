@@ -4,7 +4,18 @@ import src
 enum NotebookOutputKit {}
 
 enum NotebookRich: Equatable, Sendable {
-    static func pick(_ bundle: MimeBundle) -> NotebookRich { pick { bundle.text($0) } }
+    static let noRenderer = "No renderer could be found for output. It has the following mimetypes: "
+
+    static func pick(_ bundle: MimeBundle) -> NotebookRich {
+        let rich = pick { bundle.text($0) }
+        guard rich == .nothing else { return rich }
+        if let pdf = bundle.text("application/pdf"), let bytes = Data(base64Encoded: pdf, options: .ignoreUnknownCharacters) { return .image(bytes) }
+        if let key = bundle.items.keys.sorted().first(where: { $0 == "application/json" || $0.hasSuffix("+json") }), let json = bundle.items[key] {
+            return .text(json.pythonJSON())
+        }
+        let types = bundle.items.keys.sorted()
+        return types.isEmpty ? .nothing : .text(noRenderer + types.joined(separator: ", "))
+    }
 
     case image(Data)
     case svg(String)

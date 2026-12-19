@@ -31,6 +31,9 @@ package final class CodexTranslator {
     var nextTurnQueued: String?
     var remoteActive = false
     var ownTurnSent = false
+    private var turnHadPrompt = false
+
+    func compactRefused() { compactRequested = false }
     private var remoteTurn = false
     private var phases: [String: String] = [:]
     private var streamedText: Set<String> = []
@@ -54,6 +57,8 @@ package final class CodexTranslator {
     private var finishedBy: [String: String] = [:]
     private var childRan: Set<String> = []
     private var lastText: [String: String] = [:]
+    private var failures: [String: String] = [:]
+    private var failedUnsaid: Set<String> = []
     package var agentThreads: [String: CodexAgentThread] = [:]
     private var lookedUp: Set<String> = []
     package var log: AgentLog = .shared
@@ -94,6 +99,7 @@ package final class CodexTranslator {
         turn = id
         lastItem = nil
         turnUserItems.removeAll()
+        turnHadPrompt = false
         turnItems = []
         finalMarked = false
         if !replaying {
@@ -188,6 +194,10 @@ package final class CodexTranslator {
         case .turnCompleted(let result):
             if case .sub(let thread) = agent {
                 childTurns[thread] = nil
+                if result.status == "failed", let why = result.errorMessage {
+                    failures[thread] = Self.cleanError(why)
+                    if failedUnsaid.remove(thread) != nil { out.append(.agentFinished(id: thread, .failed, result: failures[thread])) }
+                }
                 if !replaying { commandsOutlived(agent: agent) }
                 if result.status != "interrupted" { outlived(agent) }
                 if background.contains(thread) {
@@ -219,7 +229,7 @@ package final class CodexTranslator {
                 compactRequested = false
                 if result.status != "completed" {
                     out.append(.compactionFailed(Self.cleanError(result.errorMessage ?? "Compaction \(result.status)")))
-                    if ownTurn || result.status != "interrupted" { outcome = .completed }
+                    if !turnHadPrompt, ownTurn || result.status != "interrupted" { outcome = .completed }
                 }
             }
             finishTurn(turn ?? result.turnId, outcome, duration: result.durationMs.map { .milliseconds($0) })
@@ -303,6 +313,7 @@ package final class CodexTranslator {
         if !replaying { commands.started(item, agent: agent, turn: agent.sub.map { spawnedIn[$0] } ?? turn, at: .now) }
         if agent == .main, !replaying {
             if item.type == "userMessage" {
+                turnHadPrompt = true
                 if remoteActive, remoteMessage(item) { return }
                 acknowledgeSteer(item, via: "item-started")
                 return
@@ -497,7 +508,7 @@ package final class CodexTranslator {
             switch raw["kind"]?.string {
             case "completed": finish(thread, .completed, by: item.id, source: .agentItem)
             case "interrupted": finish(thread, .stopped, by: item.id, source: .agentItem)
-            case "errored", "failed": finish(thread, .failed, by: item.id, source: .agentItem)
+            case "errored", "failed": finish(thread, .failed, by: item.id, source: .agentItem, why: raw["message"]?.string)
             default: break
             }
             return
@@ -517,7 +528,7 @@ package final class CodexTranslator {
         for (thread, state) in raw["agentsStates"]?.object ?? [:] {
             switch state["status"]?.string {
             case "completed": finish(thread, .completed, source: .agentItem)
-            case "errored", "failed": finish(thread, .failed, source: .agentItem)
+            case "errored", "failed": finish(thread, .failed, source: .agentItem, why: state["message"]?.string)
             case "interrupted", "shutdown", "closed": finish(thread, .stopped, source: .agentItem)
             default: break
             }
@@ -554,9 +565,15 @@ package final class CodexTranslator {
         return false
     }
 
-    private func finish(_ thread: String, _ status: AgentStatus, by item: String? = nil, source: AgentLog.Source, via: String? = nil) {
+    private func finish(
+        _ thread: String, _ status: AgentStatus, by item: String? = nil, source: AgentLog.Source, via: String? = nil, why: String? = nil
+    ) {
         if let item, let earlier = finishedBy.updateValue(item, forKey: thread), earlier != item {
             finished.remove(thread)
+        }
+        let said = status == .failed ? why.flatMap { $0.isEmpty ? nil : Self.cleanError($0) } : nil
+        if let said, finished.contains(thread), failedUnsaid.remove(thread) != nil {
+            return out.append(.agentFinished(id: thread, .failed, result: said))
         }
         guard finished.insert(thread).inserted else { return }
         if !replaying {
@@ -566,7 +583,10 @@ package final class CodexTranslator {
         if info?.tokens != nil || info?.duration != nil {
             out.append(.agentProgress(id: thread, AgentProgress(tokens: info?.tokens, duration: info?.duration)))
         }
-        out.append(.agentFinished(id: thread, status, result: lastText[thread] ?? info?.result))
+        let reason = status == .failed ? said ?? failures[thread] : nil
+        if status == .failed, reason == nil { failedUnsaid.insert(thread) }
+        let result = status == .failed ? reason ?? lastText[thread] : lastText[thread] ?? info?.result
+        out.append(.agentFinished(id: thread, status, result: result))
     }
 
     func isFinished(_ thread: String) -> Bool { finished.contains(thread) }
@@ -649,6 +669,9 @@ package final class CodexTranslator {
     private func resume(_ thread: String) {
         finished.remove(thread)
         finishedBy[thread] = nil
+        lastText[thread] = nil
+        failures[thread] = nil
+        failedUnsaid.remove(thread)
         out.append(.agentResumed(id: thread))
         if !replaying { log.resumed("codex", chat: threadId, agent: thread) }
     }

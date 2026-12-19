@@ -31,6 +31,22 @@ struct BoxUpdatesTests {
 
     func types(_ sent: Sent) -> [String] { sent.messages.compactMap(StreamWire.type) }
 
+    @Test func aBoxWithBackgroundWorkACardOrAQueuedSendCountsAsWorking() {
+        func meta(_ shape: (inout ChatMeta) -> Void) -> ChatMeta {
+            var meta = ChatMeta(
+                id: "c", provider: "codex", title: "c", state: .idle, mode: .init(id: "default", level: .manual), modeIds: ["default"],
+                allowedModeIds: ["default"], model: nil, queued: 0, running: false, cards: [], can: .init(send: true, stop: false))
+            shape(&meta)
+            return meta
+        }
+        #expect(!BoxUpdates.Box.working([meta { _ in }, meta { $0.state = .failed }]))
+        #expect(BoxUpdates.Box.working([meta { $0.background = .of(agents: 0, commands: 1) }]))
+        #expect(BoxUpdates.Box.working([meta { $0.background = .of(agents: 1, commands: 0) }]))
+        #expect(BoxUpdates.Box.working([meta { $0.state = .needsYou }]))
+        #expect(BoxUpdates.Box.working([meta { $0.queued = 1 }]))
+        #expect(BoxUpdates.Box.working([meta { $0.running = true }]))
+    }
+
     @Test func onByDefaultAndRemembered() {
         let defaults = UserDefaults(suiteName: "kore-box-updates-\(UUID().uuidString)")!
         #expect(BoxUpdates(defaults: defaults).keep)
@@ -94,6 +110,7 @@ struct BoxUpdatesTests {
         var working = false
         var askedAgo: TimeInterval?
         var updating = false
+        var unsigned = false
         var asks: String?
         var testDescription: String { name }
     }
@@ -111,6 +128,9 @@ struct BoxUpdatesTests {
         Row(name: "asked past the retry", askedAgo: BoxUpdates.retryAfter, asks: "0.3.0"),
         Row(name: "an update running there", updating: true),
         Row(name: "older by a minor", latest: "0.10.0", version: "0.9.9", asks: "0.10.0"),
+        Row(name: "a pushed build of the release's version", version: "0.3.0", unsigned: true, asks: "0.3.0"),
+        Row(name: "a pushed build older than the release", unsigned: true, asks: "0.3.0"),
+        Row(name: "a pushed build newer than the release", version: "0.3.1", unsigned: true),
     ]
 
     @Test(arguments: table) func decides(_ row: Row) {
@@ -129,7 +149,35 @@ struct BoxUpdatesTests {
         }
         updates.keep = row.keep
         updates.latest = row.latest
-        #expect(updates.due(box(row.version, working: row.working, caps: row.caps, sent: sent)) == row.asks)
+        var checked = box(row.version, working: row.working, caps: row.caps, sent: sent)
+        checked.unsigned = row.unsigned
+        #expect(updates.due(checked) == row.asks)
+    }
+
+    @Test func thisMacsBuildIsPushedOnlyOnceTheReleaseIsKnownAndOlder() {
+        let (updates, _, _) = make()
+        let sent = Sent()
+        updates.mine = { "0.3.1" }
+        let both = ["box", UpdateWire.cap, UpdateWire.pushCap]
+        updates.latest = nil
+        #expect(updates.pushDue(box("0.2.3", caps: both, sent: sent)) == nil, "GitHub not answered yet: no push")
+        updates.latest = "0.3.1"
+        #expect(updates.pushDue(box("0.2.3", caps: both, sent: sent)) == nil, "the release is as new: it updates instead")
+        updates.latest = "0.3.0"
+        #expect(updates.pushDue(box("0.2.3", caps: both, sent: sent)) == "0.3.1")
+    }
+
+    @Test func anAutomaticPushNeverStartsABuild() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("kore-nobuild-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        final class Ran: @unchecked Sendable { var programs: [String] = [] }
+        let ran = Ran()
+        let build = BoxHostBuild(run: { program, _, _, _ in ran.programs.append(program); return BoxRan(status: 1, output: "") },
+            home: root, support: root, toolchains: [], version: "0.3.1", commit: "abc", builtFrom: nil)
+        var request = BoxBinary.Request(platform: "linux-x86_64")
+        request.mayBuild = false
+        await #expect(throws: BoxBinary.NotBuilt.self) { _ = try await BoxBinary.local(request, override: nil, beside: nil, build: build) }
+        #expect(ran.programs.isEmpty, "\(ran.programs)")
     }
 
     @Test func theToggleTellsLinkedBoxesAtOnce() throws {

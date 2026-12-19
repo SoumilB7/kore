@@ -142,14 +142,26 @@ public struct CodexTurnResult: Sendable {
 }
 
 public enum CodexError {
+    static let bracesTried = 8
+
     public static func readable(_ raw: String) -> String {
-        guard let brace = raw.firstIndex(of: "{"),
-            let json = try? JSONValue.parse(Data(raw[brace...].utf8)),
-            let message = (json["error"]?["message"]?.string ?? json["error"]?.string ?? json["message"]?.string)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-            !message.isEmpty
-        else { return withoutIds(raw) }
-        return withoutIds(message)
+        let opens = raw.indices.filter { raw[$0] == "{" }.prefix(bracesTried)
+        let closes = raw.indices.filter { raw[$0] == "}" }.suffix(bracesTried).reversed()
+        var parsed: String.Index?
+        for open in opens {
+            for close in closes where close > open {
+                guard let json = try? JSONValue.parse(Data(raw[open...close].utf8)) else { continue }
+                parsed = parsed ?? open
+                let said = json["error"]?["message"]?.string ?? json["error"]?.string ?? json["message"]?.string
+                    ?? json["error"]?["detail"]?.string ?? json["detail"]?.string
+                if let said = said?.trimmingCharacters(in: .whitespacesAndNewlines), !said.isEmpty { return withoutIds(said) }
+            }
+        }
+        if let parsed {
+            let before = raw[..<parsed].trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ":")))
+            if !before.isEmpty { return withoutIds(before) }
+        }
+        return withoutIds(raw)
     }
 
     static func withoutIds(_ text: String) -> String {

@@ -660,6 +660,13 @@ extension HostDaemon {
                     guard let url = blobs[file.blob] ?? draftUpload(file.blob, hc) else { return fail("That file isn't on the box any more.", .goneBlob) }
                     urls.append(url)
                 }
+                if files.isEmpty, let id, Self.continuing(hc, id: id, text: text) {
+                    let taken = hc.id + "/" + id
+                    guard !sendsTaken.has(taken) else { return ok() }
+                    guard chat.sendContinuing(text) else { return fail("The chat can't take a message right now.", .busy) }
+                    sendsTaken.add(taken)
+                    return ok()
+                }
                 if let id { hc.sentBy[id] = grant }
                 if let note { backend.noteNextTurn(note) }
                 let sent = await withCheckedContinuation { done in

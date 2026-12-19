@@ -135,7 +135,7 @@ package final class CommandsStore {
                 command.endedAt = at
             } else {
                 switch (command.state, state) {
-                case (.failed(nil), .failed(_?)), (.completed, _): break
+                case (.failed(nil), .failed(_?)), (.completed, _), (.ended, .completed), (.ended, .failed), (.ended, .stopped): break
                 default: return false
                 }
             }

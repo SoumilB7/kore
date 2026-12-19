@@ -954,7 +954,12 @@ class NodeClientTest {
         assertEquals("x", refused.s("id"))
         assertEquals(null, refused["by"])
         val ask = rig.client.serviceAsks.value[0]
-        assertEquals(null, rig.client.allowService(ask, me))
+        val allowing = async { rig.client.allowService(ask, me) }
+        runCurrent()
+        assertTrue(!allowing.isCompleted)
+        first.push(buildJsonObject { put("t", "service.answer"); put("id", "s1"); put("ok", true) })
+        runCurrent()
+        assertEquals(null, allowing.await())
         val answer = first.sent.single { it.s("t") == "service.answer" && it.s("id") == "s1" }
         assertEquals(me.toString(), answer.s("by"))
         val signed = ask.approval.copy(by = me)
@@ -966,6 +971,29 @@ class NodeClientTest {
         assertTrue(rig.client.serviceAsks.value.isEmpty())
         assertEquals("gone", rig.client.allowService(other, me))
         assertEquals(2, first.sent.count { it.s("t") == "service.answer" })
+    }
+
+    @Test fun aServiceIsAllowedOnlyWhenTheBoxSaysSo() = runTest {
+        val key = dev.kore.link.trust.SoftwareIdentity.fresh()
+        val me = java.util.UUID.randomUUID()
+        val boxed = box()
+        val first = FakeLink(boxed, { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ first }), signer = { d -> key.sign(d) }, device = boxed)
+        rig.client.start()
+        runCurrent()
+        first.push(serviceAsk("s1", boxed.id))
+        first.push(serviceAsk("s2", boxed.id, name = "other"))
+        runCurrent()
+        val (one, two) = rig.client.serviceAsks.value
+        val refused = async { rig.client.allowService(one, me) }
+        runCurrent()
+        first.push(buildJsonObject { put("t", "service.answer"); put("id", "s1"); put("ok", false); put("line", "Pixel's answer didn't check: nothing was allowed.") })
+        runCurrent()
+        assertEquals(NodeClient.REFUSED + "Pixel's answer didn't check: nothing was allowed.", refused.await())
+        val silent = async { rig.client.allowService(two, me) }
+        advanceTimeBy(NodeClient.SERVICE_ANSWER_MS + 1)
+        runCurrent()
+        assertEquals("unanswered", silent.await())
     }
 
     @Test fun aServiceDeniedOrWithoutAFingerprint() = runTest {

@@ -328,6 +328,15 @@ struct BoxOfflineDialog: View {
                         .storyID(StoryID.Boxes.offlineRetry)
                 }
             }
+            if let mac = LocalCopy.continuable(alias: box.alias, box: box.folder) {
+                Button("Continue on the local copy") { LocalCopy.continueOn(box) }
+                    .buttonStyle(.plain)
+                    .font(Chrome.label)
+                    .foregroundStyle(Theme.accent)
+                    .lineLimit(1)
+                    .tip(SyncPairs.shown(mac: mac))
+                    .storyID(StoryID.Boxes.offlineLocal)
+            }
         }
         .padding(Space.lg)
         .frame(width: Size.Box.agentsWidth, alignment: .leading)

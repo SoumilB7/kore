@@ -151,7 +151,7 @@ package final class ResourceGuardApp {
         case .stop(let unit, let margins):
             let command = GuardLines.command(unit.named, arguments: system.arguments(unit.named.pid) ?? [])
             let line = GuardLines.stopped(command, unit: unit, margins: margins)
-            UILog.event(reportOnly ? "guard-would-stop" : "guard-stop", fields(unit, margins, command))
+            UILog.event(reportOnly ? "guard-would-stop" : "guard-stop", GuardLines.logFields(unit, margins, command: command, report: reportOnly))
             guard !reportOnly else { return }
             var targets = unit.isRoot ? [unit.top] : GuardDarwin.subtree(unit.top, in: table)
             if !unit.isRoot { for m in unit.members where !targets.contains(m) { targets.append(m) } }
@@ -164,7 +164,7 @@ package final class ResourceGuardApp {
             }
         case .notice(let unit, let margins):
             let command = GuardLines.command(unit.named, arguments: system.arguments(unit.named.pid) ?? [])
-            UILog.event(reportOnly ? "guard-would-notice" : "guard-notice", fields(unit, margins, command))
+            UILog.event(reportOnly ? "guard-would-notice" : "guard-notice", GuardLines.logFields(unit, margins, command: command, report: reportOnly))
             guard !reportOnly else { return }
             let line = GuardLines.notice(command, margins: margins)
             switch unit.owner {
@@ -185,11 +185,6 @@ package final class ResourceGuardApp {
         case .notOurs(let margins):
             UILog.event("guard-not-ours", ["margins": "\(margins)"])
         }
-    }
-
-    private func fields(_ unit: GuardUnit, _ m: GuardMargins, _ command: String) -> KeyValuePairs<String, String?> {
-        ["owner": "\(unit.owner)", "command": command, "pids": String(unit.members.count), "footprint": GuardLines.gb(unit.footprint),
-         "growth": GuardLines.gb(unit.growth), "margins": "\(m)", "report": reportOnly ? "yes" : nil]
     }
 
     private func chat(_ id: String) -> Chat? { Self.chats.lazy.compactMap(\.chat).first { $0.id.uuidString == id } }

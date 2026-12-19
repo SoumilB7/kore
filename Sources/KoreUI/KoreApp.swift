@@ -184,6 +184,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ChatReminders.install()
         JupyterEngine.sweepAfterCrash()
         SyncPairList.shared.startKeeping()
+        SyncPairList.shared.activeHere = { MacSides.keepsSynced(MacSides.shared.side($0.alias, $0.box)) }
+        ChatMoves.recover()
+        WindowFlipping.recover()
     }
 
     // SwiftUI's window frame keys include a per-build code address; stale keys pile up and slow every resize.

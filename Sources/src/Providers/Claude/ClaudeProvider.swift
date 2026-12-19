@@ -28,7 +28,10 @@ extension ProviderDescriptor {
                 return session
             }
         },
-        setArchived: { id, archived, _ in ClaudeArchive.set(id, archived: archived) },
+        setArchived: { id, archived, _ in
+            ClaudeArchive.set(id, archived: archived)
+            return true
+        },
         historyFile: { id, folder in
             let file = ClaudeHistory.transcript(sessionId: id, in: folder)
             return FileManager.default.fileExists(atPath: file.path) ? file : nil

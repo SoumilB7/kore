@@ -218,7 +218,7 @@ final class ArsenalButton: ChatStoryline {
             OpenArsenalTiers(role: "b"),
             PressRow(title: "Stop agent control"),
             tier("a", nil, "stop all from the icon"), tier("b", nil, "stop all from the icon"),
-            Expect("the switch stays on") { _ in Arsenal.shared.allowed },
+            Expect("the switch goes off too, so no service keeps sending") { _ in !Arsenal.shared.allowed },
             closed("stop all from the icon"),
             noIcon,
 

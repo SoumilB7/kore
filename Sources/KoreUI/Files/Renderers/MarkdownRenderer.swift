@@ -66,6 +66,11 @@ enum MarkdownRenderer: FileRenderer {
             }
         }.joined(separator: "\n\n")
     }
+
+    func selectionHTML(from start: TextPoint, to end: TextPoint) -> String? {
+        guard start.entry == end.entry, let i = position[start.entry], case .text(let text) = segments[i].kind else { return nil }
+        return SelectionCopy.tableHTML(text[...], Clip(lo: start, hi: end))
+    }
 }
 
 private struct MarkdownFileView: View {

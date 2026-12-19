@@ -189,7 +189,7 @@ final class SyncWatch {
         var out: [(String, SyncStat?)] = []
         var seen: Set<String> = []
         for relative in paths.sorted() where !tree.ignored(relative) {
-            let now = tree.list(at: relative)
+            let now = tree.listChecked(at: relative).files
             if now.isEmpty, !(FileManager.default.fileExists(atPath: tree.url(relative).path) && tree.exact(relative)) {
                 if seen.insert(relative).inserted { out.append((relative, nil)) }
             }
@@ -293,7 +293,7 @@ final class SyncWatch {
         var entries: [[String: Any]] = []
         var seen: Set<String> = []
         for relative in paths.sorted() where !tree.ignored(relative) {
-            let now = tree.list(at: relative)
+            let now = tree.listChecked(at: relative).files
             if now.isEmpty, !(FileManager.default.fileExists(atPath: tree.url(relative).path) && tree.exact(relative)) {
                 if seen.insert(relative).inserted { entries.append(["p": relative, "gone": true]) }
             }

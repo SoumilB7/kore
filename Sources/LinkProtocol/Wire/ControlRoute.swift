@@ -95,6 +95,7 @@ extension ControlKind {
         case .syncFlush: .move(.syncFlush)
         case .chatCopy: .move(.chatCopy)
         case .chatAdoptCopy: .move(.chatAdoptCopy)
+        case .windowSide: .move(.windowSide)
         case .syncWatch: .sync(.syncWatch)
         case .syncUnwatch: .sync(.syncUnwatch)
         case .syncTree: .sync(.syncTree)
@@ -147,7 +148,7 @@ package enum PipeControl: Sendable, Equatable, CaseIterable {
 }
 
 package enum MoveControl: Sendable, Equatable, CaseIterable {
-    case chatRelease, chatAdopt, chatMirror, syncFlush, chatCopy, chatAdoptCopy
+    case chatRelease, chatAdopt, chatMirror, syncFlush, chatCopy, chatAdoptCopy, windowSide
 }
 
 package enum SyncControl: Sendable, Equatable, CaseIterable {

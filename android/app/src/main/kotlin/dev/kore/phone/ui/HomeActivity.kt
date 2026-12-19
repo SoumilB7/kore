@@ -30,12 +30,12 @@ class HomeActivity : Activity() {
     private var latest: List<Triple<NodeClient, NodeMachine.State, JsonObject?>> = emptyList()
 
     private data class Look(val cue: Cue?, val devices: List<Device>, val update: Update?, val offline: Boolean = false)
-    private data class Cue(val count: Int, val title: String, val node: String, val nodeName: String, val chat: String?)
+    private data class Cue(val count: Int, val title: String, val node: String, val nodeName: String, val chat: String?, val words: String)
     private data class Device(
         val id: String, val name: String, val fact: String, val up: Boolean, val mac: Boolean, val dot: Int, val action: RowAction? = null,
         val alsoOn: Boolean = false,
     )
-    private data class Update(val offer: Any, val mac: String?)
+    private data class Update(val offer: dev.kore.link.update.UpdateOffer, val mac: String?, val problem: String? = null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,12 +61,22 @@ class HomeActivity : Activity() {
         super.onStart()
         if (isFinishing) return
         if (!kore.mesh.joined) return toJoin()
+        askNotifications()
         kore.scope.launch { Updates.check(this@HomeActivity, quiet = true) }
         watch = kore.scope.launch {
             kore.mesh.nodes.flatMapLatest { nodes ->
                 if (nodes.isEmpty()) flowOf(emptyList()) else combine(nodes.map { n -> n.state.combine(n.snapshot) { s, snap -> Triple(n, s, snap) } }) { it.toList() }
             }.combine(Updates.status) { nodes, _ -> nodes }.collect { nodes -> runOnUiThread { latest = nodes; render() } }
         }
+    }
+
+    private fun askNotifications() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        val prefs = getSharedPreferences("kore", MODE_PRIVATE)
+        val granted = checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!dev.kore.phone.background.Notifier.askFirst(android.os.Build.VERSION.SDK_INT, granted, prefs.getBoolean("notificationsAsked", false))) return
+        prefs.edit().putBoolean("notificationsAsked", true).apply()
+        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 0)
     }
 
     private fun phoneOnline(): Boolean {
@@ -108,14 +118,14 @@ class HomeActivity : Activity() {
         }
         if (look.devices.isEmpty()) content.addView(emptyState(R.drawable.i_laptop, "No devices yet", "On your Mac, open Kore's Devices and press +. This phone shows up there."))
         if (look.offline && look.devices.isNotEmpty()) content.addView(emptyState(R.drawable.i_wifi_off, "This phone is offline", "Your chats are where you left them. Kore goes on once you're back."), 0)
-        (Updates.status.value as? Updates.Status.Available)?.let { st ->
-            val mac = look.update?.mac
+        look.update?.let { st ->
+            val mac = st.mac
             val install = label(if (mac != null) "Install" else "Open").apply {
                 type(Type.Label); setTextColor(Tone.accent); setPadding(dp(12), dp(8), dp(12), dp(8))
             }
             val go: () -> Unit = if (mac != null) ({ kore.scope.launch { Updates.install(kore, st.offer) }; Unit }) else ({ startActivity(Intent(this, SettingsActivity::class.java)) })
             content.addView(sectionLabel("Update"), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(16), 0, dp(16), 0) })
-            content.addView(grouped(listOf(groupRow(R.drawable.i_download, "Kore ${st.offer.version}", if (mac != null) "From $mac" else "In Settings", iconTint = Tone.accent, end = install, go = go))),
+            content.addView(grouped(listOf(groupRow(R.drawable.i_download, "Kore ${st.offer.version}", st.problem ?: if (mac != null) "From $mac" else "In Settings", iconTint = Tone.accent, end = install, go = go))),
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(16), 0, dp(16), 0) })
         }
         rows.done()
@@ -123,8 +133,8 @@ class HomeActivity : Activity() {
 
     private fun look(nodes: List<Triple<NodeClient, NodeMachine.State, JsonObject?>>): Look {
         val waiting = nodes.filter { (_, s, _) -> s == NodeMachine.State.Up || s == NodeMachine.State.Connecting }
-            .flatMap { (n, _, snap) -> snap?.let(DeviceList::own)?.objs("chats").orEmpty().filter { it.str("state") == "needsYou" }.map { n to it } }
-        val cue = waiting.firstOrNull()?.let { (n, chat) -> Cue(waiting.size, chat.str("title") ?: "a chat", n.id.toString(), n.name, chat.str("id")) }
+            .flatMap { (n, _, snap) -> snap?.let(DeviceList::own)?.objs("chats").orEmpty().mapNotNull { c -> DeviceList.needs(c)?.let { Triple(n, c, it) } } }
+        val cue = waiting.firstOrNull()?.let { (n, chat, words) -> Cue(waiting.size, chat.str("title") ?: "a chat", n.id.toString(), n.name, chat.str("id"), words) }
         val doubled = nodes.flatMap { (_, _, snap) -> snap?.obj("mac")?.strs("alsoOn").orEmpty() }.map { it.lowercase() }.toSet()
         val devices = nodes.map { (n, state, snap) ->
             val s = shownState(state, kore.mesh.networkOn)
@@ -144,7 +154,7 @@ class HomeActivity : Activity() {
             }
             Device(n.id.toString(), n.name, fact, up, n.device.value.kind == NodeKind.MAC, nodeLook(s).second, trouble?.action, n.id.toString().lowercase() in doubled)
         }
-        val update = (Updates.status.value as? Updates.Status.Available)?.let { Update(it.offer, Updates.fromMac(kore, it.offer)) }
+        val update = Updates.status.value.let { st -> Updates.offerOf(st)?.let { Update(it, Updates.fromMac(kore, it), (st as? Updates.Status.Problem)?.line) } }
         return Look(cue, devices, update, offline = !phoneOnline())
     }
 
@@ -154,7 +164,7 @@ class HomeActivity : Activity() {
         addView(point(Tone.warn), LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(12) })
         addView(column().apply {
             addView(label(if (cue.count == 1) "1 needs you" else "${cue.count} need you").apply { type(Type.BodyMedium); setTextColor(Tone.warn) })
-            addView(label("${cue.title} · ${cue.nodeName}").apply {
+            addView(label("${cue.title} · ${cue.words} · ${cue.nodeName}").apply {
                 type(Type.Callout); setTextColor(Tone.dim)
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -165,7 +175,7 @@ class HomeActivity : Activity() {
             imageTintList = android.content.res.ColorStateList.valueOf(Tone.warn)
         }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginStart = dp(8) })
         tag = "need you"
-        contentDescription = "${cue.count} need you: ${cue.title} on ${cue.nodeName}"
+        contentDescription = "${cue.count} need you: ${cue.title}, ${cue.words}, on ${cue.nodeName}"
         setOnClickListener {
             startActivity(Intent(this@HomeActivity, ChatActivity::class.java).putExtra("node", cue.node).putExtra("chat", cue.chat))
         }

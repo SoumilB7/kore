@@ -60,6 +60,8 @@ private struct Later: Step {
 private func messages(_ chat: Chat) -> Int { chat.transcript.entries.count { $0.kind == .user } }
 
 final class ArsenalSenderTag: ChatStoryline {
+    static let ask = "Restore mybox now, then check that every chat on it reconnects and tell me which ones needed a second try."
+
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), CLIScript.reply("Noted.")]) }
 
@@ -79,7 +81,7 @@ final class ArsenalSenderTag: ChatStoryline {
             SendTo("a", "hello"), TurnsDone("a", 1),
             Do("a's ask, its name before it, as agents write") { story in
                 said.name = Chat.senderName(try AgentCast.of(story).chat("a").title)
-                said.text = "From \(said.name): Restore mybox now."
+                said.text = "From \(said.name): \(Self.ask)"
             },
             UseScript(CLIScript(turns: [CLIScript.reply("Restoring.")]), for: provider),
             ArsenalTabGroups.MCP(what: "a helper with a's ask", lines: {
@@ -94,7 +96,7 @@ final class ArsenalSenderTag: ChatStoryline {
             }) { story in
                 let helper = try b(story)
                 let tags = helper.storySenderTags
-                return tags.count == 1 && tags[0].name == said.name && tags[0].shown == "Restore mybox now." && tags[0].text == HelperRule.applied(said.text)
+                return tags.count == 1 && tags[0].name == said.name && tags[0].shown == Self.ask && tags[0].text == HelperRule.applied(said.text)
                     && !helper.transcript.entries.contains { $0.kind == .notice && $0.text.hasPrefix("Arsenal · sent by") }
             },
             Expect("a turn in the helper's rail; not one ↑ brings back", found: { story in
@@ -106,6 +108,13 @@ final class ArsenalSenderTag: ChatStoryline {
             Later(label: "its tag shown") { story in
                 guard let entry = try b(story).storySenderTags.first?.entry else { throw StoryFailure.other("no tag") }
                 return ExpectElement(.id(StoryID.Transcript.sender(entry)))
+            },
+            Expect("a long ask from a chat takes the owner's bubble width, not a narrow strip beside its tag", found: { story in
+                guard let entry = try? b(story).storySenderTags.first?.entry else { return "no tag" }
+                return "box \(StoryElement(StoryID.Transcript.user(entry).part(.card))?.frame?.width ?? 0)"
+            }) { story in
+                guard let entry = try b(story).storySenderTags.first?.entry, let box = StoryElement(StoryID.Transcript.user(entry).part(.card))?.frame else { return false }
+                return box.width >= 360
             },
             Snapshot("helper-tag"),
             Later(label: "Press the tag") { story in

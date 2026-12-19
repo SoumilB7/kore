@@ -159,3 +159,7 @@ package final class BoxAccounts {
         }
     }
 }
+
+extension HostConnection {
+    package static var loginsReady: (@MainActor (HostConnection) -> Void)?
+}

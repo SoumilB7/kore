@@ -21,7 +21,7 @@ extension Theme {
         static func target(_ color: TabGroupColor) -> Color { Self.color(color) }
         static func targetFill(_ color: TabGroupColor) -> Color { Self.color(color).opacity(0.1) }
         static let working = Theme.text.opacity(0.85)
-        static let waiting = color(.sand)
+        static let waiting = Theme.warning
     }
 }
 

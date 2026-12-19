@@ -116,6 +116,7 @@ extension HostDaemon {
     func forked(_ hc: HostChat, _ chat: Chat, _ start: ForkStart, draft: String, arsenal: Bool, fullAccess: Bool) -> HostChat? {
         let from: (from: String, at: String)? = if case .pending(let point) = start { (point.from, point.at) } else { nil }
         var settings = Self.said(hc)
+        if from == nil { (settings.contextUsed, settings.contextWindow) = (nil, nil) }
         if !arsenal { settings.arsenal = nil }
         let mode = LinkPolicy.cappedMode(chat.controls.mode, provider: hc.record.provider, fullAccess: fullAccess)
         if let kept = settings.mode { settings.mode = LinkPolicy.cappedMode(kept, provider: hc.record.provider, fullAccess: fullAccess) }
@@ -135,6 +136,7 @@ extension HostDaemon {
     func forked(_ hc: HostChat, _ chat: Chat, _ start: ForkStart, draft: String, terms: OpenTerms) -> HostChat? {
         let from: (from: String, at: String)? = if case .pending(let point) = start { (point.from, point.at) } else { nil }
         var settings = Self.said(hc)
+        if from == nil { (settings.contextUsed, settings.contextWindow) = (nil, nil) }
         (settings.arsenal, settings.opener, settings.modeCeiling, settings.mode) = (nil, nil, nil, nil)
         if terms.planAllowOff { settings.planAllow = false }
         guard

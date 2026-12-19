@@ -222,51 +222,6 @@ package struct SyncBox: Sendable {
     }
 }
 
-package enum SyncProcess {
-    package struct Output: Sendable {
-        package var status: Int32
-        package var out: String
-        package var err: String
-        package var said: String {
-            (err + "\n" + out).split(whereSeparator: \.isNewline).last.map(String.init) ?? "exit \(status)"
-        }
-    }
-
-    package static func run(_ executable: String, _ arguments: [String], input: Data? = nil, low: Bool = false, environment: [String: String]? = nil) async -> Output {
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("kore-sync-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: scratch) }
-        let outURL = scratch.appendingPathComponent("out"), errURL = scratch.appendingPathComponent("err"), inURL = scratch.appendingPathComponent("in")
-        FileManager.default.createFile(atPath: outURL.path, contents: nil)
-        FileManager.default.createFile(atPath: errURL.path, contents: nil)
-        FileManager.default.createFile(atPath: inURL.path, contents: input ?? Data())
-        guard let out = try? FileHandle(forWritingTo: outURL), let err = try? FileHandle(forWritingTo: errURL),
-            let stdin = try? FileHandle(forReadingFrom: inURL)
-        else { return Output(status: -1, out: "", err: "couldn't open a scratch file") }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        if let environment { process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new } }
-        process.qualityOfService = low ? .utility : .userInitiated
-        process.standardOutput = out
-        process.standardError = err
-        process.standardInput = stdin
-        let status: Int32 = await withCheckedContinuation { continuation in
-            process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
-            do {
-                try process.run()
-            } catch {
-                process.terminationHandler = nil
-                continuation.resume(returning: -1)
-            }
-        }
-        for handle in [out, err, stdin] { try? handle.close() }
-        func text(_ url: URL) -> String { (try? Data(contentsOf: url)).map { String(decoding: $0, as: UTF8.self) } ?? "" }
-        return Output(status: status, out: text(outURL), err: text(errURL))
-    }
-
-}
-
 enum SyncBatch {
     package static let size = 5_000
 
@@ -323,161 +278,6 @@ enum SyncBatch {
     }
 }
 
-enum SyncLines {
-    static func line(_ path: String, _ stat: SyncStat) -> String {
-        "\(path)\t\(stat.size)\t\(stat.mtime)" + (stat.hash.map { "\t" + $0 } ?? "") + "\n"
-    }
-
-    static func parse(_ line: Substring) -> (String, SyncStat)? {
-        let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
-        guard parts.count == 3 || parts.count == 4, let size = Int64(parts[1]), let mtime = Int64(parts[2]) else { return nil }
-        return (String(parts[0]), SyncStat(size: size, mtime: mtime, hash: parts.count == 4 && !parts[3].isEmpty ? String(parts[3]) : nil))
-    }
-
-
-    static func before(_ a: String, _ b: String) -> Bool { a.utf8.lexicographicallyPrecedes(b.utf8) }
-    static func same(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
-
-    static func sortNow(_ file: URL) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/sort")
-        process.arguments = ["-o", file.path, file.path]
-        process.environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin"]
-        process.qualityOfService = .utility
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return }
-        process.waitUntilExit()
-    }
-
-    final class Reader {
-        private let handle: FileHandle?
-        private var buffer = Data()
-        private var done = false
-
-        init(_ url: URL) { handle = try? FileHandle(forReadingFrom: url) }
-        deinit { try? handle?.close() }
-
-        func next() -> (String, SyncStat)? {
-            while true {
-                if let end = buffer.firstIndex(of: 10) {
-                    let line = String(decoding: buffer[buffer.startIndex..<end], as: UTF8.self)
-                    buffer.removeSubrange(buffer.startIndex...end)
-                    if let entry = SyncLines.parse(Substring(line)) { return entry }
-                    continue
-                }
-                guard !done, let handle, let more = try? handle.read(upToCount: 64 * 1024), !more.isEmpty else {
-                    done = true
-                    if buffer.isEmpty { return nil }
-                    let line = String(decoding: buffer, as: UTF8.self)
-                    buffer = Data()
-                    return SyncLines.parse(Substring(line))
-                }
-                buffer.append(more)
-            }
-        }
-    }
-
-    final class Writer {
-        let url: URL
-        private let handle: FileHandle?
-        private var buffer = Data()
-
-        init(_ url: URL) {
-            self.url = url
-            FileManager.default.createFile(atPath: url.path, contents: nil)
-            handle = try? FileHandle(forWritingTo: url)
-        }
-
-        func write(_ path: String, _ stat: SyncStat) { raw(SyncLines.line(path, stat)) }
-
-        func raw(_ text: String) {
-            buffer.append(Data(text.utf8))
-            if buffer.count > 64 * 1024 { flush() }
-        }
-
-        private func flush() {
-            try? handle?.write(contentsOf: buffer)
-            buffer = Data()
-        }
-
-        func close() {
-            flush()
-            try? handle?.close()
-        }
-    }
-}
-
-package final class SyncManifest: @unchecked Sendable {
-    package let url: URL
-
-    package init(url: URL) { self.url = url }
-
-    package var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
-
-    func lookup(_ paths: Set<String>) -> (found: [String: SyncStat], count: Int) {
-        var found: [String: SyncStat] = [:]
-        var count = 0
-        let reader = SyncLines.Reader(url)
-        while let (path, stat) = reader.next() {
-            count += 1
-            guard !paths.isEmpty else { continue }
-            if paths.contains(path) {
-                found[path] = stat
-                continue
-            }
-            var folder = Substring(path)
-            while let slash = folder.lastIndex(of: "/") {
-                folder = folder[..<slash]
-                if paths.contains(String(folder)) {
-                    found[path] = stat
-                    break
-                }
-            }
-        }
-        return (found, count)
-    }
-
-    func apply(_ changes: [String: SyncStat?]) {
-        guard !changes.isEmpty else { return }
-        let sorted = changes.keys.sorted(by: SyncLines.before)
-        let next = url.appendingPathExtension("new")
-        let writer = SyncLines.Writer(next)
-        let reader = SyncLines.Reader(url)
-        var i = 0
-        func emitChanges(before path: String?) {
-            while i < sorted.count, path.map({ SyncLines.before(sorted[i], $0) }) ?? true {
-                if let stat = changes[sorted[i]] ?? nil { writer.write(sorted[i], stat) }
-                i += 1
-            }
-        }
-        while let (path, stat) = reader.next() {
-            emitChanges(before: path)
-            if i < sorted.count, SyncLines.same(sorted[i], path) {
-                if let changed = changes[sorted[i]] ?? nil { writer.write(path, changed) }
-                i += 1
-            } else {
-                writer.write(path, stat)
-            }
-        }
-        emitChanges(before: nil)
-        writer.close()
-        replace(with: next)
-    }
-
-    func folders() -> SyncFolders {
-        let folders = SyncFolders()
-        let reader = SyncLines.Reader(url)
-        while let (path, stat) = reader.next() { folders.set(path, stat) }
-        return folders
-    }
-
-    func replace(with file: URL) {
-        _ = try? FileManager.default.replaceItemAt(url, withItemAt: file)
-        if !exists { try? FileManager.default.moveItem(at: file, to: url) }
-    }
-}
-
 @MainActor @Observable
 package final class HostSync {
     package let pair: SyncPair
@@ -508,12 +308,23 @@ package final class HostSync {
     @ObservationIgnored private var running = false
     @ObservationIgnored private var started = false
     @ObservationIgnored private var compared = false
+    @ObservationIgnored private var roundFailed = false
+    @ObservationIgnored private var partialCopy = false
+    @ObservationIgnored private var partialFiles = 0
+    @ObservationIgnored private var owedMac: Set<String> = []
+    @ObservationIgnored private var owedBox: [String: SyncStat?] = [:]
+    @ObservationIgnored private var owedWhole = false
+    @ObservationIgnored private(set) var misses = 0
+    @ObservationIgnored private var retrying: Task<Void, Never>?
+    @ObservationIgnored var missRetry: Duration = .seconds(30)
+    @ObservationIgnored private(set) var stalled: String?
     @ObservationIgnored private var resumeFrom: String?
-    @ObservationIgnored private var watchId: String?
+    @ObservationIgnored private(set) var watchId: String?
     @ObservationIgnored private var counted: String?
     @ObservationIgnored private var seen = 0
     @ObservationIgnored private var everWatched = false
     @ObservationIgnored package var stableAfter: Duration = .seconds(30)
+    @ObservationIgnored var sleep: nonisolated(nonsending) @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     @ObservationIgnored private var steady: Task<Void, Never>?
     @ObservationIgnored private(set) var syncBytes = 0
     @ObservationIgnored private(set) var wholeLists = 0
@@ -552,6 +363,15 @@ package final class HostSync {
         set { SyncPairList.shared.live = newValue }
     }
     package private(set) var carrying = false
+    package private(set) var catchingUp = false
+    package private(set) var held = false
+    @ObservationIgnored private var holding: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private(set) var pace = SyncPace()
+    @ObservationIgnored var chatsBehind: @MainActor () -> Bool
+    @ObservationIgnored var chatsWait = 60
+    @ObservationIgnored private(set) var chatsWaited = 0
+    @ObservationIgnored private var copying: Task<SyncProcess.Output, Never>?
+    var heldRsyncs: Int { holding.count }
 
     package init?(pair: SyncPair, connection: HostConnection, box: SyncBox? = nil, root: URL = HostCache.root(), defaults: UserDefaults = .standard) {
         guard let box = box ?? .box(connection) ?? .ssh(pair.alias) else { return nil }
@@ -567,6 +387,56 @@ package final class HostSync {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         manifest = SyncManifest(url: files.manifest)
         scratch = files.scratch
+        let alias = pair.alias
+        chatsBehind = { ChatMirrors.shared.behind(alias) }
+    }
+
+    @discardableResult
+    package func pause() -> Bool {
+        guard catchingUp else { return false }
+        held = true
+        copying?.cancel()
+        return true
+    }
+
+    package func go() {
+        held = false
+        let waiting = holding
+        holding = []
+        for waiter in waiting { waiter.resume() }
+        hurry()
+    }
+
+    private func heldBack() async { if held { await withCheckedContinuation { holding.append($0) } } }
+
+    private func paced(_ arguments: [String], _ low: Bool) async -> SyncProcess.Output {
+        while true {
+            await heldBack()
+            guard started else { return .stopped }
+            while catchingUp, chatsWaited < chatsWait, started, !held, chatsBehind() {
+                await sleep(.milliseconds(500))
+                chatsWaited += 1
+            }
+            guard started else { return .stopped }
+            if held { continue }
+            let run = runRsync, limited = catchingUp, all = Array(arguments.dropLast(2)) + pace.arguments(catchingUp: limited) + Array(arguments.suffix(2))
+            let copy = Task { await run(all, low) }
+            copying = copy
+            var output = await copy.value
+            if copying == copy { copying = nil }
+            guard started else { return .stopped }
+            if copy.isCancelled { continue }
+            pace.heard(output.out, limited: limited)
+            output.out = SyncPace.withoutStats(output.out)
+            return output
+        }
+    }
+
+    private func caughtUp() {
+        guard catchingUp, started, compared, !running, !roundFailed, listing == nil, listed == nil, descent == nil, macPending.isEmpty, boxPending.isEmpty
+        else { return }
+        catchingUp = false
+        go()
     }
 
     static func files(_ pair: SyncPair, root: URL) -> (manifest: URL, scratch: URL) {
@@ -582,6 +452,8 @@ package final class HostSync {
         Self.live[pair.mac]?.stop()
         Self.live[pair.mac] = self
         started = true
+        catchingUp = true
+        chatsWaited = 0
         try? FileManager.default.removeItem(at: scratch)
         try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         let real = realPath(pair.mac)
@@ -643,11 +515,18 @@ package final class HostSync {
         listing?.close()
         listing = nil
         listed = nil
+        copying?.cancel()
+        retrying?.cancel()
+        (copying, retrying) = (nil, nil)
+        (owedMac, owedBox, owedWhole, misses, stalled) = ([], [:], false, 0, nil)
+        catchingUp = false
+        go()
     }
 
     package var unsettled: Int {
-        guard started else { return 0 }
+        guard started else { return 1 }
         return macPending.count + boxPending.count + (running ? 1 : 0) + (listing != nil || listed != nil ? 1 : 0)
+            + (descent != nil || !compared || roundFailed ? 1 : 0)
     }
 
     private func gathered() {
@@ -694,6 +573,8 @@ package final class HostSync {
 
     private func linkLost() {
         guard started else { return }
+        catchingUp = true
+        chatsWaited = 0
         steady?.cancel()
         steady = nil
         compared = false
@@ -717,9 +598,9 @@ package final class HostSync {
 
     private func listWhenSteady() {
         steady?.cancel()
-        let wait = stableAfter
+        let wait = stableAfter, sleep = sleep
         steady = Task { [weak self] in
-            try? await Task.sleep(for: wait)
+            await sleep(wait)
             guard !Task.isCancelled, let self, self.started, self.connection.isOnline else { return }
             self.steady = nil
             self.watch()
@@ -736,9 +617,9 @@ package final class HostSync {
         descent?.cancel()
         descent = nil
         let tree = trees && !treeOff && connection.caps.contains(SyncTreeWire.cap)
-        let folder = pair.box, connection = connection
+        let folder = pair.box, connection = connection, listPace = catchingUp ? pace.limit * 1024 : nil
         Task { [weak self] in
-            let result = await connection.command { HostWire.syncWatch(id: $0, folder: folder, watch: "", tree: tree) }
+            let result = await connection.command { HostWire.syncWatch(id: $0, folder: folder, watch: "", tree: tree, pace: listPace) }
             if !result.ok, let self, self.started {
                 self.notice = result.code == .invalid ? "\(NodeNames.name(self.pair.alias)) can't sync yet · update it" : result.message ?? "Sync paused"
             }
@@ -791,6 +672,12 @@ package final class HostSync {
             guard changed.more != true, let writer = listing else { return }
             writer.close()
             listing = nil
+            guard !writer.failed else {
+                try? FileManager.default.removeItem(at: writer.url)
+                roundFailed = true
+                notice = "Sync paused · couldn't write \(shownBox)'s file list on this Mac"
+                return
+            }
             if let old = listed { try? FileManager.default.removeItem(at: old) }
             listed = writer.url
             wholeLists += 1
@@ -819,7 +706,7 @@ package final class HostSync {
             Task {
                 await self.whole(file)
                 self.compared = true
-                if self.connection.isOnline { self.resumeFrom = id }
+                if self.connection.isOnline, !self.owedWhole { self.resumeFrom = id }
                 self.finished()
             }
         } else if compared, gathering == nil, !macPending.isEmpty || !boxPending.isEmpty {
@@ -856,6 +743,11 @@ package final class HostSync {
                     guard result.ok, let raw, let answer = HostWire.syncTreeReply(raw), !answer.isEmpty else { return self.treeFailed() }
                     self.treeAsks += 1
                     self.syncBytes += raw.count
+                    if self.catchingUp {
+                        await self.sleep(self.pace.wait(for: raw.count))
+                        await self.heldBack()
+                        guard !Task.isCancelled, self.started else { return }
+                    }
                     todo.removeAll { answer[$0] != nil }
                     for (path, value) in answer {
                         guard let listing = value else { continue }
@@ -870,9 +762,10 @@ package final class HostSync {
             }
             let file = scratch.appendingPathComponent("box-\(UUID().uuidString).tsv")
             let (listedNow, equalNow) = (listed, equal)
-            await Task.detached(priority: .utility) { Self.treeList(manifest: manifest, listed: listedNow, equal: equalNow, into: file) }.value
-            guard !Task.isCancelled, self.started else {
+            let written = await Task.detached(priority: .utility) { Self.treeList(manifest: manifest, listed: listedNow, equal: equalNow, into: file) }.value
+            guard !Task.isCancelled, self.started, written else {
                 try? FileManager.default.removeItem(at: file)
+                if !written, !Task.isCancelled { self.treeFailed() }
                 return
             }
             self.descent = nil
@@ -891,7 +784,8 @@ package final class HostSync {
         if started, connection.isOnline { watch() }
     }
 
-    nonisolated static func treeList(manifest: SyncManifest, listed: [String: SyncFolders.Listing], equal: Set<String>, into file: URL) {
+    @discardableResult
+    nonisolated static func treeList(manifest: SyncManifest, listed: [String: SyncFolders.Listing], equal: Set<String>, into file: URL) -> Bool {
         let writer = SyncLines.Writer(file)
         for (folder, listing) in listed {
             for (name, stat) in listing.files { writer.write(folder.isEmpty ? name : folder + "/" + name, stat) }
@@ -901,6 +795,7 @@ package final class HostSync {
             if agreedStands(path, listed: listed, equal: equal) { writer.write(path, stat) }
         }
         writer.close()
+        return !writer.failed && !reader.failed
     }
 
     nonisolated static func agreedStands(_ path: String, listed: [String: SyncFolders.Listing], equal: Set<String>) -> Bool {
@@ -920,6 +815,7 @@ package final class HostSync {
         rounds += 1
         onRound?()
         kick()
+        caughtUp()
     }
 
     nonisolated package enum Act: Equatable, Sendable { case agree, push, pull, deleteMac, deleteBox, both }
@@ -950,19 +846,64 @@ package final class HostSync {
         let work = SyncRound(tree: tree, manifest: manifest, scratch: scratch, alias: pair.alias, caseless: caseless, hashes: hashes)
         let plan = await Task.detached(priority: .utility) { work.whole(boxFile: boxFile, seed: seed) }.value
         defer { try? FileManager.default.removeItem(at: plan.agreedFile) }
-        guard started, allowed(plan, whole: true), await carry(plan, low: true) else { return }
+        roundFailed = true
+        guard started, allowed(plan, whole: true) else { return }
+        guard await carry(plan, low: true), !partialCopy else { return missed(mac: [], box: [:], whole: true) }
         manifest.replace(with: plan.agreedFile)
+        (owedMac, owedBox, owedWhole, misses, stalled) = ([], [:], false, 0, nil)
+        roundFailed = false
     }
 
     private func changes(mac: Set<String>, box boxSide: [String: SyncStat?]) async {
         let work = SyncRound(tree: tree, manifest: manifest, scratch: scratch, alias: pair.alias, caseless: caseless, hashes: hashes)
         let plan = await Task.detached(priority: .utility) { work.changes(mac: mac, box: boxSide) }.value
-        guard started, allowed(plan, whole: false), await carry(plan, low: false) else { return }
+        roundFailed = true
+        guard started, allowed(plan, whole: false) else { return }
+        guard await carry(plan, low: false), !partialCopy else { return missed(mac: mac, box: boxSide, whole: false) }
         let manifest = manifest, updates = plan.updates
         await Task.detached(priority: .utility) { manifest.apply(updates) }.value
+        roundFailed = owing
+        if !owing { (misses, stalled) = (0, nil) }
+    }
+
+    private var owing: Bool { owedWhole || !owedMac.isEmpty || !owedBox.isEmpty || retrying != nil }
+
+    private func missed(mac: Set<String>, box boxSide: [String: SyncStat?], whole: Bool) {
+        guard started else { return }
+        owedWhole = owedWhole || whole
+        owedMac.formUnion(mac)
+        for (path, stat) in boxSide where owedBox.index(forKey: path) == nil { owedBox[path] = stat }
+        misses += 1
+        if partialCopy, misses > 1 { notice = "Sync paused · couldn't copy \(partialFiles.formatted()) \(partialFiles == 1 ? "file" : "files")" }
+        if misses > 1 || !partialCopy { stalled = notice ?? "Sync paused" }
+        guard !waitingRoute else { return }
+        retrying?.cancel()
+        let wait = misses > 1 ? missRetry : .zero, sleep = sleep
+        retrying = Task { [weak self] in
+            if wait > .zero { await sleep(wait) }
+            guard !Task.isCancelled, let self, self.started else { return }
+            self.retrying = nil
+            self.payBack()
+        }
+    }
+
+    private func payBack() {
+        if owedWhole {
+            guard connection.isOnline else { return }
+            (owedMac, owedBox, owedWhole) = ([], [:], false)
+            return watch()
+        }
+        macPending.formUnion(owedMac)
+        for (path, stat) in owedBox where boxPending.index(forKey: path) == nil { boxPending[path] = stat }
+        (owedMac, owedBox) = ([], [:])
+        kick()
     }
 
     private func allowed(_ plan: SyncPlan, whole: Bool) -> Bool {
+        if plan.incomplete {
+            notice = "Sync paused · couldn't read all of \(shownMac)"
+            return false
+        }
         if plan.skippedLinks { notice = "Skipped a path through a link" }
         if let clash = plan.clash { notice = "Can't sync \(clash) to a Mac that ignores case" }
         if whole, plan.agreedBefore > 0 {
@@ -1021,30 +962,47 @@ package final class HostSync {
         }
         defer { if let slot { slots.give(slot) } }
         let mac = tree.root.path + "/", remote = box.spec(pair.box + "/")
-        let rsync = plan.pulls + plan.pushes > 0 || !plan.both.isEmpty ? Self.rsyncArguments(box, low: low) : []
+        partialCopy = false
+        partialFiles = 0
+        guard started else { return false }
+        let rsync = plan.pulls + plan.pushes > 0 || !plan.both.isEmpty ? Self.rsyncArguments(box, low: low) + Self.converge : []
         for (from, to) in plan.renames where tree.plain(from) && tree.plain(to) { _ = rename(tree.url(from).path, tree.url(to).path) }
         if !plan.both.isEmpty {
             let landing = scratch.appendingPathComponent("both-\(UUID().uuidString)", isDirectory: true)
             let list = landing.appendingPathExtension("txt")
+            var kept = false
             defer {
-                try? FileManager.default.removeItem(at: landing)
+                if !kept { try? FileManager.default.removeItem(at: landing) }
                 try? FileManager.default.removeItem(at: list)
             }
             try? FileManager.default.createDirectory(at: landing, withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: list.path, contents: Data(plan.both.map { $0.path + "\n" }.joined().utf8))
             let landed = await batches(list) { @MainActor [self] chunk, _ in
-                ok(await runRsync(rsync + BoxLanding.rsyncSafety + ["--files-from=" + chunk.path, remote, landing.path + "/"], low))
+                ok(await paced(rsync + BoxLanding.rsyncSafety + ["--files-from=" + chunk.path, remote, landing.path + "/"], low), whole: true)
             }
-            guard landed else { return false }
+            guard landed, started else { return false }
             let root = tree.root
             let copies = plan.both.map(\.copy)
-            for (path, copy) in plan.both where tree.plain(copy) {
+            for (path, copy) in plan.both {
                 let into = tree.url(copy)
-                try? FileManager.default.createDirectory(at: into.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? FileManager.default.moveItem(at: landing.appendingPathComponent(path), to: into)
+                let placed = tree.plain(copy) && !FileManager.default.fileExists(atPath: into.path) && Self.place(landing.appendingPathComponent(path), at: into)
+                guard placed else {
+                    kept = true
+                    HostLog.note(pair.alias, "sync", "kept both failed · \(copy) · landing kept at \(landing.path)")
+                    notice = "Sync paused · couldn't keep \(URL(fileURLWithPath: copy).lastPathComponent)"
+                    return false
+                }
             }
             await FileBytes.off { BoxLanding.quarantine(pulled: copies, folders: [], under: root) }
+            let copyList = landing.appendingPathExtension("copies.txt")
+            defer { try? FileManager.default.removeItem(at: copyList) }
+            FileManager.default.createFile(atPath: copyList.path, contents: Data(copies.map { $0 + "\n" }.joined().utf8))
+            let sent = await batches(copyList) { @MainActor [self] chunk, _ in
+                ok(await paced(rsync + ["--ignore-existing", "--files-from=" + chunk.path, mac, remote], low), whole: true)
+            }
+            guard sent else { return false }
         }
+        guard started else { return false }
         if plan.pulls > 0 {
             let root = tree.root
             let pulled = await batches(plan.pullList) { @MainActor [self] chunk, paths in
@@ -1052,7 +1010,7 @@ package final class HostSync {
                     let names = BoxLanding.listed(chunk)
                     return (names, BoxLanding.missingFolders(names, under: root))
                 }
-                let went = ok(await runRsync(rsync + BoxLanding.rsyncSafety + ["--files-from=" + chunk.path, remote, mac], low))
+                let went = ok(await paced(rsync + BoxLanding.rsyncSafety + ["--files-from=" + chunk.path, remote, mac], low), files: paths)
                 await FileBytes.off { BoxLanding.quarantine(pulled: names, folders: made, under: root) }
                 guard went else { return false }
                 carried += paths
@@ -1060,19 +1018,22 @@ package final class HostSync {
             }
             guard pulled else { return false }
         }
+        guard started else { return false }
         for path in plan.deleteMac where tree.plain(path) {
             try? FileManager.default.removeItem(at: tree.url(path))
             removeEmptyFolders(above: path)
         }
+        guard started else { return false }
         if !plan.deleteBox.isEmpty {
             if let why = await Self.deleteOnBox(plan.deleteBox, in: pair.box, files: connection) {
                 notice = "Sync paused · " + why
                 return false
             }
         }
+        guard started else { return false }
         if plan.pushes > 0 {
             let pushed = await batches(plan.pushList) { @MainActor [self] chunk, paths in
-                guard ok(await runRsync(rsync + ["--files-from=" + chunk.path, mac, remote], low)) else { return false }
+                guard ok(await paced(rsync + ["--files-from=" + chunk.path, mac, remote], low), files: paths) else { return false }
                 carried += paths
                 return true
             }
@@ -1098,12 +1059,35 @@ package final class HostSync {
         }
     }
 
-    private func ok(_ output: SyncProcess.Output) -> Bool {
-        guard [0, 23, 24].contains(output.status) else {
+    nonisolated static func place(_ landed: URL, at into: URL) -> Bool {
+        var info = Darwin.stat()
+        guard lstat(landed.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return false }
+        try? FileManager.default.createDirectory(at: into.deletingLastPathComponent(), withIntermediateDirectories: true)
+        return (try? FileManager.default.moveItem(at: landed, to: into)) != nil
+    }
+
+    static let converge = ["--ignore-times"]
+
+    enum Copied: Equatable { case done, partial, failed }
+
+    static func copied(_ status: Int32, whole: Bool) -> Copied {
+        if status == 0 { return .done }
+        return !whole && [23, 24].contains(status) ? .partial : .failed
+    }
+
+    private func ok(_ output: SyncProcess.Output, whole: Bool = false, files: Int = 0) -> Bool {
+        guard started else { return false }
+        switch Self.copied(output.status, whole: whole) {
+        case .done: return true
+        case .partial:
+            partialCopy = true
+            partialFiles += files
+            HostLog.note(pair.alias, "sync", "partial copy exit \(output.status) · round not recorded")
+            return true
+        case .failed:
             paused(status: output.status, said: output.said)
             return false
         }
-        return true
     }
 
     private func paused(status: Int32, said: String) {
@@ -1172,6 +1156,7 @@ package final class SyncPlan: @unchecked Sendable {
     var macFiles = 0, boxFiles = 0
     package var skippedLinks = false
     package var clash: String?
+    var incomplete = false
 
     init(scratch: URL) {
         let id = UUID().uuidString
@@ -1200,10 +1185,12 @@ package struct SyncRound: Sendable {
         self.hashes = hashes
     }
 
-    func hashed(_ path: String, _ mac: SyncStat?, against others: [SyncStat?]) -> SyncStat? {
+    func hashed(_ path: String, _ mac: SyncStat?, box: SyncStat?, agreed: SyncStat?, touched: Bool) -> SyncStat? {
         guard let mac, mac.hash == nil else { return mac }
-        let worth = others.contains { other in other.map { $0.hash != nil && $0.size == mac.size && $0.mtime != mac.mtime } ?? false }
-        return worth ? hashes.stat(tree, path) ?? mac : mac
+        let differs = [agreed, box].contains { other in other.map { $0.hash != nil && $0.size == mac.size && $0.mtime != mac.mtime } ?? false }
+        let ambiguous = box.map { $0.hash != nil && $0.size == mac.size && $0.mtime == mac.mtime } == true
+            && (touched || agreed?.hash == nil || agreed?.hash != box?.hash)
+        return differs || ambiguous ? hashes.stat(tree, path) ?? mac : mac
     }
 
     static func merged(_ mac: SyncStat?, _ box: SyncStat?) -> SyncStat? {
@@ -1221,14 +1208,14 @@ package struct SyncRound: Sendable {
         let macFile = scratch.appendingPathComponent("mac-\(UUID().uuidString).tsv")
         defer { try? FileManager.default.removeItem(at: macFile) }
         let writer = SyncLines.Writer(macFile)
-        tree.each { path, stat in
+        let walked = tree.each { path, stat in
             guard SyncPath.valid(path) else { return }
             writer.write(path, stat)
             plan.macFiles += 1
         }
         writer.close()
-        SyncLines.sortNow(macFile)
-        SyncLines.sortNow(boxFile)
+        let sorted = SyncLines.sortNow(macFile) && SyncLines.sortNow(boxFile)
+        if !walked || writer.failed || !sorted { plan.incomplete = true }
         var folds: [String: String] = [:]
         var clashing: Set<String> = []
         let scan = SyncLines.Reader(boxFile)
@@ -1267,7 +1254,7 @@ package struct SyncRound: Sendable {
                 if !tree.plain(path) { plan.skippedLinks = true }
                 continue
             }
-            let mac = hashed(path, macListed, against: [old, boxStat])
+            let mac = hashed(path, macListed, box: boxStat, agreed: old, touched: false)
             let act = HostSync.decide(mac: mac, box: boxStat, agreed: old, seed: seed)
             if act == .pull { pulled[fold(path)] = path }
             for (p, stat) in take(act, path, mac: mac, box: boxStat, into: plan, taken: &taken) {
@@ -1276,9 +1263,10 @@ package struct SyncRound: Sendable {
         }
         caseRenames(plan, pulled: pulled)
         agreed.close()
-        SyncLines.sortNow(plan.agreedFile)
+        if !SyncLines.sortNow(plan.agreedFile) || agreed.failed || scan.failed || macs.failed || boxes.failed || olds.failed { plan.incomplete = true }
         plan.push.close()
         plan.pull.close()
+        if plan.push.failed || plan.pull.failed { plan.incomplete = true }
         return plan
     }
 
@@ -1287,13 +1275,16 @@ package struct SyncRound: Sendable {
         defer {
             plan.push.close()
             plan.pull.close()
+            if plan.push.failed || plan.pull.failed { plan.incomplete = true }
         }
         let macTouched = mac.filter { SyncPath.valid($0) && !tree.ignored($0) }
         let touched = macTouched.union(boxSide.keys)
         var paths = Set<String>()
         for path in macTouched {
             paths.insert(path)
-            paths.formUnion(tree.list(at: path).keys)
+            let (files, complete) = tree.listChecked(at: path)
+            if !complete { plan.incomplete = true }
+            paths.formUnion(files.keys)
         }
         for (path, stat) in boxSide where stat != nil { paths.insert(path) }
         let (agreed, count) = manifest.lookup(touched)
@@ -1316,7 +1307,9 @@ package struct SyncRound: Sendable {
                 continue
             }
             let boxStat = boxNow(path)
-            let macNow = hashed(path, tree.stat(path), against: [agreed[path], boxStat])
+            let listed = tree.stat(path)
+            if listed == nil, !tree.listChecked(at: path).complete { plan.incomplete = true }
+            let macNow = hashed(path, listed, box: boxStat, agreed: agreed[path], touched: macTouched.contains { $0 == path || path.hasPrefix($0 + "/") })
             let act = HostSync.decide(mac: macNow, box: boxStat, agreed: agreed[path])
             if act == .agree, SyncStat.same(macNow, agreed[path]) {
                 if let now = Self.merged(macNow, boxStat), now != agreed[path] { plan.updates[path] = .some(now) }
@@ -1360,8 +1353,8 @@ package struct SyncRound: Sendable {
         case .both:
             let copy = conflictName(path, taken: &taken)
             plan.both.append((path, copy))
-            plan.push.raw(path + "\n" + copy + "\n")
-            plan.pushes += 2
+            plan.push.raw(path + "\n")
+            plan.pushes += 1
             return [(path, mac), (copy, box)]
         }
     }
@@ -1550,13 +1543,17 @@ package final class SyncPairList {
         }
     }
 
+    @ObservationIgnored package var activeHere: @MainActor (SyncPair) -> Bool = { _ in false }
+
+    package func sideChanged() { if keeping { keep() } }
+
     package func startKeeping() {
         keeping = true
         keep()
     }
 
     package func keep() {
-        let wanted = keeping ? Dictionary(pairs.filter(\.keepsSyncing).map { ($0.mac, $0) }, uniquingKeysWith: { _, b in b }) : [:]
+        let wanted = keeping ? Dictionary(pairs.filter { $0.keepsSyncing || activeHere($0) }.map { ($0.mac, $0) }, uniquingKeysWith: { _, b in b }) : [:]
         for (mac, held) in kept where !(wanted[mac]?.sameFolders(held.pair) ?? false) || !held.sync.isRunning {
             kept[mac] = nil
             relinquish(held.sync)

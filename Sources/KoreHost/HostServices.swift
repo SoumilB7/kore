@@ -45,12 +45,16 @@ package final class HostServices: ChatServices {
         """
 
     package var folderTrust: FolderTrust?
+    var sides: HostSides?
 
     package func makeBackend(_ provider: ProviderDescriptor, _ options: BackendOptions) -> any ChatBackend {
         var options = options
         if let folderTrust {
             let folder = options.folder
             options.restricted = { folderTrust.isRestricted(folder) }
+        }
+        if let side = sides?.side(of: HostDaemon.standard(options.folder.path))?.side, let notes = instructions?.deletingLastPathComponent() {
+            options.instructions = SyncedNote.file(adding: options.instructions, other: side.name ?? "a Mac", in: notes.appendingPathComponent("notes"))
         }
         return backend(provider, options)
     }

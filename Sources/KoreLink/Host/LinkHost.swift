@@ -266,7 +266,7 @@ package final class LinkHost {
         case .arsenalStopAll: "Stopped agent control"
         case .arsenalSwitch: "Turned Arsenal on"
         case .foldersList, .folderAdd, .folderTrust, .authGh, .syncWatch, .syncUnwatch, .syncTree, .layoutImport, .layoutRollback, .chatReminder, .attnAck, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount, .fsCancel,
-            .chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork:
+            .chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy, .windowSide, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork:
             "Acted"
         case .accountImport, .accountExport: "Moved a login"
         case .chatCopyVia: "Copied a chat"

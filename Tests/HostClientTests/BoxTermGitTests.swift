@@ -89,6 +89,80 @@ struct BoxTermGitTests {
         link.connection.release()
     }
 
+    @Test func keysTypedWhileTheBoxIsOfflineSayTheyWerentSent() async throws {
+        let rig = try BoxRig()
+        defer { rig.finish() }
+        rig.host.terminals.base = ["HOME": rig.root.path, "PATH": "/usr/bin:/bin", "PS1": "$ "]
+        let link = Link(rig)
+        #expect(await until { link.connection.isOnline })
+        let pty = BoxPty(connection: link.connection, cwd: rig.folder.path)
+        var lines: [String?] = []
+        pty.unsent = { lines.append($0) }
+        pty.input(Data(repeating: 97, count: PtyWire.inputMax))
+        pty.input(Data("b".utf8))
+        #expect(pty.unsentLine == BoxPty.tooEarly)
+        pty.open()
+        #expect(await until { pty.ptyId != nil })
+        #expect(pty.unsentLine == BoxPty.tooEarly, "the shell opening hid that keys were dropped")
+        link.transports.last?.close()
+        #expect(await until { !link.connection.isOnline })
+        pty.input(Data("echo lost\r".utf8))
+        #expect(pty.unsentLine == "Not sent: local is offline")
+        #expect(await until { link.connection.isOnline })
+        pty.input(Data("\u{3}".utf8))
+        #expect(pty.unsentLine == nil)
+        #expect(lines == [BoxPty.tooEarly, "Not sent: local is offline", nil])
+        pty.close()
+        #expect(await until { rig.host.terminals.count == 0 })
+        link.connection.release()
+    }
+
+    @Test func aStaleCopyOfAShellNeverDeafensTheTabShowingIt() async throws {
+        let rig = try BoxRig()
+        defer { rig.finish() }
+        rig.host.terminals.base = ["HOME": rig.root.path, "PATH": "/usr/bin:/bin", "PS1": "$ "]
+        let link = Link(rig)
+        #expect(await until { link.connection.isOnline })
+        let shown = BoxPty(connection: link.connection, cwd: rig.folder.path)
+        var screen = Data()
+        var ended: Int32?
+        shown.output = { bytes, _ in screen.append(bytes) }
+        shown.exited = { ended = $0 }
+        shown.open()
+        let id = try #require(await until { shown.ptyId != nil } ? shown.ptyId : nil)
+        let entry = PtyListed.Entry(ptyId: id, cwd: rig.folder.path, shell: "sh", left: 0)
+        let stale = BoxPty(connection: link.connection, left: entry)
+        stale.leave()
+        shown.input(Data("echo st''ill\r".utf8))
+        #expect(await until { String(decoding: screen, as: UTF8.self).contains("still\r\n") })
+        let other = BoxPty(connection: link.connection, left: entry)
+        other.close()
+        #expect(await until { ended != nil }, "the tab never heard its shell end")
+        link.connection.release()
+    }
+
+    @Test func aShellOneWindowAdoptedIsNotListedToANestedOne() async throws {
+        let rig = try BoxRig()
+        defer { rig.finish() }
+        rig.host.terminals.base = ["HOME": rig.root.path, "PATH": "/usr/bin:/bin", "PS1": "$ "]
+        let link = Link(rig)
+        #expect(await until { link.connection.isOnline })
+        let first = BoxPty(connection: link.connection, cwd: rig.folder.path)
+        first.open()
+        #expect(await until { first.ptyId != nil })
+        first.leave()
+        link.transports.last?.close()
+        #expect(await until { !link.connection.isOnline })
+        #expect(await until { link.connection.isOnline })
+        let listed = await link.connection.leftShells()
+        #expect(listed.map(\.ptyId) == [first.ptyId])
+        let adopted = try #require(listed.first.map { BoxPty(connection: link.connection, left: $0) })
+        #expect(await link.connection.leftShells().isEmpty, "a shell already shown was listed again")
+        adopted.close()
+        #expect(await until { rig.host.terminals.count == 0 })
+        link.connection.release()
+    }
+
     @Test func closingTheTabHangsUpTheShell() async throws {
         let rig = try BoxRig()
         defer { rig.finish() }

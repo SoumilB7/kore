@@ -50,17 +50,21 @@ final class ChatClipboard {
     }
 
     private(set) var clip: Clip?
+    private(set) var generation = 0
     @ObservationIgnored private var pasteboardCount = 0
     @ObservationIgnored var changeCount: () -> Int = { StoryHost.pasteboard.changeCount }
 
     func put(_ clip: Clip) {
         self.clip = clip
+        generation += 1
         pasteboardCount = changeCount()
     }
 
-    func taken() {
-        if clip?.cut == true { clip = nil }
+    func taken(_ generation: Int) {
+        if generation == self.generation, clip?.cut == true { clip = nil }
     }
+
+    func holds(_ clip: Clip, _ generation: Int) -> Bool { generation == self.generation && self.clip == clip }
 
     func clear() { clip = nil }
 
@@ -189,8 +193,13 @@ enum ChatPasting {
         return true
     }
 
-    static func paste(into workspace: Workspace, after: ChatTab? = nil, stop: Bool = false) {
-        guard let clip = ChatClipboard.shared.clip, workspace.chatPaste == nil else { return }
+    static func paste(
+        into workspace: Workspace, after: ChatTab? = nil, stop: Bool = false, again: (clip: ChatClipboard.Clip, generation: Int, session: String)? = nil
+    ) {
+        let board = ChatClipboard.shared
+        guard let (clip, generation) = again.map({ ($0.clip, $0.generation) }) ?? board.clip.map({ ($0, board.generation) }), workspace.chatPaste == nil
+        else { return }
+        let session = again?.session ?? SessionCopy.newId()
         guard !clip.cut || !moving.contains(clip.key) else { return }
         let target = workspace.spot
         let held: MovedChat? = if case .mac = clip.spot { ChatPlaces.shared.store.session(clip.id) } else { nil }
@@ -200,7 +209,7 @@ enum ChatPasting {
         case .refuse(let line):
             return fail(line, in: workspace)
         case .open:
-            ChatClipboard.shared.taken()
+            ChatClipboard.shared.taken(generation)
             return land(clip.id, provider: clip.provider, title: clip.title, at: target, in: workspace, after: after)
         default:
             break
@@ -211,7 +220,8 @@ enum ChatPasting {
             line.go = { [weak workspace, weak after] in
                 guard let workspace else { return }
                 workspace.chatPaste = nil
-                paste(into: workspace, after: after, stop: true)
+                guard ChatClipboard.shared.holds(clip, generation) else { return paste(into: workspace, after: after) }
+                paste(into: workspace, after: after, stop: true, again: (clip, generation, session))
             }
             workspace.chatPaste = line
             return
@@ -224,13 +234,12 @@ enum ChatPasting {
             cancel: { stopper.stop() },
             retry: { [weak workspace, weak after] in
                 guard let workspace else { return }
-                ChatClipboard.shared.put(clip)
-                paste(into: workspace, after: after)
+                paste(into: workspace, after: after, again: (clip, generation, session))
             })
         if clip.cut { moving.insert(clip.key) }
         Task { [weak after] in
             defer { if clip.cut { moving.remove(clip.key) } }
-            await run(plan, clip, to: target, in: workspace, after: after, transfer: transfer, stopper: stopper)
+            await run(plan, clip, generation, to: target, in: workspace, after: after, transfer: transfer, stopper: stopper, session: session)
         }
     }
 
@@ -273,7 +282,10 @@ enum ChatPasting {
         return kept
     }
 
-    private static func run(_ plan: ChatPastePlan, _ clip: ChatClipboard.Clip, to target: ChatSpot, in workspace: Workspace, after: ChatTab?, transfer: UUID, stopper: Spawn) async {
+    private static func run(
+        _ plan: ChatPastePlan, _ clip: ChatClipboard.Clip, _ generation: Int, to target: ChatSpot, in workspace: Workspace, after: ChatTab?, transfer: UUID,
+        stopper: Spawn, session: String
+    ) async {
         let carried = await settings(of: clip)
         let held = Held()
         defer { held.release() }
@@ -292,7 +304,7 @@ enum ChatPasting {
         case .copy, .duplicate:
             let title = plan == .duplicate ? "\(clip.title) (copy)" : clip.title
             let mark = "Copied from “\(clip.title)” · \(clip.spot.shown)"
-            switch await copies.copy(source, to: to, title: title, line: mark) {
+            switch await copies.copy(source, to: to, as: session, title: title, line: mark) {
             case .failure(let failure): return fail(failure.line, in: workspace, transfer: transfer)
             case .success(let made):
                 done(transfer)
@@ -303,13 +315,13 @@ enum ChatPasting {
         case .copyThenRemove:
             let shown = stopLocal(clip)
             if shown != nil { try? await Task.sleep(for: .milliseconds(300)) }
-            let (result, kept) = await copies.cut(source, to: to)
+            let (result, kept) = await copies.cut(source, to: to, as: session)
             switch result {
             case .failure(let failure):
                 reopen(shown, clip)
                 return fail(failure.line, in: workspace, transfer: transfer)
             case .success(let made):
-                ChatClipboard.shared.taken()
+                ChatClipboard.shared.taken(generation)
                 ArsenalRecords.carry(from: clip.id, to: made.chatId ?? made.session, move: true)
                 sourceChanged(clip)
                 land(made, title: clip.title, rename: made.provider == ProviderDescriptor.codex.id, at: target, in: workspace, after: after)
@@ -323,7 +335,7 @@ enum ChatPasting {
             case .failure(let failure): return fail(failure.line, in: workspace, transfer: transfer)
             case .success(let brought):
                 done(transfer)
-                ChatClipboard.shared.taken()
+                ChatClipboard.shared.taken(generation)
                 ChatMoving.land(brought)
             }
         case .sendBack, .adopt:
@@ -357,7 +369,7 @@ enum ChatPasting {
             case .success(let back):
                 ChatPlaces.shared.noteGen(moves.connection.alias, back.chatId, (held?.gen ?? 0) + 1)
                 let removed: Result<Void, MoveFailure> = plan == .adopt ? await copies.removeSource(source) : .success(())
-                ChatClipboard.shared.taken()
+                ChatClipboard.shared.taken(generation)
                 sourceChanged(clip)
                 ChatPlaces.shared.carried(
                     alias: moves.connection.alias, chatId: back.chatId, tier: back.settings.arsenal, whole: true, notes: back.notes,

@@ -5,6 +5,7 @@ import Testing
 
 @testable import KoreUI
 
+extension HostOverrideTests {
 @MainActor
 @Suite("Arsenal messages and reports", .serialized)
 struct ArsenalMessagesTests {
@@ -414,6 +415,63 @@ struct ArsenalMessagesTests {
         #expect(ArsenalRecords.read("b-\(cli)")?.reportTo == nil)
     }
 
+    @Test(arguments: clis)
+    func aTurnCutByAClosedWindowContinuesAsItsSenderAndStillReportsBack(cli: String) async throws {
+        let rig = Rig()
+        defer { rig.finish() }
+        let first = Backend(session: "b-\(cli)")
+        let b = try await chat(cli, first)
+        first.sink.yield(.sessionIdentified("b-\(cli)"))
+        await settle()
+        _ = b.arsenalSend("build it", from: "x", sender: Self.lead, reportTo: UUID())
+        #expect(await until { first.ids.count == 1 })
+        let sentId = try #require(first.ids.last ?? nil)
+        #expect(await until { ArsenalRecords.read("b-\(cli)")?.reportTo == "lead-session" })
+
+        let backend = Backend(session: "b-\(cli)", onStart: [.replayed([
+            .userMessage(text: "build it", attachments: [], id: sentId),
+            .turnStarted("t0", origin: .user, at: .now),
+            .turnFinished("t0", .interrupted, duration: nil),
+        ])])
+        let reopened = try await chat(cli, backend, resume: "b-\(cli)")
+        let lead = try await chat(cli, Backend(session: "lead-session"), resume: "lead-session")
+        let (send, find) = (Chat.arsenalReportSend, Chat.arsenalChat)
+        defer { (Chat.arsenalReportSend, Chat.arsenalChat) = (send, find) }
+        var heard: [(UUID, MessageSender)] = []
+        Chat.arsenalChat = { $0 == lead.arsenalSenderKey ? lead : nil }
+        Chat.arsenalReportSend = { to, _, report in heard.append((to, report)) }
+        #expect(reopened.continuesFor?.key == "lead-session")
+        #expect(reopened.continuesMessage?.sender.key == "lead-session" && reopened.continuesMessage?.ids.contains(sentId) == true)
+
+        #expect(reopened.sendContinuing(Workspace.resumeText(agents: 0, commands: 0)))
+        #expect(await until { backend.ids.count == 1 })
+        let continued = try #require(backend.ids.last ?? nil)
+        #expect(ArsenalRecords.read("b-\(cli)")?.sender(for: continued)?.key == "lead-session")
+        #expect(ArsenalRecords.read("b-\(cli)")?.reportTo == "lead-session")
+        backend.sink.yield(.turnStarted("t1", origin: .user, at: .now))
+        backend.sink.yield(.text("a1", .answer, "Built."))
+        backend.sink.yield(.turnFinished("t1", .completed, duration: nil))
+        #expect(await until { heard.count == 1 })
+        #expect(heard.first?.0 == lead.id && heard.first?.1.outcome == .endedTurn && heard.first?.1.last == "Built.")
+    }
+
+    @Test(arguments: clis)
+    func aTurnTheOwnerStartedContinuesAsTheOwner(cli: String) async throws {
+        let rig = Rig()
+        defer { rig.finish() }
+        let backend = Backend(session: "o-\(cli)", onStart: [.replayed([
+            .userMessage(text: "fix it", attachments: [], id: "o1"),
+            .turnStarted("t0", origin: .user, at: .now),
+            .turnFinished("t0", .interrupted, duration: nil),
+        ])])
+        let chat = try await chat(cli, backend, resume: "o-\(cli)")
+        #expect(chat.continuesFor == nil)
+        #expect(chat.sendContinuing("Continue"))
+        #expect(await until { backend.ids.count == 1 })
+        let sent = try #require(backend.ids.last ?? nil)
+        #expect(ArsenalRecords.read("o-\(cli)")?.sender(for: sent) == nil)
+    }
+
     // A resumed claude first answers a prompt of its own (scan of leftover tasks) before the queued message.
     @Test(arguments: clis)
     func aRestoredSenderHearsNothingUntilTheNewMessagesTurnEnds(cli: String) async throws {
@@ -562,3 +620,6 @@ struct ArsenalMessagesTests {
         #expect(late.sent.isEmpty && opened.pendingReports.isEmpty && !opened.arsenalReportsHeld)
     }
 }
+}
+
+typealias ArsenalMessagesTests = HostOverrideTests.ArsenalMessagesTests

@@ -13,6 +13,7 @@ package final class Arsenal {
     }
 
     package private(set) var allowed = false
+    package var servicesKept = false
     package private(set) var anyOn = false
     @ObservationIgnored let chats = NSHashTable<Chat>.weakObjects()
 
@@ -37,6 +38,7 @@ package final class Arsenal {
     }
 
     package func stopAll() {
+        setAllowed(false)
         clearChats()
         stopBoxes()
         AgentTaps.stopAll?()
@@ -199,7 +201,7 @@ package final class Arsenal {
             }
         }
         items += ArsenalAgentRules.items(chat)
-        items += ArsenalServices.items()
+        if !chat.services.onBox { items += ArsenalServices.items() }
         items += [.rule, OptionItem("Stop agent control", destructive: true) { [self] in stopAll() }]
         return items
     }

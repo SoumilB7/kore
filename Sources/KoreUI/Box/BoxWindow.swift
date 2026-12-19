@@ -151,7 +151,7 @@ final class BoxBinding {
         let pair = SyncPairList.shared.pair(alias: alias, box: folder)
         guard pair?.mac != sync?.pair.mac || pair?.box != sync?.pair.box || sync?.isRunning == false else { return }
         stopSync()
-        guard let pair, let sync = SyncPairList.shared.acquire(pair, connection: connection) else { return }
+        guard let pair, let sync = LocalCopy.takeSync(key, pair) ?? SyncPairList.shared.acquire(pair, connection: connection) else { return }
         self.sync = sync
         focus = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
             let window = ObjectIdentifier(note.object as AnyObject)
@@ -404,8 +404,10 @@ final class BoxBinding {
         return false
     }
 
-    func archiveSession(_ id: String, _ on: Bool) async -> Bool {
-        if case .success = await connection.history(.historyArchive, ControlArgs(windowId: windowId, on: on, sessionId: id)) { return true }
+    func archiveSession(_ id: String, _ on: Bool, force: Bool = false) async -> Bool {
+        var args = ControlArgs(windowId: windowId, on: on, sessionId: id)
+        if force { args.force = true }
+        if case .success = await connection.history(.historyArchive, args) { return true }
         return false
     }
 
@@ -432,6 +434,7 @@ final class BoxChatServices: ChatServices {
     let folder: String
     private(set) var chatId: String?
     var mirror = false
+    var away = false
     private weak var chat: Chat?
     let making: LinkChatBackend.Making?
     private weak var backend: LinkChatBackend?
@@ -646,7 +649,17 @@ extension Workspace {
         case refused(String)
     }
 
-    package func closeOnBox(force: Bool) async -> BoxClose? { await box?.closeOnBox(force: force) }
+    package func closeOnBox(force: Bool, holds: Bool = false) async -> BoxClose? {
+        if holds, let why = arsenalWindowHold() { return .refused(why) }
+        return await box?.closeOnBox(force: force)
+    }
 
     package var boxName: String? { box.map { NodeNames.name($0.alias) } }
+}
+
+extension Chat {
+    package var boxAway: String? {
+        guard let box = services as? BoxChatServices, !box.connection.isOnline else { return nil }
+        return box.connection.alias
+    }
 }

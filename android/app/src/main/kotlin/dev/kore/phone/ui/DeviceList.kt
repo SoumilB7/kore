@@ -1,5 +1,6 @@
 package dev.kore.phone.ui
 
+import dev.kore.phone.background.Notifier
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.longOrNull
@@ -42,9 +43,15 @@ object DeviceList {
     }
 
     fun pinKeys(chat: JsonObject): List<String> =
-        listOfNotNull(chat.str("sessionId")?.ifBlank { null }?.let { "s:$it" }, chat.str("id")?.let { "c:$it" })
+        listOfNotNull(chat.str("sessionId")?.ifBlank { null }?.let { "s:$it" }, chat.str("id")?.let { "c:$it" }, chat.str("id")?.let { "s:$it" })
 
-    fun historyPinKey(sessionId: String) = "s:$sessionId"
+    fun historyPinKeys(row: JsonObject): List<String> {
+        val id = row.str("id") ?: return emptyList()
+        val session = row.str("sessionId")?.ifBlank { null } ?: return listOf("s:$id", "c:$id")
+        return listOf("s:$session", "c:$id", "s:$id").distinct()
+    }
+
+    fun historyKeys(row: JsonObject): List<String> = listOfNotNull(row.str("sessionId")?.ifBlank { null }, row.str("id"))
 
     fun own(snapshot: JsonObject): JsonObject {
         val chats = snapshot.objs("chats")
@@ -122,9 +129,10 @@ object DeviceList {
         val pinKeys = pinKeys(chat)
         val at = lastAt(chat)
         val waiting = Waiting.of(chat)
-        val cue = cue(chat.str("state")).let { if (it == Cue.NONE && waiting != null) Cue.WORKING else it }
+        val needs = needs(chat)
+        val cue = if (needs != null) Cue.NEEDS else cue(chat.str("state")).let { if (it == Cue.NONE && waiting != null) Cue.WORKING else it }
         val line = when (cue) {
-            Cue.NEEDS -> chat.objs("cards").firstOrNull()?.str("title")?.let { firstLine(it) } ?: "Needs you"
+            Cue.NEEDS -> needs.orEmpty()
             Cue.WORKING -> "Working"
             Cue.FAILED -> if (chat.str("state") == "stuck") "Stuck" else "Failed"
             Cue.NONE -> prefix + (chat.str("last") ?: "")
@@ -143,6 +151,17 @@ object DeviceList {
         )
         return row
     }
+
+    fun needs(chat: JsonObject): String? {
+        val card = chat.objs("cards").firstOrNull()
+        if (card == null && chat.str("state") != "needsYou") return null
+        return Notifier.ask(card?.str("kind")?.let { if (it == "questions") "question" else it })
+    }
+
+    fun needsByKey(snapshot: JsonObject?): Map<String, String> =
+        snapshot?.objs("chats").orEmpty().flatMap { c -> needs(c)?.let { words -> chatKeys(c).map { it to words } }.orEmpty() }.toMap()
+
+    fun chatKeys(chat: JsonObject): List<String> = listOfNotNull(chat.str("sessionId")?.ifBlank { null }, chat.str("id"))
 
     fun age(at: Long?, now: Long): String {
         at ?: return ""
@@ -171,8 +190,6 @@ object DeviceList {
     }
 
     private fun lastAt(chat: JsonObject): Long? = (chat["lastAt"] as? kotlinx.serialization.json.JsonPrimitive)?.longOrNull
-
-    private fun firstLine(s: String) = s.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: s
 
     private fun chatsIn(w: JsonObject, chats: List<JsonObject>): List<JsonObject> {
         val byId = chats.associateBy { it.str("id") }

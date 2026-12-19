@@ -146,9 +146,12 @@ struct ReplicaLine: View {
 
     private var line: String {
         if replica.moving { return "Moving…" }
+        if let back = replica.away { return Self.awayLine(replica.name, back: back) }
         if replica.mirror { return "on \(replica.name)" + (asOf.map { " · as of " + BoxBinding.when($0) } ?? "") }
         return replica.here ? "on this Mac" : "on \(replica.name) · read-only here"
     }
+
+    static func awayLine(_ name: String, back: Bool) -> String { back ? "on \(name) · Resync to use it" : "on \(name) · can't be reached now" }
 }
 
 extension StoryID.Boxes {

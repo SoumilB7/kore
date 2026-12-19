@@ -39,6 +39,7 @@ final class HostGit {
         let key = ObjectIdentifier(client)
         root.clients[key] = client
         if ask.watch == true {
+            root.sent[key] = nil
             root.watchers.insert(key)
             watchGitDir(root)
         } else if ask.watch == false {

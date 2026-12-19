@@ -17,6 +17,7 @@ package enum NetState: Equatable, Sendable {
     case unavailable(String)
 
     package var reaches: Bool { self == .installed || self == .sidecar }
+    var isUnavailable: Bool { if case .unavailable = self { true } else { false } }
 }
 
 package struct NetEnvironment: @unchecked Sendable {
@@ -251,7 +252,7 @@ package final class KoreNetSwitch: NetRouter {
         offMain {
             let (installed, local) = env.installed()
             if let grace, grace < Self.launchGrace.count, keep == nil, installed == .missing(.notRunning) {
-                await MainActor.run {
+                await MainActor.run { [self] in
                     guard self.generation == mine, self.env != nil else { return }
                     if grace == 0 { HostLog.note("korenet", "tailscale not answering yet", "waiting before Kore's own starts") }
                     self.graceCancel = self.schedule(Self.launchGrace[grace]) { [weak self] in
@@ -282,7 +283,6 @@ package final class KoreNetSwitch: NetRouter {
             if choice == .beside, sidecar == nil {
                 HostLog.note("korenet", "own tailnet beside tailscale unavailable", problem ?? "")
                 choice = TailnetChooser.fallback(installed)
-                problem = nil
             }
             let (made, failure, signInAgain, chosen, waiting) = (sidecar, problem, resealed, choice, standby)
             await MainActor.run {
@@ -301,7 +301,7 @@ package final class KoreNetSwitch: NetRouter {
                         self.watchStandby(waiting.tailnet, mine)
                     }
                 }
-                self.chose(chosen, local: local, sidecar: made, problem: failure)
+                self.chose(chosen, local: local, sidecar: made, problem: failure, startFailed: failure != nil)
             }
         }
     }
@@ -427,7 +427,7 @@ package final class KoreNetSwitch: NetRouter {
         DispatchQueue.main.asyncAfter(deadline: .now() + min(wait, 400 * 86400), execute: item)
     }
 
-    private func chose(_ choice: TailnetChooser.Choice, local: (any Tailnet)?, sidecar: Sidecar?, problem: String?) {
+    private func chose(_ choice: TailnetChooser.Choice, local: (any Tailnet)?, sidecar: Sidecar?, problem: String?, startFailed: Bool = false) {
         self.chosen = choice
         besideRetry = 0
         watchApp(choice == .sidecar ? nil : env)
@@ -464,7 +464,7 @@ package final class KoreNetSwitch: NetRouter {
                 return helperExited("ended as it started")
             }
         }
-        if relaunching { relaunched() }
+        if relaunching || startFailed { relaunched(startFailed: startFailed) }
         readStatus()
         if !holders.isEmpty { holdBus() }
         if state.reaches {
@@ -791,7 +791,7 @@ package final class KoreNetSwitch: NetRouter {
         }
     }
 
-    private func relaunched() {
+    private func relaunched(startFailed: Bool = false) {
         relaunching = false
         if state == .sidecar {
             let mine = generation
@@ -801,7 +801,7 @@ package final class KoreNetSwitch: NetRouter {
                 self.helperEnds = 0
                 if self.helperKeepsStopping { self.helperKeepsStopping = false }
             }
-        } else if case .unavailable = state {
+        } else if startFailed || state.isUnavailable {
             helperEnds += 1
             if helperEnds >= Self.helperStopsShown, !helperKeepsStopping { helperKeepsStopping = true }
             restartHelper(after: Self.helperRestartWaits[min(helperEnds - 1, Self.helperRestartWaits.count - 1)])

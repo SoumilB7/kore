@@ -91,7 +91,7 @@ struct HistoryPanel: View {
                                     if let name, name != chat.title { Task { await workspace.rename(chat, to: name) } }
                                 },
                                 toggleArchive: {
-                                    Task { chat.archived ? await workspace.unarchive(chat) : await workspace.archive(chat) }
+                                    Task { if chat.archived { await workspace.unarchive(chat) } else { await workspace.archive(chat) } }
                                 },
                                 delete: deletable(chat) ? { delete([chat]) } : nil,
                                 locked: workspace.historyLocked(chat),
@@ -124,6 +124,7 @@ struct HistoryPanel: View {
         .shadow(color: Elevation.floating.color, radius: Elevation.floating.radius, y: Elevation.floating.y)  // lint:allow the one shadow (Elevation.floating)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame.value = $0 }
         .background(WindowReader { window.value = $0 })
+        .background(StoryAnchor(id: isOpen ? StoryID.History.search.part(.open).raw : nil, press: nil))
         .opacity(isOpen ? 1 : 0)
         .allowsHitTesting(isOpen)
         .onChange(of: query.value) {
@@ -366,6 +367,7 @@ private struct HistoryRow: View {
         let story = StoryID.History.row(session.id)
         if let live {
             ChatLogo(chat: live, size: Size.logoRow, story: story)
+                .needsYou(live.needsYou, story: story)
         } else {
             ProviderLogo(provider: Registry.provider(for: session.agent), size: Size.logoRow, arsenal: kept)
                 .overlay { if ProviderLogo.tint(kept) != nil { Color.clear.storyMark(story.part(.arsenal)) } }

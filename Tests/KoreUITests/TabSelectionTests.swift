@@ -2,6 +2,8 @@ import AppKit
 import Foundation
 import Testing
 
+@testable import src
+
 @testable import KoreUI
 
 @MainActor @Suite(.serialized)
@@ -105,6 +107,26 @@ struct TabSelectionTests {
         #expect(workspace.tabGroups.groups.count == 1)
         workspace.removeFromGroup(workspace.selectedTabs)
         #expect(workspace.tabGroups.isEmpty)
+    }
+
+    @Test func groupingPicksWhoseFirstIsGroupedMakesTheNewGroup() {
+        let workspace = workspace(tabs: 4)
+        let t = workspace.tabs
+        let old = workspace.newGroup(with: [t[0], t[1]])!
+        let made = workspace.newGroup(with: [t[0], t[2]])
+        #expect(made != nil && made != old)
+        #expect(workspace.members(of: made!).map(\.id) == [t[0].id, t[2].id])
+        #expect(workspace.members(of: old).map(\.id) == [t[1].id])
+    }
+
+    @Test func chatsBackFromABoardInAGroupLeaveTheGroupWhole() throws {
+        let workspace = workspace(tabs: 4)
+        let t = workspace.tabs
+        let group = workspace.newGroup(with: [t[0], t[1], t[2]])!
+        let chat = Chat(provider: try #require(Registry.provider("claude")), folder: workspace.folder)
+        workspace.returnToStrip([chat], after: t[0])
+        #expect(workspace.members(of: group).map(\.id) == [t[0].id, t[1].id, t[2].id])
+        #expect(workspace.tabs.map(\.chat).firstIndex { $0 === chat } == 3)
     }
 
     @Test func picksDraggedLandTogetherInTheirOrder() {

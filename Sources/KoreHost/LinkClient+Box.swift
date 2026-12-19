@@ -21,6 +21,7 @@ extension LinkClient {
         let served = host.config.folders
         switch ask {
         case .ptyOpen(let open):
+            host.terminals.changed = { [weak host] in host?.noteChats() }
             sendRaw(StreamWire.encode(host.terminals.open(open, grant: holder, client: self, served: served)))
         case .ptyAttach(let attach):
             let result = host.terminals.attach(attach, grant: holder, client: self)

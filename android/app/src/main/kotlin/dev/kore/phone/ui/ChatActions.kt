@@ -20,6 +20,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import dev.kore.link.node.NodeClient
 import dev.kore.phone.kore
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -328,8 +329,10 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         if (change.add.isNotEmpty()) activity.kore.scope.launch {
             for (p in change.add) {
                 val thumb = runCatching { node.blobGet(chatId, DraftPictures.REF + p.sha, "thumb") }.getOrNull()
-                if (pictures.device.orEmpty().any { it.sha == p.sha }) store.addRemote(p.sha, p.name, p.mime, p.size, thumb)
+                if (pictures.wanted(p.sha)) store.addRemote(p.sha, p.name, p.mime, p.size, thumb)
+                pictures.landed(p.sha)
             }
+            activity.runOnUiThread { sayPictures() }
         }
     }
     private fun clock() = android.os.SystemClock.uptimeMillis()
@@ -345,7 +348,33 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         watching = null
     }
 
+    private fun settleWhenTaken(l: NodeClient, id: String, key: String) {
+        unconfirmed += key
+        activity.kore.scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            val r = l.results.first { it.str("id") == id }
+            if (r.bool("ok")) store.settled(key)
+            unconfirmed -= key
+        }
+    }
+
+    private fun bringBackUnsent() {
+        val back = store.takeUnsent(except = unconfirmed)
+        if (back.isEmpty()) return
+        var text = field.text.toString()
+        for (u in back) text = SendRecovery.restored(u.text, text)
+        showingDraft = true
+        field.setText(text)
+        field.setSelection(text.length)
+        showingDraft = false
+        store.restore(back.flatMap { it.items })
+        sync()
+        note = UNSENT_LINE
+        retryable = true
+        showStatus()
+    }
+
     fun shown() {
+        bringBackUnsent()
         watching?.cancel()
         watching = activity.kore.scope.launch {
             launch { store.items.collect { activity.runOnUiThread { sync(); sayPictures() } } }
@@ -363,7 +392,10 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
     private val pending = HashMap<String, String>()
     var sent: () -> Unit = {}
 
-    private class Outgoing(val text: String, val files: List<Attachment>, val atReset: Boolean = false, val retried: Boolean = false)
+    private class Outgoing(
+        val text: String, val files: List<Attachment>, val atReset: Boolean = false, val retried: Boolean = false,
+        val key: String = java.util.UUID.randomUUID().toString(),
+    )
     private val outgoing = HashMap<String, Outgoing>()
     private var retryable = false
 
@@ -420,7 +452,10 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         val kind = pending.remove(id) ?: return
         val out = outgoing.remove(id)
         if (out != null && !r.bool("ok")) return failed(out, r)
-        if (out != null) forget(out.files)
+        if (out != null) {
+            store.settled(out.key)
+            forget(out.files)
+        }
         if (kind in CONTROL) return controlResult(kind, r)
         if (r.bool("ok")) {
             note = if (kind == "send") "✓ Sent" else ""
@@ -450,6 +485,7 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             field.setSelection(text.length)
         }
         store.restore(out.files.map { it.item() })
+        store.settled(out.key)
         sync()
         note = line
         retryable = true
@@ -478,7 +514,7 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
                     l == null -> restore(out, SendRecovery.line("offline", null, "the device"))
                     else -> {
                         out.files.zip(ids).forEach { (a, id) -> a.blobId = id }
-                        dispatch(l, Outgoing(out.text, out.files, out.atReset, retried = true))
+                        dispatch(l, Outgoing(out.text, out.files, out.atReset, retried = true, key = out.key))
                     }
                 }
             }
@@ -490,6 +526,7 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         val id = if (out.atReset) l.command(dev.kore.link.node.Control.sendAtReset(chatId, out.text, blobs)) else l.send(chatId, out.text, blobs)
         pending[id] = if (out.atReset) "sendAtReset" else "send"
         outgoing[id] = out
+        settleWhenTaken(l, id, out.key)
         if (out.atReset) return
         sent()
         quiet(if (id in l.queued.value) "⟳ Waiting for the connection, sends when it's back" else "Sending…")
@@ -550,7 +587,9 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         showingDraft = false
         store.take(files.map { it.id })
         sync()
-        dispatch(l, Outgoing(text, files))
+        val out = Outgoing(text, files)
+        store.sending(out.key, text, files.map { it.item() })
+        dispatch(l, out)
         drafts.sent(clock())
         scheduleDraft()
         if (Reminders.came(chat)) run("reminder", dev.kore.link.node.Control.reminder(chatId, null))
@@ -1429,6 +1468,8 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         const val CAMERA = 42
         private val thumbs = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
         private val noThumb: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        private val unconfirmed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        const val UNSENT_LINE = "Not confirmed as sent before Kore closed: check the chat, then send it again."
         const val DEVICE_AT_MAC = "Arsenal's Device is turned on at your Mac, with Touch ID."
         val CONTROL = setOf("mode", "plan", "model", "effort", "fast", "autoCompact", "compact", "rename", "close", "select", "fork",
             "retry", "continue", "cancelContinue", "sendAtReset", "arsenal", "arsenalStop", "revert", "draftFiles", "reminder")

@@ -53,6 +53,7 @@ package final class PinchZoom {
         let maximum: CGFloat
         let scale: CGFloat
         let horizontalElasticity: NSScrollView.Elasticity
+        let horizontalScroller: Bool
     }
 
     @MainActor private final class Session {
@@ -233,7 +234,8 @@ package final class PinchZoom {
         page.document = scroll.documentView
         page.original = Configuration(allows: scroll.allowsMagnification, minimum: scroll.minMagnification,
                                       maximum: scroll.maxMagnification, scale: scroll.magnification,
-                                      horizontalElasticity: scroll.horizontalScrollElasticity)
+                                      horizontalElasticity: scroll.horizontalScrollElasticity,
+                                      horizontalScroller: scroll.hasHorizontalScroller)
         scroll.allowsMagnification = true
         scroll.minMagnification = Self.minimum
         scroll.maxMagnification = Self.maximum
@@ -257,6 +259,8 @@ package final class PinchZoom {
         let magnified = scroll.magnification > 1.001
         let sides: NSScrollView.Elasticity = magnified ? .allowed : original.horizontalElasticity
         if scroll.horizontalScrollElasticity != sides { scroll.horizontalScrollElasticity = sides }
+        let scroller = magnified && Self.hostsSwiftUI(scroll) || original.horizontalScroller
+        if scroll.hasHorizontalScroller != scroller { scroll.hasHorizontalScroller = scroller }
         guard !magnified else { return }
         Self.naturalSides(scroll)
     }
@@ -283,6 +287,7 @@ package final class PinchZoom {
         scroll.maxMagnification = original.maximum
         scroll.allowsMagnification = original.allows
         scroll.horizontalScrollElasticity = original.horizontalElasticity
+        scroll.hasHorizontalScroller = original.horizontalScroller
         Self.naturalSides(scroll)
         page.original = nil
         self.magnified(scroll)
@@ -403,7 +408,10 @@ package final class PinchZoom {
 
     private func finish(_ session: Session) {
         releaseViewport(session)
-        if let scroll = session.scroll { fitSides(scroll, session.page) }
+        if let scroll = session.scroll {
+            fitSides(scroll, session.page)
+            if scroll.magnification > 1.001, Self.hostsSwiftUI(scroll) { scroll.flashScrollers() }
+        }
         if let scroll = session.scroll, let document = session.document {
             session.page.scale = scroll.magnification
             session.page.origin = scroll.contentView.bounds.origin

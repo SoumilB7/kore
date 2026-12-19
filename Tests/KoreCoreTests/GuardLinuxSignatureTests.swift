@@ -176,6 +176,27 @@ struct GuardLinuxSignatureTests {
         #expect(notices == 1 && stops == 0, "notices \(notices), stops \(stops)")
     }
 
+    @Test func aLeakOnTheBoxIsStoppedWhileAFlatBuildWritesMore() {
+        var engine = GuardEngine(GuardThresholds(ram: 8 * Self.gb))
+        let build = GuardProcess(pid: 20, ppid: 10, start: 2, name: "claude", footprint: 300 * Self.mb, written: 0)
+        let leak = GuardProcess(pid: 30, ppid: 10, start: 3, name: "codex", footprint: 200 * Self.mb, written: 0)
+        let roots = [build.identity: GuardOwner.chat("build"), leak.identity: GuardOwner.chat("leak")]
+        var stops: [GuardUnit] = []
+        for t in stride(from: 0.0, through: 120, by: 2) {
+            let reading = GuardReading(at: t, pressure: 4, freePercent: 10, swapUsed: 0, compressed: 0, diskFree: 50 * Self.gb,
+                                       memoryLeft: 2 * Self.gb - Int64(t / 60 * Double(Self.gb)), swapTotal: 0)
+            let table = [
+                GuardProcess(pid: 10, ppid: 1, start: 1, name: "kore-host", footprint: 100 * Self.mb, written: 0), build, leak,
+                GuardProcess(pid: 21, ppid: 20, start: 4, name: "bash", footprint: 4 * Self.mb, written: 0),
+                GuardProcess(pid: 22, ppid: 21, start: 5, name: "swift-build", footprint: 2 * Self.gb, written: Int64(t / 60 * 2 * Double(Self.gb))),
+                GuardProcess(pid: 31, ppid: 30, start: 6, name: "bash", footprint: 4 * Self.mb, written: 0),
+                GuardProcess(pid: 32, ppid: 31, start: 7, name: "python3", footprint: Self.gb + Int64(t / 60 * Double(Self.gb)), written: 0),
+            ]
+            for case .stop(let unit, _) in engine.tick(reading, processes: table, roots: roots, kore: 10) { stops.append(unit) }
+        }
+        #expect(!stops.isEmpty && stops.allSatisfy { $0.owner == .chat("leak") && $0.top.pid == 31 })
+    }
+
     @Test func theCgroupsOwnPressureCounts() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("kore-guard-psi-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }

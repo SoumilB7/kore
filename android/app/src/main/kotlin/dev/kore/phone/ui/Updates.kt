@@ -20,6 +20,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 object Updates {
     sealed class Status {
@@ -29,7 +30,13 @@ object Updates {
         data class Available(val offer: UpdateOffer) : Status()
         data class Downloading(val percent: Int) : Status()
         data object Installing : Status()
-        data class Problem(val line: String) : Status()
+        data class Problem(val line: String, val offer: UpdateOffer? = null) : Status()
+    }
+
+    fun offerOf(status: Status): UpdateOffer? = when (status) {
+        is Status.Available -> status.offer
+        is Status.Problem -> status.offer
+        else -> null
     }
 
     val status = MutableStateFlow<Status>(Status.Idle)
@@ -41,8 +48,11 @@ object Updates {
         val now = System.currentTimeMillis()
         if (quiet && now - lastCheck < 24 * 3_600_000L) return
         lastCheck = now
-        if (!quiet) status.value = Status.Checking
-        status.value = try {
+        if (!quiet) {
+            macsAsked.clear()
+            status.value = Status.Checking
+        }
+        val found = try {
             val assets = UpdateCheck.assets(get(UpdateCheck.LATEST).decodeToString())
             val sums = assets["SHA256SUMS"]?.first ?: throw ReleaseError("the release has no SHA256SUMS")
             val sig = assets["SHA256SUMS.sig"]?.first ?: throw ReleaseError("the release has no SHA256SUMS.sig")
@@ -51,12 +61,41 @@ object Updates {
         } catch (e: Exception) {
             if (quiet) Status.Idle else Status.Problem(if (e is ReleaseError) e.message ?: "Can't check" else "Can't reach GitHub")
         }
+        val held = status.value
+        if (quiet && (offerOf(held) != null || held is Status.Downloading || held is Status.Installing)) return
+        status.value = found
     }
 
     private val macsAsked = java.util.Collections.synchronizedSet(HashSet<String>())
+    @Volatile private var allowing: UpdateOffer? = null
+
+    fun askedToAllow(offer: UpdateOffer) {
+        allowing = offer
+        status.value = Status.Available(offer)
+    }
+
+    fun allowed(canInstall: Boolean): UpdateOffer? {
+        if (!canInstall) return null
+        return allowing?.also { allowing = null }
+    }
+
+    fun resumed(app: KoreApp) {
+        if (allowing == null) return
+        allowed(app.packageManager.canRequestPackageInstalls())?.let { offer -> app.scope.launch { install(app, offer) } }
+    }
+
+    fun failed(offer: UpdateOffer, e: Exception, macHere: Boolean): Status {
+        if (offer.url.startsWith(MacCopy.MAC) && !macHere) {
+            macsAsked.remove(offer.url.removePrefix(MacCopy.MAC))
+            return Status.Problem("Your Mac went away · Kore asks again once it's back")
+        }
+        if (e is ReleaseError) return Status.Problem(e.message ?: "The download didn't match.")
+        return Status.Problem("The download stopped.", offer)
+    }
 
     suspend fun checkMac(app: KoreApp, node: dev.kore.link.node.NodeClient) {
-        if (!macsAsked.add(node.id.toString()) || status.value is Status.Available || status.value is Status.Downloading || status.value is Status.Installing) return
+        if (status.value is Status.Available || status.value is Status.Downloading || status.value is Status.Installing) return
+        if (!macsAsked.add(node.id.toString())) return
         val offer = try {
             MacCopy.offer({ part, offset -> node.appPiece(part, offset) }, installed(app), app.debuggable)
         } catch (e: Exception) {
@@ -71,7 +110,7 @@ object Updates {
 
     suspend fun install(app: KoreApp, offer: UpdateOffer) {
         if (!app.packageManager.canRequestPackageInstalls()) {
-            status.value = Status.Problem("Allow Kore to install updates, then tap again.")
+            askedToAllow(offer)
             app.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
@@ -86,7 +125,7 @@ object Updates {
                 RangedDownload(offer.url, offer.size, offer.sha256, dest).run(progress)
             }
         } catch (e: Exception) {
-            status.value = Status.Problem(if (e is ReleaseError) e.message ?: "The download didn't match." else "The download stopped. Tap to go on.")
+            status.value = failed(offer, e, !offer.url.startsWith(MacCopy.MAC) || app.mesh.node(offer.url.removePrefix(MacCopy.MAC)) != null)
             return
         }
         if (!sameSigner(app, file)) {

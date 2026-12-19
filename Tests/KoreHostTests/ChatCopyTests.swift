@@ -91,10 +91,14 @@ struct ChatCopyTests {
         try write(MoveTests.subagentRows(Self.a, session: Self.old), from.appendingPathComponent("\(Self.old)/subagents/agent-a1.jsonl"))
         let copy = try SessionCopy.local(provider: "claude", session: Self.old, from: Self.a, to: Self.b, as: Self.new, env: env)
         #expect(try read(copy.root.appendingPathComponent("\(Self.new).jsonl")).hasSuffix(#""sessionId":"\#(Self.new)"}"# + "\n"))
-        #expect(SessionCopy.rows(copy.root.appendingPathComponent("\(Self.new).jsonl")) == SessionCopy.rows(from.appendingPathComponent("\(Self.old).jsonl")) - 1)
+        #expect(SessionCopy.rows(copy.root.appendingPathComponent("\(Self.new).jsonl")) == SessionCopy.rows(from.appendingPathComponent("\(Self.old).jsonl")))
         let other = SessionCopy.newId()
-        #expect(throws: SessionCopy.CopyError.self) { try SessionCopy.local(provider: "claude", session: Self.old, from: Self.a, to: Self.b, as: other, whole: true, env: env) }
-        #expect(!FileManager.default.fileExists(atPath: copy.root.appendingPathComponent("\(other).jsonl").path))
+        let whole = try SessionCopy.local(provider: "claude", session: Self.old, from: Self.a, to: Self.b, as: other, whole: true, env: env)
+        #expect(try read(whole.root.appendingPathComponent("\(other).jsonl")).hasSuffix(#""sessionId":"\#(other)"}"# + "\n"), "a move or cut leaves the torn row out too")
+        try write(rows + #"{"type":"system","subtype":"ended"}"#, from.appendingPathComponent("\(Self.old).jsonl"))
+        let third = SessionCopy.newId()
+        let kept = try SessionCopy.local(provider: "claude", session: Self.old, from: Self.a, to: Self.b, as: third, whole: true, env: env)
+        #expect(try read(kept.root.appendingPathComponent("\(third).jsonl")).hasSuffix(#"{"type":"system","subtype":"ended"}"#), "a whole last row without its newline is kept")
 
         let found = SessionCopy.files(provider: "claude", session: Self.old, folder: Self.a, env: env)
         let trash = root.appendingPathComponent("trash")

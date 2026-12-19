@@ -43,6 +43,7 @@ package protocol ChatServices: AnyObject {
     func tierNote(_ chat: Chat) -> String?
     var agentRulesHome: URL? { get }
     func agentRulesChanged(_ chat: Chat)
+    func heldHere(_ chat: Chat) -> String?
 }
 
 extension ChatServices {
@@ -56,6 +57,7 @@ extension ChatServices {
     package func tierNote(_ chat: Chat) -> String? { nil }
     package var agentRulesHome: URL? { nil }
     package func agentRulesChanged(_ chat: Chat) { chat.agentRulesChanged() }
+    package func heldHere(_ chat: Chat) -> String? { nil }
 }
 
 @MainActor
@@ -113,6 +115,7 @@ package final class ChatEngine {
     private var pump: Task<Void, Never>?
     // Each send waits for the previous one to reach the CLI, so a send during startup can't overtake it.
     package private(set) var sending: Task<Void, Never>?
+    private var closing: Task<Void, Never>?
     private(set) var workEpoch: UInt64 = 0
     package private(set) var closed = false
     private var launching: (epoch: UInt64, task: Task<Error?, Never>)?
@@ -219,8 +222,10 @@ package final class ChatEngine {
         pump?.cancel()
         let backend = backend
         self.backend = nil
-        Task { await backend?.close() }
+        closing = Task { await backend?.close() }
     }
+
+    func exited() async { await closing?.value }
 
     package func heard(_ snapshot: PlanSnapshot?) {
         guard let account = snapshot?.account, !account.hasPrefix("plan:") else { return }
@@ -241,5 +246,29 @@ package final class ChatEngine {
     static func isCorrection(_ event: ChatEvent) -> Bool {
         if case .historyReplaced = event { return true }
         return false
+    }
+}
+
+extension Chat {
+    package func exited() async { await engine.exited() }
+
+    package var continuesMessage: ArsenalRecord.Message? {
+        guard continuesFor != nil, let last = transcriptView.log.entries.last(where: { $0.kind == .user && !$0.local }), let id = last.source ?? last.takenID
+        else { return nil }
+        return arsenalRecord.messages.last { $0.ids.contains(id) }
+    }
+
+    package var heldLine: String? { services.heldHere(self) }
+
+    func refusedHeld(_ done: (@MainActor (Result<Bool, Error>) -> Void)?) -> Bool {
+        guard let held = heldLine else { return false }
+        done?(.failure(CallRefusal(held)))
+        return true
+    }
+
+    func heldHere() -> Bool {
+        guard let held = heldLine else { return false }
+        note(held)
+        return true
     }
 }

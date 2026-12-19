@@ -16,7 +16,7 @@ final class LinkClient {
     private(set) var proven = false
     private(set) var sentRev = 0
     private var helloAt: LinkMessage.Cursor?
-    private var following: [String: (last: Int, txRev: Int)] = [:]
+    private var following: [String: (last: Int, txRev: Int, first: String?)] = [:]
     private var helloWait: DispatchWorkItem?
     private var streaming: Set<String> = []
     private var uploads = LinkUploads()
@@ -149,6 +149,7 @@ final class LinkClient {
 
     @discardableResult
     private func put(_ payload: Data) -> Bool {
+        let payload = Self.within(payload)
         let out = zipOut ? LinkZip.pack(payload) : payload
         linkBytes.sent(payload, wire: out.count)
         return socket.send(out)
@@ -436,14 +437,13 @@ final class LinkClient {
             guard let hc = host.chat(chatId) else {
                 return send(.result(.init(id: "tx.open:" + chatId, ok: false, code: .goneChat, message: "No such chat on this box.")))
             }
-            following[chatId] = (min(max(last ?? 60, 1), 2000), 0)
+            following[chatId] = (min(max(last ?? 60, 1), 2000), 0, nil)
             hc.txFollowed = true
             page(hc, last: nil)
             host.readInPast(hc, watch: control != .act && control != .full)
         case .txMore(let chatId, let count):
-            guard let hc = host.chat(chatId), let follow = following[chatId] else { return }
-            following[chatId]?.last = min(follow.last + max(count, 0), 2000)
-            page(hc, last: nil)
+            guard let hc = host.chat(chatId) else { return }
+            prepend(hc, count: max(count, 1))
         case .txClose(let chatId):
             following[chatId] = nil
             owedTx[chatId] = nil
@@ -525,6 +525,7 @@ final class LinkClient {
                 if let client = syncClient, let folder = args.folder.map(HostDaemon.standard) { _ = host.unpark(client: client, folder: folder, id: nil) }
                 send(.result(sync(kind, folder: args.folder, id: id)))
                 if kind == .syncWatch, let folder = args.folder.map(HostDaemon.standard), let watch = syncs[folder] {
+                    syncPace = args.pace.map { max($0, Self.paceFloor) }
                     watch.keeps = args.watch != nil
                     if args.tree == true { watch.hashes = host.hashes(folder) }
                     watch.start()
@@ -893,7 +894,7 @@ final class LinkClient {
             }.value
             if kind == .fsCopy { self?.copies[id] = nil }
             if kind == .fsUsage { self?.usages[id] = nil }
-            self?.sendRaw(StreamWire.encode(result))
+            self?.sendRaw(Self.fitted(result))
             if kind == .syncApply {
                 HostJournal.note("sync.apply", [
                     "folder": args.root, "ok": result.ok ? "1" : "0", "deleted": result.deleted.map(String.init), "made": result.made.map(String.init),
@@ -1019,11 +1020,26 @@ final class LinkClient {
             return sendRaw(StreamWire.encode(MoveResult.refused(id, code, message)))
         }
         switch op {
-        case .chatRelease: sendRaw(StreamWire.encode(host.release(args, id: id, from: self)))
-        case .chatAdopt: sendRaw(StreamWire.encode(host.adopt(args, id: id, from: self)))
+        case .chatRelease:
+            Task { [weak self, host] in
+                guard let self else { return }
+                let result = await host.release(args, id: id, from: self)
+                self.sendRaw(StreamWire.encode(result))
+            }
+        case .chatAdopt:
+            Task { [weak self, host] in
+                guard let self else { return }
+                let result = await host.adopt(args, id: id, from: self)
+                self.sendRaw(StreamWire.encode(result))
+            }
         case .chatMirror: sendRaw(StreamWire.encode(host.mirror(args, id: id, from: self)))
         case .chatCopy: sendRaw(StreamWire.encode(host.copyOut(args, id: id, from: self)))
         case .chatAdoptCopy: sendRaw(StreamWire.encode(host.adoptCopy(args, id: id, from: self)))
+        case .windowSide:
+            Task { [weak self, host] in
+                let result = await host.side(args, id: id, from: self)
+                self?.sendRaw(StreamWire.encode(result))
+            }
         case .syncFlush: flushSync(args.folder.map(HostDaemon.standard) ?? "", id: id)
         }
     }
@@ -1131,6 +1147,9 @@ final class LinkClient {
     }
 
     private var syncPieces: [Data] = []
+    var syncPace: Int?
+    private var syncSpent = 0
+    private var refilling = false
 
     private func sendSync(_ data: Data) {
         syncPieces.append(data)
@@ -1138,7 +1157,27 @@ final class LinkClient {
     }
 
     private func sendSyncPieces() {
-        while !syncPieces.isEmpty, socket.backlog < HostSocket.lowWater { put(syncPieces.removeFirst()) }
+        while !syncPieces.isEmpty, socket.backlog < HostSocket.lowWater {
+            if let pace = syncPace, syncSpent >= pace { return refillSync() }
+            let piece = syncPieces.removeFirst()
+            syncSpent += piece.count
+            put(piece)
+        }
+    }
+
+    static let paceFloor = 64 << 10
+    static var paceTick: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(1)) }
+
+    private func refillSync() {
+        guard !refilling else { return }
+        refilling = true
+        Task { @MainActor [weak self] in
+            await Self.paceTick()
+            guard let self else { return }
+            self.refilling = false
+            self.syncSpent = max(0, self.syncSpent - (self.syncPace ?? self.syncSpent))
+            self.sendSyncPieces()
+        }
     }
 
     func sent(_ rev: Int) -> Int {
@@ -1179,6 +1218,8 @@ final class LinkClient {
             let turns = turnIds.compactMap { hc.turns[$0] }.sorted { $0.startedAt < $1.startedAt }
             let page = LinkMessage.txPage(chatId: hc.id, txRev: follow.txRev, entries: shown, turns: turns, hasEarlier: hc.entries.count > shown.count)
             if count <= 1 || ((try? page.encoded())?.count ?? 0) <= Self.pageBudget {
+                (follow.last, follow.first) = (shown.count, shown.first?.id)
+                following[hc.id] = follow
                 return send(page)
             }
             count /= 2
@@ -1186,6 +1227,29 @@ final class LinkClient {
     }
 
     static let pageBudget = 900 * 1024
+
+    func prepend(_ hc: HostChat, count: Int) {
+        guard var follow = following[hc.id] else { return }
+        let entries = hc.entries
+        let top = follow.first.flatMap { first in entries.firstIndex { $0.id == first } } ?? max(0, entries.count - follow.last)
+        var take = min(count, top)
+        while true {
+            let older = Array(entries[(top - take)..<top])
+            let turnIds = Set(older.compactMap(\.turn))
+            let turns = turnIds.compactMap { hc.turns[$0] }.sorted { $0.startedAt < $1.startedAt }
+            let delta = LinkMessage.txDelta(.init(
+                chatId: hc.id, txRev: follow.txRev + 1, upserts: older, removed: [], order: take > 0 ? entries[(top - take)...].map(\.id) : nil,
+                turns: turns.isEmpty ? nil : turns, hasEarlier: top - take > 0))
+            if take <= 1 || ((try? delta.encoded())?.count ?? 0) <= Self.pageBudget {
+                follow.txRev += 1
+                follow.last = entries.count - (top - take)
+                follow.first = take > 0 ? entries[top - take].id : follow.first
+                following[hc.id] = follow
+                return send(delta)
+            }
+            take /= 2
+        }
+    }
 
     func txDelta(_ hc: HostChat, upserts: [LinkEntry], removed: [String], order: [String]?, turns: [LinkTurn]) {
         guard var follow = following[hc.id] else { return }
@@ -1239,9 +1303,7 @@ final class LinkClient {
             guard let self else { return }
             host.armIdle(hc)
             let added = hc.prependEarlier(read?.events ?? [])
-            guard added > 0, let follow = following[chatId] else { return }
-            following[chatId]?.last = min(follow.last + added, 2000)
-            page(hc, last: nil)
+            prepend(hc, count: max(added, 1))
         }
     }
 
@@ -1257,5 +1319,31 @@ final class LinkClient {
         guard let text else { return send(.result(.init(id: id, ok: false, code: .goneChat, message: "That entry's whole text isn't here now."))) }
         let piece = LinkProjection.piece(text, from: offset)
         send(.entryChunk(id: id, text: piece.text, offset: piece.offset, total: piece.total))
+    }
+}
+
+extension LinkClient {
+    static func fitted(_ result: FilesResult) -> Data {
+        var result = result
+        var data = StreamWire.encode(result)
+        while data.count > LinkFrame.outboundMax, result.kind == .text, let text = result.text, !text.isEmpty {
+            let keep = Int(Double(text.utf8.count) * Double(LinkFrame.outboundMax - 4096) / Double(data.count) * 0.95)
+            var cut = text.utf8.prefix(max(0, keep))
+            while !cut.isEmpty, String(cut) == nil { cut = cut.dropLast() }
+            result.text = String(cut) ?? ""
+            result.truncated = true
+            data = StreamWire.encode(result)
+        }
+        return within(data)
+    }
+
+    static func within(_ payload: Data) -> Data {
+        guard payload.count > LinkFrame.outboundMax,
+            let object = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
+            object["t"] as? String == "result" || object["type"] as? String == "result", let id = object["id"] as? String
+        else { return payload }
+        let megabytes = String(format: "%.1f", Double(payload.count) / 1_048_576)
+        HostJournal.note("answer too large", ["id": String(id.prefix(64)), "bytes": String(payload.count)])
+        return StreamWire.encode(FilesResult.refused(id, .tooLarge, "Too large to send over the link (\(megabytes) MB)."))
     }
 }

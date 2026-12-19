@@ -52,12 +52,13 @@ package enum SessionCopy {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return -1 }
         defer { try? handle.close() }
         var count = 0
-        var last: UInt8 = 0x0A
+        var tail = Data()
         while let piece = try? handle.read(upToCount: 256 * 1024), !piece.isEmpty {
             count += piece.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) }
-            last = piece.last ?? last
+            if let newline = piece.lastIndex(of: 0x0A) { tail = Data(piece[(newline + 1)...]) } else { tail.append(piece) }
         }
-        return count + (last == 0x0A ? 0 : 1)
+        guard !tail.isEmpty else { return count }
+        return count + ((try? JSONSerialization.jsonObject(with: tail)) == nil ? 0 : 1)
     }
 
     package static func local(

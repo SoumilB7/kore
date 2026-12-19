@@ -25,6 +25,14 @@ struct BoxWindowFixesTests {
         #expect(mac.tabs.contains { $0.board != nil })
     }
 
+    @Test func aBoxWindowNamesNoShortcutThatDoesNothingThere() {
+        let binding = BoxBinding(alias: "kbh-\(UUID().uuidString.prefix(6))", folder: "/home/me/app")
+        let box = Workspace(folder: binding.folderURL, restore: false, box: binding)
+        let mac = Workspace(folder: URL(fileURLWithPath: "/tmp/kbh-mac-\(UUID().uuidString.prefix(6))"), restore: false)
+        #expect(box.hint("Explorer", "⇧⌘E", .toggleExplorer) == "Explorer" && box.hint("Search", "⇧⌘F", .search) == "Search")
+        #expect(mac.hint("Explorer", "⇧⌘E", .toggleExplorer) == "Explorer (⇧⌘E)" && mac.hint("Search", "⇧⌘F", .search) == "Search (⇧⌘F)")
+    }
+
     @Test func aBoxsOpenersLetTheOldestGo() throws {
         let suite = "kore-openers-\(UUID().uuidString.prefix(6))"
         let defaults = try #require(UserDefaults(suiteName: suite))

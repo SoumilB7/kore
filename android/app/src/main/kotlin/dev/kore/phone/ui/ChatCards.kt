@@ -50,6 +50,7 @@ fun android.app.Activity.bindChatCard(v: LinearLayout, row: DeviceList.Row, open
     val age = top.getChildAt(3) as TextView
     val line = text.getChildAt(1) as TextView
     val working = row.cue == DeviceList.Cue.WORKING
+    val needs = row.cue == DeviceList.Cue.NEEDS && row.chatId != null
     if (row.chatId == null) {
         logo.setImageResource(dev.kore.phone.R.drawable.i_folder)
         logo.imageTintList = android.content.res.ColorStateList.valueOf(Tone.dim)
@@ -57,10 +58,10 @@ fun android.app.Activity.bindChatCard(v: LinearLayout, row: DeviceList.Row, open
         logo.setImageResource(providerLogo(row.provider))
         logo.imageTintList = logoTint(row.arsenalTier)?.let { android.content.res.ColorStateList.valueOf(it) }
     }
-    logo.visibility = if (working || row.prompt) View.INVISIBLE else View.VISIBLE
-    spinner.visibility = if (working && !row.prompt) View.VISIBLE else View.GONE
-    prompt.visibility = if (row.prompt) View.VISIBLE else View.GONE
-    prompt.needsYou = row.prompt && row.cue == DeviceList.Cue.NEEDS
+    logo.visibility = if (working || needs || row.prompt) View.INVISIBLE else View.VISIBLE
+    spinner.visibility = if (needs || (working && !row.prompt)) View.VISIBLE else View.GONE
+    spinner.needsYou = needs
+    prompt.visibility = if (row.prompt && !needs) View.VISIBLE else View.GONE
     spinner.tint = workTint(row.provider, row.arsenalTier)
     prompt.tint = spinner.tint
     title.text = row.title
@@ -73,7 +74,7 @@ fun android.app.Activity.bindChatCard(v: LinearLayout, row: DeviceList.Row, open
     line.text = row.waiting?.let { android.text.SpannableStringBuilder(waitingPrefix(it)).append(row.line) } ?: row.line
     line.visibility = if (row.line.isEmpty() && row.waiting == null) View.GONE else View.VISIBLE
     line.setTextColor(when (row.cue) {
-        DeviceList.Cue.NEEDS -> Tone.warn
+        DeviceList.Cue.NEEDS -> if (needs) Tone.dim else Tone.warn
         DeviceList.Cue.FAILED -> Tone.err
         else -> Tone.dim
     })

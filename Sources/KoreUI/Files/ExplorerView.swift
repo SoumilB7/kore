@@ -32,7 +32,7 @@ struct ExplorerButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered.value = $0 }
-        .tip("Explorer (⇧⌘E)")
+        .tip(workspace.hint("Explorer", "⇧⌘E", .toggleExplorer))
     }
 }
 
@@ -98,7 +98,7 @@ struct ExplorerSidebar: View {
                 }
                 .opacity(hovered.value || focused ? 1 : 0)
             }
-            HeaderButton(symbol: "magnifyingglass", isOn: searching, help: searching ? "Explorer (⇧⌘E)" : "Search (⇧⌘F)") {
+            HeaderButton(symbol: "magnifyingglass", isOn: searching, help: searching ? workspace.hint("Explorer", "⇧⌘E", .toggleExplorer) : workspace.hint("Search", "⇧⌘F", .search)) {
                 if searching { workspace.sidebar = .explorer } else { workspace.showSearch() }
             }
             .storyID(searching ? StoryID.Explorer.filesTab : StoryID.Explorer.searchTab)

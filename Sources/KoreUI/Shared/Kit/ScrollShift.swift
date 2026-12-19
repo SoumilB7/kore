@@ -69,11 +69,20 @@ final class ScrollShift: ObservableObject {
         }
     }
 
+    private var inputsAtMove = 0
+    private(set) var readerMoves = 0
+    private(set) var lastMoveReaders = false
+
     private func clipMoved() {
         guard let clip = scrollView?.contentView else { return }
         let y = clip.bounds.minY
         let was = seenY ?? y
         seenY = y
+        if abs(y - was) > 0.5, !ours, !holding {
+            lastMoveReaders = readerInputs != inputsAtMove
+            if lastMoveReaders { readerMoves &+= 1 }
+            inputsAtMove = readerInputs
+        }
         guard abs(y - was) > 0.5, !ours, !holding, !zoomAdjusting else { return }
         if Date() < due {
             due = .distantPast
@@ -215,7 +224,7 @@ final class ScrollShift: ObservableObject {
 
     var current: NSScrollView? { scrollView }
 
-    var windowVisible: Bool { scrollView?.window?.occlusionState.contains(.visible) ?? false }
+    var windowShows: Bool { scrollView?.window.map(WindowSight.shows) ?? false }
 
     var zoomAdjusting: Bool { scrollView.map(PinchZoom.isAdjusting) ?? false }
 

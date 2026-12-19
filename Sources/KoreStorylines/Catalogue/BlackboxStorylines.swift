@@ -133,8 +133,8 @@ class TableCopyCorner: ChatStoryline {
     override class var isFamily: Bool { self == TableCopyCorner.self }
     override class var tags: Set<Tag> { [.chat, .gate] }
     class var table: String { "" }
-    class var written: String { table }
-    class var tabbed: String { "" }
+    class var copied: String { table }
+    class var link: String? { nil }
     class var size: CGSize { CGSize(width: 1000, height: 760) }
     override class var needs: Needs { Needs(window: size) }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Before table.\n\n" + table + "\n\nAfter table.")]) }
@@ -148,6 +148,7 @@ class TableCopyCorner: ChatStoryline {
     @MainActor final class Copies {
         var selection: String?
         var button: String?
+        var html: String?
         var height: CGFloat = 0
     }
 
@@ -179,14 +180,19 @@ class TableCopyCorner: ChatStoryline {
             Do("clear") { _ in StoryTranscript.clearCopied() },
             Click(.id(id.part(.copy))),
             Expect("the button copied something") { _ in StoryTranscript.copied != nil },
-            Do("keep it") { s in s.stash(Copies.self) { Copies() }.button = StoryTranscript.copied },
-            Expect("selection = “ table.⏎⏎” + the table as written + “⏎⏎After”, Copy its tabbed rows", found: { s in
+            Do("keep it") { s in
                 let c = s.stash(Copies.self) { Copies() }
-                return "selection \(c.selection.debugDescription) button \(c.button.debugDescription)"
+                c.button = StoryTranscript.copied
+                c.html = TranscriptSelection.pasteboard.string(forType: .html)
+            },
+            Expect("selection = “ table.⏎⏎” + the table as written + “⏎⏎After”, Copy the table as Markdown with its links and as HTML", found: { s in
+                let c = s.stash(Copies.self) { Copies() }
+                return "selection \(c.selection.debugDescription) button \(c.button.debugDescription) html \(c.html.debugDescription)"
             }) { s in
                 let c = s.stash(Copies.self) { Copies() }
-                guard let sel = c.selection, let b = c.button else { return false }
-                return sel == " table.\n\n" + Self.written + "\n\nAfter" && b == Self.tabbed
+                guard let sel = c.selection, let b = c.button, let html = c.html else { return false }
+                return sel == " table.\n\n" + Self.table + "\n\nAfter" && b == Self.copied
+                    && html.contains("<table><thead><tr><th>") && Self.link.map { html.contains("<a href=\"\($0)\">") } ?? !html.contains("<a ")
             },
         ]
     }
@@ -194,12 +200,12 @@ class TableCopyCorner: ChatStoryline {
 
 final class TableCopyHeaderOnly: TableCopyCorner {
     override class var table: String { "| Name | Qty |\n|---|--:|" }
-    override class var tabbed: String { "Name\tQty" }
+    override class var copied: String { "| Name | Qty |\n|---|---|" }
 }
 
 final class TableCopyNarrowWindow: TableCopyCorner {
-    override class var table: String { "| Only |\n|---|\n| a |\n| b |" }
-    override class var tabbed: String { "Only\na\nb" }
+    override class var table: String { "| Only |\n|---|\n| a |\n| [b](https://example.com/b) |" }
+    override class var link: String? { "https://example.com/b" }
     override class var size: CGSize { CGSize(width: 520, height: 700) }
 }
 
@@ -208,24 +214,23 @@ final class TableCopyWide: TableCopyCorner {
         let cols = (1...12).map { "Column number \($0)" }
         let head = "| " + cols.joined(separator: " | ") + " |"
         let rule = "|" + String(repeating: "---|", count: 12)
-        let rows = (1...3).map { r in "| " + (1...12).map { "row \(r) cell \($0) with some longer text" }.joined(separator: " | ") + " |" }
+        let rows = (1...3).map { r in "| " + (1...12).map { Self.cell(r, $0) }.joined(separator: " | ") + " |" }
         return ([head, rule] + rows).joined(separator: "\n")
     }
-    override class var tabbed: String {
-        let head = (1...12).map { "Column number \($0)" }.joined(separator: "\t")
-        let rows = (1...3).map { r in (1...12).map { "row \(r) cell \($0) with some longer text" }.joined(separator: "\t") }
-        return ([head] + rows).joined(separator: "\n")
+    static func cell(_ r: Int, _ c: Int) -> String {
+        r == 2 && c == 12 ? "[row 2 cell 12](https://example.com/wide)" : "row \(r) cell \(c) with some longer text"
     }
+    override class var link: String? { "https://example.com/wide" }
 }
 
 final class TableCopyFancy: TableCopyCorner {
     override class var table: String {
         "| Key | Value |\n|:--|:-:|\n| `code` | **bold** and *it* |\n| a \\| b | 名前 🚀 |\n|  | empty left |\n| [docs](https://example.com/docs) | link |"
     }
-    override class var written: String {
-        "| Key | Value |\n|:--|:-:|\n| `code` | **bold** and *it* |\n| a \\| b | 名前 🚀 |\n|  | empty left |\n| docs | link |"
+    override class var copied: String {
+        "| Key | Value |\n|---|---|\n| `code` | **bold** and *it* |\n| a \\| b | 名前 🚀 |\n|  | empty left |\n| [docs](https://example.com/docs) | link |"
     }
-    override class var tabbed: String { "Key\tValue\ncode\tbold and it\na | b\t名前 🚀\n\tempty left\ndocs\tlink" }
+    override class var link: String? { "https://example.com/docs" }
 }
 
 final class TabFitEight: ChatStoryline {

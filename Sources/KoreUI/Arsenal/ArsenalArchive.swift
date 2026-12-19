@@ -46,7 +46,7 @@ extension Workspace {
         let archived = Chat.archivedLine(chat.title, short: shortID(session.id))
         if last {
             if let why = arsenalWindowHold() { return .failure(.init(why)) }
-            await archive(session)
+            guard await archive(session, asked: true) else { return .failure(.init(Self.notArchived(session))) }
             switch arsenalCloseWindow() {
             case .failure(let refusal): return .failure(.init(archived + " Its window stays: " + refusal.message))
             case .success(let said): return .success(archived + " " + said)
@@ -54,15 +54,19 @@ extension Workspace {
         }
         if let boardTab, let tile = boardTab.board?.tile(of: chat) { detach(tile, from: boardTab, select: false) }
         if let tab = tab(of: chat) { close(tab, remember: false) }
-        await archive(session)
+        guard await archive(session, asked: true) else { return .failure(.init(Self.notArchived(session))) }
         return .success(archived)
     }
 
     package func arsenalArchive(past session: SessionSummary) async -> Result<String, ArsenalRefusal> {
         guard !session.archived else { return .failure(.init("It's archived already.")) }
         if openTab(for: session.id) != nil { return .failure(.init("It's open: name it by its tab's id (kore_list_chats).")) }
-        await archive(session)
+        guard await archive(session, asked: true) else { return .failure(.init(Self.notArchived(session))) }
         return .success(Chat.archivedLine(session.title, short: shortID(session.id)))
+    }
+
+    static func notArchived(_ session: SessionSummary) -> String {
+        "\(Registry.provider(for: session.agent).name) didn't archive “\(session.title)”: it stays in History."
     }
 
     package func arsenalUnarchive(_ session: SessionSummary) async -> Result<String, ArsenalRefusal> {

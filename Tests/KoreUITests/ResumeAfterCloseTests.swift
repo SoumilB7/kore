@@ -6,6 +6,7 @@ import Testing
 
 @testable import KoreUI
 
+extension HostOverrideTests {
 @MainActor
 @Suite("Resume after a close", .serialized)
 struct ResumeAfterCloseTests {
@@ -191,15 +192,20 @@ struct ResumeAfterCloseTests {
     }
 
     @Test func resumeSendsOnlyTheTickedChats() async throws {
-        let backend = Backend()
+        let backend = Backend(), unticked = Backend()
         let (w, _) = await window(backend)
         defer { done(w) }
+        StorylineSeams.backend = { _, _ in unticked }
         let other = ChatTab()
+        other.chat = Chat(provider: .codex, folder: Self.folder)
+        await other.chat?.start()
         w.tabs.append(other)
         w.resumeOffer = ResumeOffer(items: [.init(tab: w.tabs[0].id, agents: 0, commands: 0), .init(tab: other.id, agents: 0, commands: 0)])
         w.resumeWork([w.tabs[0].id])
+        #expect(w.resumeOffer == nil)
         try await until { !backend.sent.isEmpty }
-        #expect(backend.sent == [Workspace.resumeText(agents: 0, commands: 0)] && w.resumeOffer == nil)
+        #expect(backend.sent == [Workspace.resumeText(agents: 0, commands: 0)], "the ticked chat got \(backend.sent)")
+        #expect(unticked.sent.isEmpty, "the unticked chat got \(unticked.sent)")
     }
 
     @Test func theNoteIsShortAndTheSameForEitherCLI() {
@@ -209,3 +215,6 @@ struct ResumeAfterCloseTests {
         #expect(ResumeOffer(items: [.init(tab: UUID(), agents: 0, commands: 0)]).title == "Resume the chat that was working?")
     }
 }
+}
+
+typealias ResumeAfterCloseTests = HostOverrideTests.ResumeAfterCloseTests

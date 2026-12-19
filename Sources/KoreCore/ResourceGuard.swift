@@ -112,7 +112,16 @@ public struct GuardThresholds: Sendable, Equatable {
     }
 }
 
+public enum GuardCause: String, Sendable {
+    case memory
+    case disk
+}
+
 public struct GuardMargins: Sendable, Equatable, CustomStringConvertible {
+    static func bytes(_ value: Double) -> Int64 {
+        value.isFinite ? Int64(min(max(value, -9e18), 9e18)) : 0
+    }
+
     var pressuredFor: Double
     var growthPerMinute: Int64
     var recentPerMinute: Int64
@@ -122,6 +131,12 @@ public struct GuardMargins: Sendable, Equatable, CustomStringConvertible {
     var memoryLeft: Int64? = nil
     var swapTotal: Int64? = nil
     var stalledFor: Double? = nil
+    var cause: GuardCause = .memory
+    var diskPerMinute: Int64 = 0
+    var diskRecentPerMinute: Int64 = 0
+    var diskSecondsLeft: Double? = nil
+    var pressure = 0
+    var freePercent = 0
 
     public var description: String {
         let gb = { (b: Int64) in String(format: "%.2f", Double(b) / 1_073_741_824) }
@@ -145,11 +160,12 @@ public struct GuardSignature: Sendable {
     private var underFloor = false
     private var noticeSince: Double?
     private var extremeSince: Double?
+    private var cause: GuardCause = .memory
 
     public init(_ thresholds: GuardThresholds) { self.thresholds = thresholds }
 
     private var linux: Bool { readings.last?.memoryLeft != nil }
-    private var window: Double { linux ? thresholds.linuxWindow : thresholds.window }
+    var window: Double { linux ? thresholds.linuxWindow : thresholds.window }
     private var sustain: Double { linux ? thresholds.linuxSustain : thresholds.sustain }
     private var confirm: Double { linux ? thresholds.linuxConfirm : thresholds.confirm }
 
@@ -165,8 +181,8 @@ public struct GuardSignature: Sendable {
         if case .extreme(let m) = verdict, let left = m.memoryLeft, left < thresholds.stopFloor(m) { underFloor = true }
         switch verdict {
         case .calm: noticeSince = nil; extremeSince = nil
-        case .notice: if noticeSince == nil { noticeSince = r.at }; extremeSince = nil
-        case .extreme: if noticeSince == nil { noticeSince = r.at }; if extremeSince == nil { extremeSince = r.at }
+        case .notice(let m): if noticeSince == nil { noticeSince = r.at }; extremeSince = nil; cause = m.cause
+        case .extreme: if noticeSince == nil { noticeSince = r.at }; if extremeSince == nil { extremeSince = r.at }; cause = .memory
         }
     }
 
@@ -177,6 +193,7 @@ public struct GuardSignature: Sendable {
         underFloor = false
         noticeSince = nil
         extremeSince = nil
+        cause = .memory
     }
 
     public var margins: GuardMargins? {
@@ -188,7 +205,7 @@ public struct GuardSignature: Sendable {
         if let left = now.memoryLeft, let leftThen = then.memoryLeft {
             func perMinute(_ a: GuardReading, _ b: GuardReading) -> Int64 {
                 guard b.at > a.at, let x = a.memoryLeft, let y = b.memoryLeft else { return 0 }
-                return Int64(Double(x - y) * 60 / (b.at - a.at))
+                return GuardMargins.bytes(Double(x - y) * 60 / (b.at - a.at))
             }
             let using = Double(leftThen - left) / (now.at - then.at)
             return GuardMargins(
@@ -196,30 +213,32 @@ public struct GuardSignature: Sendable {
                 recentPerMinute: perMinute(recentFrom, now),
                 secondsLeft: using > 0 ? max(0, Double(left - t.memoryReserve) / using) : nil, swapUsed: now.swapUsed,
                 diskFree: now.diskFree, memoryLeft: left, swapTotal: now.swapTotal,
-                stalledFor: stalledSince.map { now.at - $0 } ?? 0)
+                stalledFor: stalledSince.map { now.at - $0 } ?? 0, pressure: now.pressure, freePercent: now.freePercent)
         }
-        func perMinute(_ a: GuardReading, _ b: GuardReading) -> Int64 {
+        func perMinute(_ a: GuardReading, _ b: GuardReading) -> (memory: Int64, disk: Int64) {
             let seconds = b.at - a.at
-            guard seconds > 0 else { return 0 }
+            guard seconds > 0 else { return (0, 0) }
             let swap = (b.swapUsed + b.compressed) - (a.swapUsed + a.compressed)
-            let room = a.diskFree - b.diskFree
-            return Int64(Double(max(swap, room)) * 60 / seconds)
+            return (GuardMargins.bytes(Double(swap) * 60 / seconds), GuardMargins.bytes(Double(a.diskFree - b.diskFree) * 60 / seconds))
         }
-        let growth = perMinute(then, now)
-        let roomPerSecond = Double(then.diskFree - now.diskFree) / (now.at - then.at)
-        let swapPerSecond = Double((now.swapUsed + now.compressed) - (then.swapUsed + then.compressed)) / (now.at - then.at)
-        let using = max(roomPerSecond, swapPerSecond)
+        let all = perMinute(then, now)
+        let recent = perMinute(recentFrom, now)
+        let memoryPerSecond = Double(all.memory) / 60
+        let diskPerSecond = Double(all.disk) / 60
         let room = Double(now.diskFree - t.reserve)
         return GuardMargins(
-            pressuredFor: pressuredSince.map { now.at - $0 } ?? 0, growthPerMinute: growth,
-            recentPerMinute: perMinute(recentFrom, now),
-            secondsLeft: using > 0 ? max(0, room / using) : nil, swapUsed: now.swapUsed, diskFree: now.diskFree)
+            pressuredFor: pressuredSince.map { now.at - $0 } ?? 0, growthPerMinute: all.memory,
+            recentPerMinute: recent.memory,
+            secondsLeft: memoryPerSecond > 0 ? max(0, room / max(memoryPerSecond, diskPerSecond)) : nil, swapUsed: now.swapUsed,
+            diskFree: now.diskFree, diskPerMinute: all.disk, diskRecentPerMinute: recent.disk,
+            diskSecondsLeft: diskPerSecond > 0 ? max(0, room / diskPerSecond) : nil, pressure: now.pressure, freePercent: now.freePercent)
     }
 
     public var verdict: GuardVerdict {
-        guard let now = readings.last?.at, let m = margins else { return .calm }
+        guard let now = readings.last?.at, var m = margins else { return .calm }
         if underFloor { return .extreme(m) }
         if let since = extremeSince, now - since >= confirm { return .extreme(m) }
+        m.cause = cause
         if let since = noticeSince, now - since >= confirm { return .notice(m) }
         return .calm
     }
@@ -237,10 +256,17 @@ public struct GuardSignature: Sendable {
             if m.pressuredFor >= sustain, let s = m.secondsLeft, s < t.noticeWithin { return .notice(m) }
             return .calm
         }
-        guard m.pressuredFor >= sustain, m.growthPerMinute >= t.growthPerMinute, m.recentPerMinute >= t.growthPerMinute / 2 else { return .calm }
-        if let left = m.secondsLeft, left < t.stopWithin { return .extreme(m) }
-        if m.swapUsed > t.thrashSwap { return .extreme(m) }
-        if let left = m.secondsLeft, left < t.noticeWithin { return .notice(m) }
+        guard m.pressuredFor >= sustain else { return .calm }
+        if m.growthPerMinute >= t.growthPerMinute, m.recentPerMinute >= t.growthPerMinute / 2 {
+            if let left = m.secondsLeft, left < t.stopWithin { return .extreme(m) }
+            if m.swapUsed > t.thrashSwap { return .extreme(m) }
+            if let left = m.secondsLeft, left < t.noticeWithin { return .notice(m) }
+        }
+        if m.diskPerMinute >= t.growthPerMinute, m.diskRecentPerMinute >= t.growthPerMinute / 2, let left = m.diskSecondsLeft, left < t.noticeWithin {
+            var disk = m
+            disk.cause = .disk
+            return .notice(disk)
+        }
         return .calm
     }
 }
@@ -251,7 +277,9 @@ public struct GuardUnit: Sendable, Equatable {
     public var members: [GuardProcess.Identity]
     public var isRoot: Bool
     public var footprint: Int64
-    public var growth: Int64
+    var growth: Int64
+    var grew: Int64 = 0
+    var wrote: Int64 = 0
     var grower: GuardProcess
     public var named: GuardProcess
 }
@@ -306,7 +334,7 @@ public enum GuardAttribution {
 
     public static func units(
         now: [GuardProcess], then: [Int32: GuardProcess], roots: [GuardProcess.Identity: GuardOwner], kore: Int32,
-        memory: inout [GuardProcess.Identity: Owned], link: (GuardProcess) -> Int32?
+        memory: inout [GuardProcess.Identity: Owned], link: (GuardProcess) -> Int32?, by cause: GuardCause = .memory
     ) -> [GuardUnit] {
         let owned = owners(now, roots: roots, kore: kore, memory: &memory, link: link)
         let byPID = Dictionary(now.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
@@ -318,17 +346,21 @@ public enum GuardAttribution {
         }
         return groups.values.compactMap { o, members in
             guard let top = byPID[o.top.pid], top.start == o.top.start else { return nil }
-            var growth: Int64 = 0
+            var (growth, grew, wrote): (Int64, Int64, Int64) = (0, 0, 0)
             var grower = members[0]
             var growerBy: Int64 = .min
             for m in members {
                 let before = then[m.pid].flatMap { $0.start == m.start ? $0 : nil }
-                let by = (m.footprint - (before?.footprint ?? 0)) + (m.written - (before?.written ?? 0))
+                let footprint = m.footprint - (before?.footprint ?? 0)
+                let written = m.written - (before?.written ?? 0)
+                let by = cause == .disk ? written : footprint
+                grew += footprint
+                wrote += written
                 growth += by
                 if by > growerBy { growerBy = by; grower = m }
             }
             return GuardUnit(owner: o.owner, top: top.identity, members: members.map(\.identity), isRoot: o.isRoot,
-                             footprint: members.reduce(0) { $0 + $1.footprint }, growth: growth, grower: grower,
+                             footprint: members.reduce(0) { $0 + $1.footprint }, growth: growth, grew: grew, wrote: wrote, grower: grower,
                              named: named(from: top, to: grower, byPID))
         }
         .sorted { $0.growth > $1.growth }
@@ -365,7 +397,7 @@ public struct GuardEngine: Sendable {
     public let thresholds: GuardThresholds
     public private(set) var signature: GuardSignature
     private var snapshots: [(at: Double, processes: [Int32: GuardProcess])] = []
-    private var noticed: Set<GuardOwner> = []
+    private var noticed: Set<String> = []
     private var memory: [GuardProcess.Identity: GuardAttribution.Owned] = [:]
     private var lastStop: Double?
     private var saidDocker = false
@@ -404,22 +436,25 @@ public struct GuardEngine: Sendable {
         }
         let now = Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
         snapshots.append((reading.at, now))
-        snapshots.removeAll { $0.at < reading.at - thresholds.window - 10 }
-        let then = snapshots.last(where: { $0.at <= reading.at - thresholds.window + 2 })?.processes ?? snapshots.first?.processes ?? [:]
+        let window = signature.window
+        snapshots.removeAll { $0.at < reading.at - window - 10 }
+        let then = snapshots.last(where: { $0.at <= reading.at - window + 2 })?.processes ?? snapshots.first?.processes ?? [:]
         let verdict = signature.verdict
         guard verdict != .calm else {
             _ = GuardAttribution.owners(processes, roots: roots, kore: kore, memory: &memory, link: link)
             return []
         }
-        let units = GuardAttribution.units(now: processes, then: then, roots: roots, kore: kore, memory: &memory, link: link)
         let margins: GuardMargins
         switch verdict {
         case .calm: return []
         case .notice(let m), .extreme(let m): margins = m
         }
-        let systemGrowth = margins.growthPerMinute * Int64(thresholds.window) / 60
+        let units = GuardAttribution.units(now: processes, then: then, roots: roots, kore: kore, memory: &memory, link: link, by: margins.cause)
+        let rate = margins.cause == .disk ? margins.diskPerMinute : margins.growthPerMinute
+        let systemGrowth = rate * Int64(window) / 60
         let culprit = GuardAttribution.culprit(units, systemGrowth: systemGrowth, thresholds: thresholds)
         guard let culprit else {
+            guard margins.cause == .memory else { return [] }
             let vm = processes.filter { Self.isDockerVM($0.name) }
             let vmGrowth = vm.reduce(Int64(0)) { sum, p in sum + p.footprint - (then[p.pid].map { $0.start == p.start ? $0.footprint : 0 } ?? 0) }
             if case .extreme = verdict, vmGrowth >= min(max(Int64(Double(systemGrowth) * thresholds.culpritShare), 1), thresholds.culpritBytes), !saidDocker {
@@ -435,8 +470,7 @@ public struct GuardEngine: Sendable {
         switch verdict {
         case .calm: return []
         case .notice:
-            guard !noticed.contains(culprit.owner) else { return [] }
-            noticed.insert(culprit.owner)
+            guard noticed.insert("\(culprit.owner)|\(margins.cause)").inserted else { return [] }
             return [.notice(culprit, margins)]
         case .extreme:
             if let lastStop, reading.at - lastStop < thresholds.cooldown { return [] }
@@ -525,7 +559,19 @@ public enum GuardLines {
     }
 
     public static func notice(_ command: String, margins: GuardMargins, on machine: String = mac) -> String {
-        "\(machine.prefix(1).uppercased() + machine.dropFirst()) is running low on memory: `\(command)` here is growing \(gb(margins.growthPerMinute))/min."
+        let machine = machine.prefix(1).uppercased() + machine.dropFirst()
+        if margins.cause == .disk { return "\(machine) is running low on disk: `\(command)` here is writing \(gb(margins.diskPerMinute))/min." }
+        return "\(machine) is running low on memory: `\(command)` here is growing \(gb(margins.growthPerMinute))/min."
+    }
+
+    public static func logFields(_ unit: GuardUnit, _ m: GuardMargins, command: String, report: Bool = false) -> KeyValuePairs<String, String?> {
+        let mb = { (b: Int64) in String(b >> 20) }
+        return ["owner": "\(unit.owner)", "command": command, "cause": m.cause.rawValue, "pids": String(unit.members.count),
+                "footprint_mb": mb(unit.footprint), "grew_mb": mb(unit.grew), "wrote_mb": mb(unit.wrote),
+                "rate_mb": mb(m.growthPerMinute), "disk_rate_mb": mb(m.diskPerMinute),
+                "left_s": m.secondsLeft.map { String(Int($0)) }, "disk_left_s": m.diskSecondsLeft.map { String(Int($0)) },
+                "pressured_s": String(Int(m.pressuredFor)), "pressure": String(m.pressure), "free_pct": String(m.freePercent),
+                "disk_mb": mb(m.diskFree), "swap_mb": mb(m.swapUsed), "mem_left_mb": m.memoryLeft.map(mb), "report": report ? "yes" : nil]
     }
 
     public static func modelNote(_ command: String, unit: GuardUnit, on machine: String = mac) -> String {
@@ -576,7 +622,7 @@ public final class MadeUpGuardSystem: GuardSystem, @unchecked Sendable {
     public func reading(at: Double) -> GuardReading {
         lock.withLock { now = at }
         let gb = Double(1 << 30)
-        return GuardReading(at: at, pressure: 2, freePercent: 10, swapUsed: 0, compressed: 6 << 30,
+        return GuardReading(at: at, pressure: 2, freePercent: 10, swapUsed: Int64(at / 60 * perMinute * gb), compressed: 6 << 30,
                             diskFree: Int64((room - at / 60 * perMinute) * gb))
     }
 

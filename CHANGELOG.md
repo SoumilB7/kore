@@ -2,6 +2,194 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
+## [0.3.15] - 2026-12-19
+
+### Added
+- Box windows with a synced folder on this Mac have a switch at the top left, "mybox | This Mac", that runs the window on one side at a time. A flip stops everything in the window, copies every chat's conversation and syncs the folder, then hands the window over in one step the box records. Chats carry on in the same conversation on the other side, and a turn cut short by the flip gets "Continue". A flip cut short by a crash or a lost link finishes, or is undone, from where it stopped. Once a window has flipped, only its active side runs chats and terminals.
+- Chats in a synced folder are told at start, on this Mac and on the box, that they may be switched between the two often.
+- When a side comes back, its catch-up sends chats first and files at half the link's speed, with Pause and Resume.
+- Before a flip stops anything, unsaved files are saved on both sides (a file that won't save is named and nothing switches), and both this Mac and the box need 2 GB free. While this Mac holds the window, the folder keeps syncing both ways even with background sync off.
+- A flip waits as long as the sync makes progress, and says how many changes are left when it gives up.
+- A flip checks each conversation it copies, file by file, before it replaces anything on the other side. A "Continue" it sends goes out once, as the chat whose message started that turn.
+- A switch the box was asked to hold, with no Mac coming back for it, ends by itself after 30 minutes.
+- While a window runs on the other side, nothing here starts its chats or terminals: phone sends, agents and asks get the same one line as the composer, and a new terminal shows it.
+- During a flip, the window's files are read-only, saved again before the flip commits, and a window with an edit that didn't save stays open and says so.
+- A flip stuck after the box handed over can be switched back, which undoes it whole.
+- A chat stopped while it waited on a question or a plan is asked again on the other side instead of told "Continue". A "Continue" that didn't go through is kept and sent once the chat takes it.
+- A flip checks there's room for its chats on the receiving side before it stops anything. It only switches from the folder's own window, and asks you to close windows open inside that folder first.
+
+### Changed
+- A table wider than the chat, as it gets after ⌘+, fades at its right edge and shows a scroll bar
+  when scrolled, like a code block, so you can tell it scrolls sideways. A pinched chat shows its
+  sideways scroll bar while zoomed in.
+- Closing a box chat's tab in a local copy only hides it here; switching back no longer closes it on the box.
+- Opening the local copy again focuses the one already open instead of starting a second.
+- The chat that opened a helper can allow once or deny that helper's cards about deleting or
+  overwriting files, and can stop it; no other chat answers those cards. The card's line says who
+  answered; the working folder, home and system paths stay yours. Claude and Codex.
+- Copying a table keeps its links. Its Copy button and a selection across its cells copy a Markdown
+  table (header, separator, links as `[text](url)`, `|` escaped) plus an HTML table with clickable
+  links, so Slack, Docs, Sheets, Notes and Mail paste a real table. A whole answer or a selection
+  through a table keeps the table's links too. One cell still copies its text.
+
+### Fixed
+- ⌘+ and ⌘- keep your place in a chat: the line in the middle of the view stays where it was,
+  on Claude and Codex. Before, the text moved 30–100 pt and could land in another message. At the
+  end of a chat the end stays in view, as before; pinch zoom is unchanged.
+- Scrolling up and then landing at the end by something other than you (a jump or a resize) no
+  longer turns following back on, even when the scroll you made wasn't reported in time.
+- Resync from a local copy of a box subfolder now flushes the synced folder it belongs to and
+  goes through; "Continue on the local copy" shows only when that folder is on this Mac, and a
+  folder reached through a symlink is picked up.
+- Phone History shows the pins and the amber needs-you point of box chats, and Pin and Unpin
+  agree between Home, the window list and History. Box History search matches each word.
+- Phone checklists show done (☑) and not done (☐) apart, and TalkBack says which.
+- The phone's first update goes on by itself once installs are allowed; a stopped download keeps
+  its Install, and an update from a Mac that went away no longer says "Tap to go on".
+- The phone asks for notification permission once; a turn that ends while you're in Camera or
+  Photos is no longer marked seen.
+- Two or more pictures in a box chat's draft are no longer cut to one when the phone opens it.
+- Phone: "Earlier conversation" in a long box chat now adds older messages each tap, past 2,000, and stops at the start.
+- Updating Kore never leaves you without it: the new copy is made beside the old one and swapped in
+  only once complete. Too little free space stops the update before Kore quits, with one line on its
+  update cue; a failure after the quit puts the old Kore back and reopens it with the reason there.
+- The navigation bench gives its Codex a login of its own, never a link to yours.
+- The release gate no longer passes on less than it checked: a rerun that ran or skipped nothing, a
+  missing test log, no storylines, storylines that never reported, a selected Android check without
+  its tools, or a source copy cut short each count as failures.
+- Setting a box up again (or rerunning its install line) no longer leaves its own Kore tailnet refusing to start.
+- A box whose restart failed after an update is restarted the next time it's asked, instead of saying it's current on the old version; a restart that couldn't happen says so instead of "Updating…" forever.
+- Keeping boxes updated never pushes this Mac's build just because GitHub hasn't answered yet, never starts a Linux build on the Mac by itself, and a box on a pushed build takes the signed release of its version.
+- A notebook's Reload now reads the file again and drops your unsaved edits; ⌘S on a notebook
+  changed on disk shows the changed notice instead of overwriting it.
+- Stop agent control turns Arsenal off on the Mac and its boxes, so services stop sending too;
+  the Arsenal button stays (grey) while the Mac has services, so Revoke is one click away. A box
+  chat's menu no longer lists the Mac's services.
+- Group N Tabs makes the group when the first picked tab is already grouped; chats back from a
+  board in a group no longer split the group.
+- Moving or cutting a chat whose last row was cut off mid-write no longer always fails.
+- Closing a group or a window from the phone, and an agent closing a box window from the Mac,
+  keep chats with a card, a draft, files, waiting messages or running commands open, like the Mac.
+  A helper alone in its box window can close or archive itself.
+- A chat's Stop of another chat ends only its turn: your waiting send and held messages stay, and
+  it no longer says "Nothing was running." when they do.
+- The resource guard no longer stops a chat's build because the disk is nearly full: a filling disk
+  only gets a "running low on disk" line, and a memory stop goes to what grew in memory, not to what
+  wrote the most. On a box, the chat hears of a stop once the command has ended. Guard lines in the
+  log keep their numbers (margins, growth, what was written), and stall stacks stay readable.
+- `kore service allow` on the Mac no longer fails when Touch ID takes more than a few seconds,
+  and the phone says a service is allowed only once the box or Mac has kept it.
+- A chat asked by another chat replies "Sent." only once its CLI took the message; offline, it
+  says it sends when the network is back, and for a box chat whose box can't be reached it says
+  so at once and that Kore keeps the message for when the box is back.
+- A message resent after a dropped link reaches a box chat once, not twice.
+- A Codex turn that fails while it compacts shows as failed, and a background command Kore lost
+  sight of shows "ended" until Codex says how it ended, never "exit 0".
+- A box sign-in that fails after showing its page ends with its reason instead of waiting.
+- A report from a box chat names a chat id the box can read.
+- Copying a whole draft in a box chat and pasting it back keeps its box files; Cut clears the
+  draft only once the copy is on the clipboard.
+- Messages held for a limit reset in a box chat go at the reset even after the chat rested, and
+  count as queued on the Mac and phone.
+- A message that hasn't reached its CLI when the chat closes, Kore quits or Android ends the phone
+  app is kept and sent once the chat is open again; stopped while offline, it goes back to the
+  composer. A message kept over a day goes back to the composer instead of being sent late.
+- The owner's message into a chat another chat asked no longer hides the report to that chat (it
+  says the owner joined), and a turn that failed reports "Failed", not done.
+- A board tile's draft is kept like a tab's.
+- A box chat's draft of only pictures, and a pasted picture, survive a restart; pressing Return
+  right after Done sends the marked-up picture, not the original.
+- Opening a large text file (1–2 MB) in a box's explorer no longer disconnects every chat on that
+  box: the preview shows the first part, read-only, and any answer too big for the link is refused
+  in one line instead of dropping it.
+- If Kore's own network helper fails to start at launch, Kore tries again (1, 2, 5, 10, 30 s, or at
+  once when a window opens) instead of leaving KoreNet off until a restart.
+- After the Mac wakes with a turn running, a chat no longer shows "No response" and Retry while
+  its CLI is still retrying: time asleep doesn't count as silence, and the wait follows the CLI's
+  own retries. A real stall still shows.
+- Retry after a chat paste whose answer was lost no longer makes a second copy of the chat, and it
+  no longer puts the old chat back on the clipboard.
+- Allowing a new phone removes only the old phone its card names, never another of the same model.
+- A box link whose commands stopped answering while bytes still moved shows reconnecting within
+  seconds, not minutes, and a network change during the on-screen check gets its retry.
+- Pictures, folders, history and usage asked for while the link moves from SSH to KoreNet still
+  arrive; jobs and rekeys waiting on the old link end at once instead of hanging.
+- A box file's Download shows its progress and done or failed line in the window it was clicked from.
+- A failed Codex sub-agent says why; a resumed one that fails no longer shows its old answer.
+- Codex errors with JSON anywhere in them read as their message.
+- A fresh fork on a box starts with an empty context ring; a woken fork keeps its ring.
+- New box… finds a box that uses installed Tailscale.
+- Devices no longer says Offline over a working fallback link, and a rename to the box's alias sticks.
+- Sync no longer treats a same-size edit made within the same second as unchanged.
+- A folder or file list Kore couldn't read pauses sync instead of deleting the files it missed.
+- When both sides changed a file, the box's version is kept safely first; a copy that can't be
+  kept pauses sync, and a copy never replaces another file on the box.
+- A move waits for sync to finish comparing and for a failed round to succeed before it trusts the files.
+- The amber needs-you point now also shows on a folded group holding a board, on History rows of
+  chats on a board, and for box chats while their link is down (no longer the blue "done" dot).
+  A due reminder moves to the other corner instead of covering it.
+- A waiting helper's tab says its card is in its chat, and Back to chat finds that chat on a board too.
+- Opening a board chat from History shows its tile instead of opening a second copy.
+- ⌘P opens recent files from outside the folder, moves through results without ranking them
+  again, and a late box answer no longer replaces newer results.
+- Folder Info says when it can't read a folder, and "at least" when parts of it can't be read.
+- Box windows no longer name shortcuts that don't work there.
+- Notebook outputs with only JSON, Vega-Lite or PDF show something, and `\( \)` and `\[ \]` math renders.
+- Folding or opening a tab group no longer scrolls the tab strip back to the open tab: the group's
+  chip stays where it was and the tabs go on from there.
+- A box updates itself only when nothing would be lost: no chat with background commands,
+  sub-agents, a card, a plan offer or a held send, and no terminal open on it.
+- Keys typed into a box terminal while the box is offline (or too many before the shell opens)
+  say "Not sent" under the terminal instead of vanishing.
+- Pressing Ctrl-` twice, or closing the window, while a box lists its terminals no longer ends
+  them; a ninth terminal never ends one that is running something.
+- A box terminal shown twice (a stale copy or a nested window) keeps its output and its end.
+- A login whose move back to the Mac never finished is usable on the box again after 10 minutes.
+- The move sheet says why a box won't watch the folder instead of waiting forever.
+- A reminder set on the Mac fires on the box when its chat moves back there.
+- A move whose original changed after it was copied keeps both instead of trashing the newer one,
+  and a Replace that can't finish puts the original back.
+- A chat that was being moved when kore-host stopped is usable again after it starts; a lost reply
+  to the hand-over no longer leaves a chat usable nowhere; "Moving to" names the device.
+- "Stop and move" acts only on the chat it was shown for.
+- Restored tabs and their drafts stay when a history list is incomplete or the CLI's folder is missing.
+- Archiving a working chat asks first, and a failed archive keeps the chat and its draft.
+- A board section's Colour and Merge into work from the phone, on Mac and box boards, and the phone shows the section's colour.
+- Another chat can no longer set a chat to Full access, or start or reopen one in it, even from a
+  chat in Full access: other chats stop at Auto, and a mode set by another chat no longer raises
+  the chat's own mode limit.
+- "Allow commands in Plan" now allows only commands. File edits, extra permissions, web and MCP
+  tools and messages from other sessions show their card, and a command Codex's reviewer stopped
+  is never run again without you.
+- Revoking an agent's Always rule holds: it stays taken back after many more rules, a revoke that
+  can't change the settings file says so, and a rule an agent kept twice is removed like one it
+  kept once.
+- A message sent by another chat takes the same width as yours; its tag sits beside a short one and above a long one instead of squeezing it into a narrow column.
+- A long Codex chat no longer opens blank when Codex is still rebuilding its local history (after an update or on a fresh start): Kore asks for its newest turns again once the chat is back.
+- Huge tool outputs read back from a chat's history are kept as their last part, like live output, so a chat with megabytes of tool output stays light.
+- A chat whose turn was cut by a closed window or quit, while it worked on another chat's message, continues as that chat's message on resume: same sender tag, and the sender still hears when it ends.
+- A tab left at the end comes back at the end with the reply that arrived while it was away.
+- A chat that blanks twice while you read mid-chat keeps your place instead of jumping to the end.
+- Scrolling right after clicking a rail mark no longer snaps back to the mark.
+- A History search row for the chat already in front now jumps to the match at once.
+- History search finds words in chats it had dropped from memory, and ignores case beyond
+  plain English letters (École, ΣΟΦΙΑ).
+- Reopening a box window, or a second view of the same box folder, shows its Git colours again.
+- Closing a box file tab while it saves still saves the newest text; a save that fails after the tab closed says so.
+- Save no longer overwrites a file that changed elsewhere; the changed bar's Keep Mine still does.
+- A plan card on the phone shows the plan, and a stale Approve or Implement tap is refused instead of answering a newer plan.
+- Messages queued for a chat now go once its turn ends after Kore stopped a runaway command, also when it stopped one mid-send, and after a turn the CLI started by itself; only your own Stop holds them.
+- Stopping a turn no longer restarts the CLI 5 s later under a message that went out after the stop.
+- Stop pressed before the turn started keeps queued messages held when that turn starts late.
+- A notebook picture output opens and copies as its own type, so a PDF output is saved as .pdf, not .png.
+- A box link that closed while it was reading can no longer crash Kore.
+
+## [0.3.14.1] - 2026-12-18
+
+### Fixed
+- Kore no longer crashes when macOS reports an impossible memory or disk figure for a process: the
+  resource guard skips that reading instead of trapping.
+
 ## [0.3.14] - 2026-12-12
 
 ### Added

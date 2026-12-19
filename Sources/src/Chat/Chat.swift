@@ -34,7 +34,7 @@ package final class Chat: Identifiable {
     @ObservationIgnored package var launchFastMode: Bool?
     @ObservationIgnored package var launchEnvironment: (@MainActor () throws -> [String: String])?
 
-    @ObservationIgnored private let engine: ChatEngine
+    @ObservationIgnored let engine: ChatEngine
     package var backendTap: (@MainActor (ChatEvent) -> Void)? {
         get { engine.rawTap }
         set { engine.rawTap = newValue }
@@ -67,7 +67,9 @@ package final class Chat: Identifiable {
     package var isWaitingForNetwork: Bool { waitingForNetwork }
     @ObservationIgnored private var networkObserver: (any NSObjectProtocol)?
     package private(set) var connection = Connection.ok
-    @ObservationIgnored private var lastHeard = Date()
+    @ObservationIgnored private var heardAt = SuspendingClock.now
+    @ObservationIgnored var awakeNow: () -> SuspendingClock.Instant = { SuspendingClock.now }
+    @ObservationIgnored private var cliRetrying = false
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var stopFallback: Task<Void, Never>?
     @ObservationIgnored private var turnSerial = 0
@@ -108,6 +110,7 @@ package final class Chat: Identifiable {
     @ObservationIgnored var arsenalWakeTurnDue = false
     @ObservationIgnored var arsenalWakeID: String?
     @ObservationIgnored package var arsenalReportHeld = false
+    @ObservationIgnored var arsenalOwnerJoined = false
     @ObservationIgnored var arsenalHeldStopped = false
     @ObservationIgnored var arsenalCardsReported: Set<String> = []
     @ObservationIgnored var arsenalRecordKept = ArsenalRecord()
@@ -139,6 +142,7 @@ package final class Chat: Identifiable {
     @ObservationIgnored private var continueSent = false
     @ObservationIgnored private var retryingStalled = false
     @ObservationIgnored var heldPaused = false
+    @ObservationIgnored var heldPausedPastStart = false
     @ObservationIgnored var heldReleaseDue = false
 
     var arsenalCarriesOn: Bool {
@@ -726,13 +730,14 @@ package final class Chat: Identifiable {
     private func noteHeard(_ event: ChatEvent) {
         switch event {
         case .connection(let state):
+            if state != .offline { cliRetrying = if case .retrying = state { true } else { false } }
             guard state != connection else { return }
             connection = state
             let attempt: String? = if case .retrying(let n?, let of?) = state { "\(n)/\(of)" } else { nil }
             SessionLog.shared.connection(provider.id, chat: sessionId, state: Self.name(state), attempt: attempt)
         case .turnStarted:
             turnSerial &+= 1
-            lastHeard = Date()
+            heardAt = awakeNow()
             let tally = TurnTally()
             turnTally = tally
             LogTurns.set(tally.id, chat: sessionId)
@@ -747,7 +752,7 @@ package final class Chat: Identifiable {
             guard !Self.isReplay(event) else { return }
             turnTally?.count(event)
             if case .sessionIdentified(let id) = event, let turnTally { LogTurns.set(turnTally.id, chat: id) }
-            lastHeard = Date()
+            (heardAt, cliRetrying) = (awakeNow(), false)
             if connection == .stalled {
                 connection = .ok
                 transcriptView.connected(.ok)
@@ -770,12 +775,12 @@ package final class Chat: Identifiable {
         watchdog = nil
         stopFallback?.cancel()
         stopFallback = nil
-        connection = .ok
+        (connection, cliRetrying) = (.ok, false)
     }
 
     private func startWatchdog() {
         guard watchdog == nil else { return }
-        lastHeard = Date()
+        heardAt = awakeNow()
         watchdog = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(min(10, Self.stallAfter.value / 3)))
@@ -789,9 +794,9 @@ package final class Chat: Identifiable {
         }
     }
 
-    private func checkStall() {
-        let quiet = Date().timeIntervalSince(lastHeard)
-        guard services.watchesStall, quiet > Self.stallAfter.value, services.isOnline, !waitingForNetwork,
+    func checkStall() {
+        let quiet = Double((awakeNow() - heardAt).components.seconds)
+        guard services.watchesStall, quiet > Self.stallAfter.value, services.isOnline, !waitingForNetwork, !cliRetrying,
             approvals.pending.isEmpty, !context.compacting, connection != .stalled else { return }
         guard !transcriptView.workRunning else { return }
         connection = .stalled
@@ -905,11 +910,12 @@ package final class Chat: Identifiable {
 
     private func watchNetwork() {
         networkObserver = NotificationCenter.default.addObserver(forName: services.networkChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.status.isRunning, !self.waitingForNetwork else { return }
-                self.dispatch(.connection(self.services.isOnline ? .ok : .offline))
-            }
+            MainActor.assumeIsolated { self?.networkMoved() }
         }
+    }
+
+    func networkMoved() {
+        if status.isRunning, !waitingForNetwork { dispatch(.connection(!services.isOnline ? .offline : cliRetrying ? .retrying(attempt: nil, of: nil) : .ok)) }
     }
 
     package func close(reason: String = "tab closed") {
@@ -974,8 +980,8 @@ package final class Chat: Identifiable {
         guard !closed, !accountRestartPending else { return }
         let text = Self.message(command: command, draft: draft)
         let sent = attachments
-        guard !text.isEmpty || !sent.isEmpty else { return }
-        if !queue { arsenalNewMessage() }
+        guard !text.isEmpty || !sent.isEmpty, !heldHere() else { return }
+        if !queue { arsenalOwnerTyped() }
         clearReminder()
         opener = nil
         rollbackOrphans = []
@@ -1031,7 +1037,7 @@ package final class Chat: Identifiable {
         _ text: String, files: [URL] = [], note: String? = nil, giveBack: Bool = true, id: String? = nil,
         started: (@MainActor (Error?) -> Void)? = nil, done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
     ) -> Bool {
-        guard !closed, !accountRestartPending else { return false }
+        guard !closed, !accountRestartPending, !refusedHeld(done) else { return false }
         arsenalNewMessage()
         restoreOffer = nil
         if let name = typedRename(text, files: !files.isEmpty) {
@@ -1066,7 +1072,7 @@ package final class Chat: Identifiable {
     package func sendForwarded(
         _ text: String, files: [URL], queued: String?, id: String?, done: @escaping @MainActor (Result<Bool, Error>) -> Void
     ) {
-        guard !closed, !accountRestartPending else { return done(.failure(CallRefusal("The chat can't take a message right now."))) }
+        guard !closed, !accountRestartPending, heldLine == nil else { return done(.failure(CallRefusal(heldLine ?? "The chat can't take a message right now."))) }
         cancelContinue()
         deliver(text, services.attachments(files), id: id, queued: .some(queued), done: done)
     }
@@ -1124,7 +1130,12 @@ package final class Chat: Identifiable {
         if let queued {
             waiting[queued] = (text, sent, held?.at ?? Date())
             waitingOrder.append(queued)
+        } else {
+            noteSending(HeldSend(
+                id: id, text: text, files: sent.compactMap { $0.url?.path }, sender: held?.sender, reportTo: held?.reportTo, note: note,
+                at: held?.at ?? Date()))
         }
+        let dropped = { [self] in sendDropped(id, text, sent, queued: queued, held: held, giveBack: giveBack, done: done, current: currentWork(epoch)) }
         if awaitingHistory { hold(message) } else { dispatch(message) }
         status.setRunning(true)
         if queued == nil { transcriptView.sending(true) }
@@ -1135,6 +1146,7 @@ package final class Chat: Identifiable {
                 if let error = await launchCLI() {
                     started?(error)
                     done?(.failure(error))
+                    if queued == nil { sendSettled(id, keep: closed) }
                     guard currentWork(epoch), !Task.isCancelled else { return }
                     if let queued {
                         dispatch(.queuedMessage(id: queued, .dropped))
@@ -1147,20 +1159,19 @@ package final class Chat: Identifiable {
                     return
                 }
                 started?(nil)
-                guard currentWork(epoch), !Task.isCancelled else { return }
+                guard currentWork(epoch), !Task.isCancelled else { return dropped() }
                 if queued == nil, !services.isOnline {
                     dispatch(.notice("Offline: this sends when the network is back"))
                     waitingForNetwork = true
                     await services.online()
-                    guard currentWork(epoch) else { return }
+                    guard currentWork(epoch) else { return dropped() }
                     waitingForNetwork = false
                     if Task.isCancelled {
-                        status.setRunning(false)
                         dispatch(.notice("Not sent: stopped while offline"))
-                        return
+                        return dropped()
                     }
                 }
-                guard currentWork(epoch), !Task.isCancelled else { return }
+                guard currentWork(epoch), !Task.isCancelled else { return dropped() }
                 var notes = note.map { [$0] } ?? []
                 if let guardNote = self.guardNote {
                     notes.insert(guardNote, at: 0)
@@ -1173,6 +1184,7 @@ package final class Chat: Identifiable {
                     notes.insert(line, at: 0)
                 }
                 if !notes.isEmpty { backend.noteNextTurn(notes.joined(separator: "\n")) }
+                if queued == nil { sendSettled(id, keep: false) }
                 let turn = try await backend.send(text, files: Attachments.files(sent), queued: queued, id: id)
                 done?(.success(turn))
                 if let key = fork?.id { KoreForks.shared.sent(cli: provider.id, key: key) }
@@ -1342,33 +1354,36 @@ package final class Chat: Identifiable {
         return event
     }
 
+    static var stopWait: (Duration) async -> Void = { wait in _ = try? await Task.sleep(for: wait) }
+
     // Interrupt cancels a compaction: Claude says compact_result failed, Codex ends it before replacing history.
-    package func stop() {
-        guard isBusy || waitingForNetwork || transcriptView.pendingSendSince != nil else { return }
+    @discardableResult package func stop(peer: Bool = false) -> Bool {
+        guard isBusy || (!peer && (waitingForNetwork || transcriptView.pendingSendSince != nil)) else { return false }
+        let unstarted = transcriptView.pendingSendSince != nil
         if context.compacting { stoppingCompaction = true }
-        if transcriptView.pendingSendSince != nil {
+        if !peer, transcriptView.pendingSendSince != nil {
             engine.cancelSending()
             transcriptView.sending(false)
         }
-        if waitingForNetwork {
+        if !peer, waitingForNetwork {
             engine.cancelSending()
-            return
+            return true
         }
-        continueAfterCompaction = false
-        compactedInTurn = false
-        heldPaused = true
+        (continueAfterCompaction, compactedInTurn) = (false, false)
+        if !peer { (heldPaused, heldPausedPastStart) = (true, unstarted) }
         let backend = backend
         Task { await backend?.interrupt() }
-        let serial = turnSerial
-        let epoch = workEpoch
+        let (serial, epoch, stoppedAt) = (turnSerial, workEpoch, Date())
         stopFallback?.cancel()
         stopFallback = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
-            guard let self, !Task.isCancelled, self.currentWork(epoch), self.isBusy, self.turnSerial == serial else { return }
+            await Self.stopWait(.seconds(5))
+            guard let self, !Task.isCancelled, self.currentWork(epoch), self.isBusy, self.turnSerial == serial,
+                  !(self.transcriptView.pendingSendSince.map { $0 >= stoppedAt } ?? false) else { return }
             SessionLog.shared.rescue(self.provider.id, chat: self.sessionId, action: "stop-unanswered")
             self.restartCLI(reason: "stop unanswered")
             if self.context.compacting { self.dispatch(.compactionStopped) }
         }
+        return true
     }
 
     package var canCompact: Bool { status.sessionId != nil && !status.isRunning && !context.compacting && !rollingBack }
@@ -1766,7 +1781,7 @@ package final class Chat: Identifiable {
         }
     }
 
-    private func giveBackToComposer(_ text: String, _ files: [Attachment], id: String? = nil) {
+    func giveBackToComposer(_ text: String, _ files: [Attachment], id: String? = nil) {
         if let returnsToComposer, returnsToComposer(id, text) { return }
         if command == nil, draft.isEmpty {
             restoreDraft(text, commands: controls.commands)
@@ -1956,7 +1971,7 @@ package final class Chat: Identifiable {
 
     private func railStop(_ ask: Approval) -> PlanAllowRails.Stop? { PlanAllowRails.stop(ask, cwd: folder.path, helper: isHelper) }
 
-    private func autoAllows(_ ask: Approval) -> Bool { controls.autoAllows(ask) && !(backend?.keepsPlanAllow ?? false) }
+    private func autoAllows(_ ask: Approval) -> Bool { controls.autoAllows(ask, railed: railStop(ask) != nil) && !(backend?.keepsPlanAllow ?? false) }
 
     private func autoAllow(_ ask: Approval) {
         answer(ask, .allow)
@@ -2118,21 +2133,4 @@ struct CallRefusal: LocalizedError, CustomStringConvertible {
     package init(_ message: String) { self.message = message }
     package var errorDescription: String? { message }
     package var description: String { message }
-}
-
-final class CallOnce: @unchecked Sendable {
-    private var done: (@MainActor (Result<Bool, Error>) -> Void)?
-
-    init(_ done: @escaping @MainActor (Result<Bool, Error>) -> Void) { self.done = done }
-
-    @MainActor func callAsFunction(_ result: Result<Bool, Error>) {
-        let done = self.done
-        self.done = nil
-        done?(result)
-    }
-
-    deinit {
-        guard let done else { return }
-        Task { @MainActor in done(.failure(CallRefusal("The message didn't go: the chat started again."))) }
-    }
 }

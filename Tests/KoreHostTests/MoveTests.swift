@@ -155,6 +155,47 @@ struct MoveTests {
         try await until { !rig.hc.isFrozen }
     }
 
+    @Test func aHoldACrashLeftIsClearedAtStartAndNamesTheDevice() async throws {
+        let rig = try Rig()
+        defer { rig.host.finish() }
+        try write(Self.claudeRows(SessionFiles.real(rig.host.folder.path), session: rig.session), rig.projects.appendingPathComponent("\(rig.session).jsonl"))
+        let client = try await StreamClient(rig.host, grant: rig.grant)
+        defer { client.close() }
+        _ = try #require(try await command(client, .chatRelease, ControlArgs(chatId: rig.hc.id, phase: "prepare", gen: 0, host: "MacBook")).move)
+        #expect(rig.hc.isFrozen && HostDaemon.held(rig.hc)?.message == "Moving to MacBook")
+        let booted = HostDaemon.forTest(paths: rig.host.paths)
+        defer { booted.stop() }
+        let after = try #require(booted.chats.first { $0.id == rig.hc.id })
+        #expect(!after.isFrozen && after.ownedHere, "nothing at start holds the move any more")
+        #expect(HostDaemon.held(after) == nil)
+    }
+
+    @Test func aResentCommitGetsTheSameAnswerAndAFailedSaveKeepsTheChatHere() async throws {
+        let rig = try Rig()
+        defer { rig.host.finish() }
+        try write(Self.claudeRows(SessionFiles.real(rig.host.folder.path), session: rig.session), rig.projects.appendingPathComponent("\(rig.session).jsonl"))
+        let client = try await StreamClient(rig.host, grant: rig.grant)
+        defer { client.close() }
+        let move = try #require(try await command(client, .chatRelease, ControlArgs(chatId: rig.hc.id, phase: "prepare", gen: 0)).move)
+        let write = HostChat.write
+        let mine = rig.host.root.lastPathComponent
+        HostChat.write = { data, url in
+            if url.lastPathComponent == "meta.json", url.path.contains(mine) { throw CocoaError(.fileWriteOutOfSpace) }
+            try write(data, url)
+        }
+        let failed = try await command(client, .chatRelease, ControlArgs(chatId: rig.hc.id, phase: "commit", gen: 0, moveId: move.moveId, host: "MacBook"))
+        HostChat.write = write
+        #expect(!failed.ok && failed.owner == nil)
+        #expect(rig.hc.ownedHere && rig.hc.record.owner == nil && !rig.hc.isFrozen, "the box still owns it")
+
+        let again = try #require(try await command(client, .chatRelease, ControlArgs(chatId: rig.hc.id, phase: "prepare", gen: 0)).move)
+        let args = ControlArgs(chatId: rig.hc.id, phase: "commit", gen: 0, moveId: again.moveId, host: "MacBook")
+        let first = try await command(client, .chatRelease, args)
+        let resent = try await command(client, .chatRelease, args)
+        #expect(first.ok && resent.ok && resent.owner == first.owner && first.owner?.gen == 1, "a lost reply doesn't strand the chat")
+        #expect(rig.hc.isReplica && rig.hc.gen == 1)
+    }
+
     @Test func syncFlushAnswersAfterTheBoxHasSaidItsChanges() async throws {
         let rig = try Rig()
         defer { rig.host.finish() }
@@ -214,8 +255,14 @@ struct MoveTests {
         commit.folder = rig.host.folder.path
         commit.folders = [macFolder]
         commit.seq = 2
+        let keptRoot = ArsenalRecords.root.value
+        HostDaemon.keepSenders(rig.host.paths)
+        defer { ArsenalRecords.root.value = keptRoot }
+        let lead = MessageSender(kind: .chat, key: "lead-session", name: "Kore-main", short: "10ea5a9b")
+        commit.sent = ArsenalRecord.Message(ids: ["u9"], sender: lead, text: "go on")
         let adopted = try await command(client, .chatAdopt, commit)
         #expect(adopted.chatId == rig.hc.id && adopted.owner?.onBox == true && adopted.owner?.gen == 2 && rig.hc.ownedHere)
+        #expect(ArsenalRecords.read(rig.session)?.sender(for: "u9") == lead, "the box continues a Mac turn as the chat that sent it")
         let now = try String(contentsOf: file, encoding: .utf8)
         #expect(now == Self.claudeRows(boxFolder, session: rig.session) + #"{"type":"user","uuid":"u9","cwd":"\#(boxFolder)","sessionId":"\#(rig.session)"}"# + "\n")
         #expect(!FileManager.default.fileExists(atPath: staged.root))

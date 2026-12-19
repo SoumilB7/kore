@@ -23,7 +23,9 @@ package final class BoxUpdates {
     @ObservationIgnored package var mine: () -> String? = { HostWire.appVersion }
     @ObservationIgnored var mineCommit: () -> String? = { BoxHostBuild.here.commit }
     @ObservationIgnored package var mineBinary: @Sendable (String) async throws -> (url: URL, temporary: Bool) = { platform in
-        try await BoxBinary.local(BoxBinary.Request(platform: platform))
+        var request = BoxBinary.Request(platform: platform)
+        request.mayBuild = false
+        return try await BoxBinary.local(request)
     }
     @ObservationIgnored package var download: @Sendable (URL, URL) async throws -> Void = BoxUpdates.fetch
     @ObservationIgnored var releaseBase: (String) -> String = { version in
@@ -74,6 +76,7 @@ package final class BoxUpdates {
         package var working: Bool
         package var send: @MainActor (Data) -> Bool
         package var fresh: (@MainActor () -> Box?)?
+        var unsigned = false
 
         package init(
             alias: String, version: String, caps: [String], working: Bool, send: @escaping @MainActor (Data) -> Bool, fresh: (@MainActor () -> Box?)? = nil
@@ -107,7 +110,7 @@ package final class BoxUpdates {
 
     package func due(_ box: Box) -> String? {
         guard keep, let latest, box.caps.contains(UpdateWire.cap), !box.working else { return nil }
-        guard ReleaseManifest.newer(latest, than: box.version) else { return nil }
+        guard ReleaseManifest.newer(latest, than: box.version) || box.unsigned && latest == box.version else { return nil }
         if let running = work[box.alias], running.done == nil { return nil }
         if let last = asked[box.alias], last.version == latest, now().timeIntervalSince(last.at) < Self.retryAfter { return nil }
         return latest
@@ -115,7 +118,7 @@ package final class BoxUpdates {
 
     func pushDue(_ box: Box) -> String? {
         guard keep, box.caps.contains(UpdateWire.pushCap), !box.working, let mine = mine(), ReleaseManifest.newer(mine, than: box.version) else { return nil }
-        if let latest, !ReleaseManifest.newer(mine, than: latest) { return nil }
+        guard let latest, ReleaseManifest.newer(mine, than: latest) else { return nil }
         if let running = work[box.alias], running.done == nil { return nil }
         if let last = asked[box.alias], last.version == mine, now().timeIntervalSince(last.at) < Self.retryAfter { return nil }
         return mine
@@ -317,13 +320,18 @@ package final class BoxUpdates {
 }
 
 extension BoxUpdates.Box {
+    static func working(_ chats: some Sequence<ChatMeta>) -> Bool {
+        chats.contains { $0.running || $0.state == .working || $0.state == .needsYou || $0.background != nil || $0.queued > 0 }
+    }
+
     @MainActor
     package init?(_ connection: HostConnection) {
         guard let version = connection.hostVersion else { return nil }
         self.init(
             alias: connection.alias, version: version, caps: connection.caps,
-            working: connection.chats.values.contains { $0.running || $0.state == .working },
+            working: Self.working(connection.chats.values),
             send: { [weak connection] in connection?.post($0) ?? false },
             fresh: { [weak connection] in connection.flatMap { BoxUpdates.Box($0) } })
+        unsigned = connection.hostUnsigned != nil
     }
 }

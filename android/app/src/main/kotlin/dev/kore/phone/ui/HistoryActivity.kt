@@ -26,6 +26,8 @@ class HistoryActivity : NodeActivity() {
     private var query = ""
     private var reading: Job? = null
     private var started = false
+    private var needs = emptyMap<String, String>()
+    private var tints = emptyMap<String, Int>()
     private lateinit var list: LinearLayout
     private lateinit var archiveButton: android.view.View
     private lateinit var state: LinearLayout
@@ -71,6 +73,12 @@ class HistoryActivity : NodeActivity() {
     override fun render(snapshot: JsonObject?) {
         barTitle.text = if (archived) "Archived" else "History"
         if (!started && snapshot != null) { started = true; load(reset = true) }
+        val now = DeviceList.needsByKey(snapshot)
+        if (now != needs) {
+            needs = now
+            tints = snapshot?.objs("chats").orEmpty().flatMap { c -> DeviceList.chatKeys(c).filter { it in now }.map { it to workTint(c.str("provider"), c.str("arsenal")) } }.toMap()
+            if (rows.isNotEmpty()) draw()
+        }
     }
 
     private fun load(reset: Boolean, wait: Long = 0) {
@@ -116,7 +124,7 @@ class HistoryActivity : NodeActivity() {
         }
         when {
             rows.isNotEmpty() -> Unit
-            query.isNotEmpty() -> state.addView(emptyState(dev.kore.phone.R.drawable.i_search, "No chats match", "Search looks at titles and the first message."))
+            query.isNotEmpty() -> state.addView(emptyState(dev.kore.phone.R.drawable.i_search, "No chats match", "Search looks at titles."))
             archived -> state.addView(emptyState(dev.kore.phone.R.drawable.i_archive, "No archived chats", "Chats you archive here or on $macName show up here."))
             else -> state.addView(emptyState(dev.kore.phone.R.drawable.i_archive, "No past chats here", "Chats you close in this folder show up here."))
         }
@@ -126,12 +134,17 @@ class HistoryActivity : NodeActivity() {
         gravity = android.view.Gravity.CENTER_VERTICAL
         minimumHeight = dp(52)
         setPadding(dp(16), dp(10), dp(16), dp(10))
-        addView(android.widget.ImageView(context).apply { setImageResource(providerLogo(s.str("provider"))) },
+        val keys = DeviceList.historyKeys(s)
+        val waits = keys.firstNotNullOfOrNull { needs[it] }
+        addView(if (waits != null) Spinner(context, keys.firstNotNullOfOrNull { tints[it] } ?: workTint(s.str("provider"), null)).apply { needsYou = true; contentDescription = null }
+            else android.widget.ImageView(context).apply { setImageResource(providerLogo(s.str("provider"))) },
             LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(14) })
         val title = s.str("title")?.ifBlank { null } ?: "Untitled chat"
-        addView(label(title).apply { type(Type.Body); setTextColor(Tone.text); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val pinned = s.str("id")?.let { kore.pins.pinned(host, listOf(DeviceList.historyPinKey(it))) } == true
+        addView(column().apply {
+            addView(label(title).apply { type(if (waits != null) Type.BodyMedium else Type.Body); setTextColor(Tone.text); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            if (waits != null) addView(label(waits).apply { type(Type.Callout); setTextColor(Tone.dim); maxLines = 1; setPadding(0, dp(2), 0, 0) })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val pinned = kore.pins.pinned(host, DeviceList.historyPinKeys(s))
         if (pinned) addView(android.widget.ImageView(context).apply {
             setImageResource(dev.kore.phone.R.drawable.i_pin); imageTintList = android.content.res.ColorStateList.valueOf(Tone.faint)
         }, LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(8) })
@@ -139,7 +152,7 @@ class HistoryActivity : NodeActivity() {
             setImageResource(dev.kore.phone.R.drawable.i_archive); imageTintList = android.content.res.ColorStateList.valueOf(Tone.faint)
         }, LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginStart = dp(8) })
         addView(label(time).apply { type(Type.Caption); setTextColor(Tone.faint); setPadding(dp(10), 0, 0, 0) })
-        contentDescription = listOfNotNull(title, if (pinned) "pinned" else null, if (s.bool("archived")) "archived" else null, time).joinToString(", ")
+        contentDescription = listOfNotNull(title, if (pinned) "pinned" else null, if (s.bool("archived")) "archived" else null, time, waits).joinToString(", ")
         setOnClickListener { open(s) }
         pressFill(null, Tone.l2, 0)
     }
@@ -164,7 +177,7 @@ class HistoryActivity : NodeActivity() {
     private fun menu(anchor: View, s: JsonObject) {
         val id = s.str("id") ?: return
         val isArchived = s.bool("archived")
-        val keys = listOf(DeviceList.historyPinKey(id))
+        val keys = DeviceList.historyPinKeys(s)
         val device = host
         PopMenu(this).show(anchor, listOfNotNull(
             PopMenu.Item("Open here") { open(s) },

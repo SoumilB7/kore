@@ -182,6 +182,40 @@ extension AgentChannelTests {
             }
         }
 
+        @Test func aBoxsWindowIsHeldOnTheMacFirst() async throws {
+            let (rig, done) = try rig("claude", tier: .device)
+            defer { done() }
+            let box = BoxBinding(alias: "wheld-\(UUID().uuidString.prefix(6))", folder: "/home/me/site")
+            let workspace = Workspace(folder: box.folderURL, restore: false, box: box)
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled, .closable], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            workspace.window = window
+            rig.windows.append(window)
+            defer { workspace.window = nil }
+            let held = try chat(workspace, "claude", by: rig.caller)
+            held.draft = "half a thought"
+            let said = try await call(rig, "window.close", ["window": try #require(workspace.boxFolder)])
+            #expect(!said.ok && said.code == "refused" && said.message.contains("text not sent"), "\(said)")
+            #expect(!workspace.isClosed)
+        }
+
+        @Test(arguments: ["claude", "codex"]) func aPhonesForcedCloseKeepsWhatWouldBeLost(cli: String) async throws {
+            let (rig, done) = try rig(cli, tier: .watch)
+            defer { done() }
+            let other = try window(rig, "phone")
+            let kept = try chat(other, cli, by: nil)
+            let carded = try chat(other, cli, by: nil, 1)
+            kept.draft = "half a thought"
+            #expect(other.linkCloseWindow(force: true) == .held("\u{201C}\(kept.title)\u{201D}: Its composer has text not sent."))
+            #expect(other.linkClose(try #require(other.tab(of: kept)), force: true) == .held("\u{201C}\(kept.title)\u{201D}: Its composer has text not sent."))
+            kept.draft = ""
+            carded.approvals.apply(.approvalRequested(Approval(id: "r1", title: "Allow git push?", detail: nil, body: "git push", canAlwaysAllow: false, questions: [])))
+            #expect(Workspace.phoneHeld(other.tabs)?.contains("A card in it waits") == true, "a group close plans every member first")
+            #expect(!other.isClosed && other.tabs.count == 2)
+            carded.approvals.apply(.approvalWithdrawn("r1"))
+            #expect(Workspace.phoneHeld(other.tabs) == nil)
+        }
+
         @Test func neverItsOwnWindowOrKoresLast() async throws {
             let (rig, done) = try rig("claude", tier: .device)
             defer { done() }

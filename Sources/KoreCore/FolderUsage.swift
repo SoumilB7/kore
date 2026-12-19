@@ -27,8 +27,15 @@ public struct FolderUsage: Codable, Sendable, Equatable {
     public var modified: Int64?
     public var done = false
     public var limited = false
+    public var unread: Int?
 
-    public init(bytes: Int64 = 0, files: Int = 0, folders: Int = 0, biggest: [Item] = [], modified: Int64? = nil, done: Bool = false, limited: Bool = false) {
+    public var partial: Bool { limited || (unread ?? 0) > 0 }
+    public var unreadable: Bool { done && files + folders == 0 && (unread ?? 0) > 0 }
+
+    public init(
+        bytes: Int64 = 0, files: Int = 0, folders: Int = 0, biggest: [Item] = [], modified: Int64? = nil, done: Bool = false, limited: Bool = false,
+        unread: Int? = nil
+    ) {
         self.bytes = bytes
         self.files = files
         self.folders = folders
@@ -36,6 +43,7 @@ public struct FolderUsage: Codable, Sendable, Equatable {
         self.modified = modified
         self.done = done
         self.limited = limited
+        self.unread = unread
     }
 }
 
@@ -55,8 +63,13 @@ public struct FolderWalkEntry: Sendable, Equatable {
     }
 }
 
-public protocol FolderWalkSource {
+protocol FolderWalkSource {
     mutating func next() -> FolderWalkEntry?
+    var unread: Int { get }
+}
+
+extension FolderWalkSource {
+    var unread: Int { 0 }
 }
 
 public struct FolderCount: Sendable {
@@ -78,13 +91,14 @@ public struct FolderCount: Sendable {
         tops[top] = total
     }
 
-    public func snapshot(done: Bool = false, limited: Bool = false) -> FolderUsage {
+    public func snapshot(done: Bool = false, limited: Bool = false, unread: Int = 0) -> FolderUsage {
         var shown = usage
         shown.biggest = tops.map { FolderUsage.Item(name: $0.key, bytes: $0.value.bytes, folder: $0.value.folder) }
             .sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.name < $1.name }
             .prefix(Self.biggestShown).map { $0 }
         shown.done = done
         shown.limited = limited
+        shown.unread = unread > 0 ? unread : nil
         return shown
     }
 }
@@ -93,7 +107,7 @@ public enum FolderCounting {
     public static let limit = 400_000
     public static let every = 2_000
 
-    public static func run<Source: FolderWalkSource>(
+    static func run<Source: FolderWalkSource>(
         _ source: inout Source, limit: Int = limit, every: Int = every,
         cancelled: () -> Bool, progress: (FolderUsage) -> Void
     ) -> FolderUsage? {
@@ -101,13 +115,13 @@ public enum FolderCounting {
         var seen = 0
         while let entry = source.next() {
             if cancelled() { return nil }
-            if seen >= limit { return count.snapshot(done: true, limited: true) }
+            if seen >= limit { return count.snapshot(done: true, limited: true, unread: source.unread) }
             count.add(entry)
             seen += 1
-            if seen % max(1, every) == 0 { progress(count.snapshot()) }
+            if seen % max(1, every) == 0 { progress(count.snapshot(unread: source.unread)) }
         }
         if cancelled() { return nil }
-        return count.snapshot(done: true)
+        return count.snapshot(done: true, unread: source.unread)
     }
 
     public static func disk(_ path: String, limit: Int = limit, every: Int = every, cancelled: () -> Bool, progress: (FolderUsage) -> Void) -> FolderUsage? {
@@ -116,7 +130,7 @@ public enum FolderCounting {
     }
 }
 
-public struct DiskWalk: FolderWalkSource {
+struct DiskWalk: FolderWalkSource {
     private struct FileID: Hashable {
         let device: UInt64
         let inode: UInt64
@@ -126,15 +140,16 @@ public struct DiskWalk: FolderWalkSource {
     private var folders: [(path: String, top: String?)]
     private var found: [FolderWalkEntry] = []
     private var linked: Set<FileID> = []
+    private(set) var unread = 0
 
-    public init?(_ path: String) {
+    init?(_ path: String) {
         guard let info = Self.look(path), info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else { return nil }
         device = Self.device(info)
         folders = [(path, nil)]
         found = [Self.entry(info, top: nil, isTop: false, isFolder: true)]
     }
 
-    public mutating func next() -> FolderWalkEntry? {
+    mutating func next() -> FolderWalkEntry? {
         while found.isEmpty {
             guard let (folder, top) = folders.popLast() else { return nil }
             autoreleasepool { list(folder, top: top) }
@@ -143,7 +158,10 @@ public struct DiskWalk: FolderWalkSource {
     }
 
     private mutating func list(_ folder: String, top: String?) {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else {
+            unread += 1
+            return
+        }
         for name in names {
             let path = folder + "/" + name
             guard let info = Self.look(path) else { continue }

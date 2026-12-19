@@ -7,6 +7,7 @@ struct MessageRail: View {
     @ObservedObject var reading: MessageReading
     let atEnd: Bool
     let actions: TranscriptActions
+    let readerInputs: () -> Int
     let scrollTo: (String) -> Void
 
     @StateObject private var height = Local<CGFloat>(0)
@@ -35,6 +36,7 @@ struct MessageRail: View {
                 reading.list(store.messageMarks, sections: store.sections.map(\.id))
                 goToPending()
             }
+            .onChange(of: store.pendingMessage?.until) { goToPending() }
             .task(id: store.earlierAvailable && !store.loadingEarlier) {
                 if !store.loadingEarlier { await actions.readEarlierMessages() }
             }
@@ -248,12 +250,14 @@ struct MessageRail: View {
     private func go(_ row: String) {
         scrollTo(row)
         aiming.value?.cancel()
+        let inputs = readerInputs()
         aiming.value = Task {
             for _ in 0..<Self.aims {
                 try? await Task.sleep(for: Self.settle)
                 guard !Task.isCancelled else { return }
-                scrollTo(row)
+                guard readerInputs() == inputs else { break }
                 if reading.landed(row) { break }
+                scrollTo(row)
             }
             tracker.landed()
         }

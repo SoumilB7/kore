@@ -38,6 +38,7 @@ package struct StoryID: Hashable, Sendable, CustomStringConvertible {
         case stoppedForResources
         case reportsHeld
         case hover, lit, focus
+        case sideways
         case input
         case name
         case card

@@ -78,6 +78,9 @@ fi
 t0=$SECONDS
 if kore_gradle --offline --no-daemon --quiet :app:assembleRelease >"$log" 2>&1; then
     say "✔ assembleRelease, unsigned ($((SECONDS - t0))s)"
+    key=$(cat tailnet/build/gomobile/.key 2>/dev/null)
+    aar="${KORE_TAILNET_CACHE:-$HOME/Library/Caches/KoreDev/android-tailnet}/tailnet-$key.aar"
+    [[ -n $key && -f $aar ]] && say "· tailnet aar $key: built $(date -r "$aar" '+%Y-%m-%d %H:%M'), reused while its Go sources stay the same"
 else
     bad "assembleRelease"; grep -E 'e: |What went wrong|ERROR' -A3 "$log" | head -20
 fi

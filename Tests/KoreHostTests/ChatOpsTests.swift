@@ -189,10 +189,12 @@ struct ChatOpsTests {
         #expect(listed.filter(\.open).map(\.id) == [fresh.id, codex.id, claude.id])
         #expect(listed.map(\.title) == ["Closed", "Fresh", "Old codex", "Codex open", "Slack", "Old work"])
         #expect(listed.map(\.provider) == ["claude", "codex", "codex", "codex", "claude", "claude"])
+        #expect(listed.map(\.sessionId) == ["s2", nil, nil, "th1", "s1", nil])
         let updated = Dictionary(uniqueKeysWithValues: listed.map { ($0.id, $0.updatedAt) })
         #expect(updated[claude.id] == ms(at(100)) && updated[codex.id] == ms(at(200)) && updated[fresh.id] == ms(fresh.lastUsed))
         #expect(await rig.host.history(windowId: window, query: nil, archived: true).isEmpty)
         #expect(await rig.host.history(windowId: window, query: "slack", archived: false).map(\.id) == [claude.id])
+        #expect(await rig.host.history(windowId: window, query: "open codex", archived: false).map(\.id) == [codex.id])
 
         let count = rig.host.chats.count
         for (session, chat) in [(claude.id, claude), ("s1", claude), ("th1", codex)] {

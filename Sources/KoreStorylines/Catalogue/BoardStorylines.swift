@@ -30,6 +30,11 @@ enum BoardProbe {
         return model
     }
 
+    static func tabNeedsYou(_ story: StoryContext) -> Bool {
+        guard let tab = try? tab(story) else { return false }
+        return StoryElement(StoryID.Tabs.tab(tab.id).part(.needsYou)) != nil
+    }
+
     static func chatTabs(_ story: StoryContext) -> [ChatTab] {
         story.app.workspace?.stripChats ?? []
     }
@@ -453,18 +458,29 @@ final class BoardAttachDetach: BoardStoryline {
     final class Chats { var all: Set<ObjectIdentifier> = [] }
 }
 
+struct FocusSmallestTile: Step {
+    var label: String { "Focus the smallest tile, its composer taking the keys" }
+
+    func run(_ story: StoryContext) async throws {
+        let model = try BoardProbe.model(story)
+        let frames = try BoardProbe.frames(story)
+        func area(_ rect: CGRect) -> CGFloat { rect.width * rect.height }
+        guard let tile = frames.tiles.min(by: { a, b in
+            area(a.value) != area(b.value) ? area(a.value) < area(b.value) : (a.value.minY, a.value.minX) < (b.value.minY, b.value.minX)
+        })?.key else { throw StoryFailure.modelMissing("a tile") }
+        model.focus(tile)
+        // In a window that isn't key, SwiftUI's focus can sit on a composer AppKit never made first responder.
+        try await WaitForFocus(.id(StoryID.Board.tile(tile))).run(story)
+    }
+}
+
 final class BoardDensity: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .gate] }
 
     override func steps() -> [any Step] {
         super.steps() + [
             MakeBoard(name: "Backend", take: 3),
-            Do("Focus the smallest tile") { story in
-                let model = try BoardProbe.model(story)
-                let frames = try BoardProbe.frames(story)
-                model.focus(frames.tiles.min { $0.value.height * $0.value.width < $1.value.height * $1.value.width }?.key)
-                story.window?.makeFirstResponder(nil)
-            },
+            FocusSmallestTile(),
             Key(KeyChord(.character("-"), [.control, .command])),
             Expect("the focused tile a step smaller", found: { story in
                 let model = try? BoardProbe.model(story)
@@ -523,6 +539,7 @@ final class BoardApprove: BoardStoryline {
             Expect("the card waiting, with its corner marks") { story in
                 guard let tile = story.stash(Picked.self, make: { Picked() }).tile, let chat = try BoardProbe.model(story).chats[tile] else { return false }
                 return !chat.pendingApprovals.isEmpty && StoryElement(StoryID.Board.tile(tile).part(.allow)) != nil
+                    && StoryElement(StoryID.Board.tile(tile).part(.needsYou)) != nil && BoardProbe.tabNeedsYou(story)
             },
             Snapshot("board-approval"),
             BoardPress("Allow on the card") { story in
@@ -532,6 +549,7 @@ final class BoardApprove: BoardStoryline {
             Expect("answered: the command ran, nothing waits") { story in
                 guard let tile = story.stash(Picked.self, make: { Picked() }).tile, let chat = try BoardProbe.model(story).chats[tile] else { return false }
                 return chat.pendingApprovals.isEmpty && !chat.isRunning
+                    && StoryElement(StoryID.Board.tile(tile).part(.needsYou)) == nil && !BoardProbe.tabNeedsYou(story)
             },
         ]
     }

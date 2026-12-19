@@ -35,6 +35,7 @@ extension Workspace {
         switch linkCloseWindow(force: false) {
         case .closed: return .success("Closed the \(name) window.")
         case .asks: return .failure(.init(ArsenalCloseHold.turnLine))
+        case .held(let line): return .failure(.init(line))
         case .unsaved: return .failure(.init("A file in it has unsaved edits: save or discard them first."))
         case .gone: return .failure(.init("That window isn't open in Kore any more."))
         case .refused: return .failure(.init("The window didn't close."))

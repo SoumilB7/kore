@@ -42,9 +42,11 @@ package enum AgentRules {
         return record
     }
 
-    static func write(_ record: Record, _ url: URL) throws {
+    static func write(_ record: Record, _ url: URL, settings: Set<String> = []) throws {
         var kept = record
-        while kept.rules.count > most, let old = kept.rules.firstIndex(where: { $0.revoked == true }) ?? kept.rules.indices.first {
+        while kept.rules.count > most {
+            let spent = kept.rules.firstIndex { $0.revoked == true && !settings.contains($0.rule) }
+            guard let old = spent ?? kept.rules.firstIndex(where: { $0.revoked != true }) else { break }
             kept.rules.remove(at: old)
         }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -55,6 +57,14 @@ package enum AgentRules {
     }
 
     package static func claude(folder: String) -> [Rule] { read(file(folder: folder)).rules }
+
+    static func settingsFile(_ folder: String) -> URL {
+        URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent(".claude/settings.local.json")
+    }
+
+    static func write(_ record: Record, folder: String) throws {
+        try write(record, file(folder: folder), settings: Set(KoreAlwaysRule.bashRules(in: settingsFile(folder).path)))
+    }
 
     package static func codex(chat: String, home: URL?) -> [Rule] {
         guard let home else { return [] }
@@ -77,9 +87,11 @@ package enum AgentRules {
             return
         }
         var record = read(file(folder: folder))
+        var rule = rule
+        if let before = record.rules.last(where: { $0.rule == rule.rule }) { rule.existed = before.existed }
         record.rules.removeAll { $0.rule == rule.rule }
         record.rules.append(rule)
-        try write(record, file(folder: folder))
+        try write(record, folder: folder)
         guard let home else { return }
         var index = read(state(home))
         let path = URL(fileURLWithPath: folder).standardizedFileURL.path
@@ -102,16 +114,19 @@ package enum AgentRules {
         var record = read(file(folder: folder))
         guard let index = record.rules.lastIndex(where: { $0.rule == rule }) else { return }
         record.rules[index].revoked = true
-        try write(record, file(folder: folder))
+        try write(record, folder: folder)
         if record.rules[index].existed != true { try dropSetting(rule, folder: folder) }
     }
 
     static func dropSetting(_ rule: String, folder: String) throws {
-        let file = URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent(".claude/settings.local.json")
-        guard let data = FileManager.default.contents(atPath: file.path), !data.isEmpty,
-            var settings = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-            var permissions = settings["permissions"] as? [String: Any], let allow = permissions["allow"] as? [Any]
-        else { return }
+        let file = settingsFile(folder)
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        guard let data = FileManager.default.contents(atPath: file.path) else { throw CocoaError(.fileReadNoPermission, userInfo: [NSFilePathErrorKey: file.path]) }
+        guard !data.isEmpty else { return }
+        guard var settings = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: file.path])
+        }
+        guard var permissions = settings["permissions"] as? [String: Any], let allow = permissions["allow"] as? [Any] else { return }
         let entry = "Bash(\(rule))"
         let kept = allow.filter { ($0 as? String) != entry }
         guard kept.count != allow.count else { return }
@@ -122,8 +137,7 @@ package enum AgentRules {
     }
 
     package static func settingHas(_ rule: String, folder: String) -> Bool {
-        let file = URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent(".claude/settings.local.json")
-        return KoreAlwaysRule.bashRules(in: file.path).contains(rule)
+        KoreAlwaysRule.bashRules(in: settingsFile(folder).path).contains(rule)
     }
 
     @discardableResult
@@ -140,16 +154,10 @@ package enum AgentRules {
             return changed
         }
         var any = false
-        if mark(&index.rules) {
-            try? write(index, state(home))
-            any = true
-        }
+        if mark(&index.rules), (try? write(index, state(home))) != nil { any = true }
         for folder in index.folders ?? [] {
             var record = read(file(folder: folder))
-            if mark(&record.rules) {
-                try? write(record, file(folder: folder))
-                any = true
-            }
+            if mark(&record.rules), (try? write(record, folder: folder)) != nil { any = true }
         }
         return any
     }

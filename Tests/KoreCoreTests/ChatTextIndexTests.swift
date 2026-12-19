@@ -106,6 +106,34 @@ import Testing
         #expect(index.search("whole", in: ["c"]).first?.count == 1)
     }
 
+    @Test func aChatOverTheMemoryBudgetIsStillSearched() async throws {
+        let first = try file([user("one needle here")])
+        let second = try file([user("two needle here")])
+        let index = ChatTextIndex(limit: 40)
+        await index.index([.init(id: "a", file: first, format: .claude), .init(id: "b", file: second, format: .claude)]) { _ in }
+        #expect(index.heldBytes <= 40)
+        #expect(Set(index.search("needle", in: ["a", "b"]).map(\.id)) == ["a", "b"])
+    }
+
+    @Test func caseIsIgnoredBeyondASCII() async throws {
+        let index = await indexed(try file([user("À l’ÉCOLE, ΣΟΦΙΑ")]))
+        #expect(index.search("école", in: ["c"]).first?.snippet == "À l’ÉCOLE, ΣΟΦΙΑ")
+        #expect(index.search("σοφια", in: ["c"]).count == 1)
+        #expect(index.search("à l", in: ["c"]).count == 1)
+    }
+
+    @Test func aFileRewrittenToTheSameSizeIsReadAgain() async throws {
+        let url = try file([user("alpha bravo")])
+        let index = await indexed(url)
+        #expect(index.search("bravo", in: ["c"]).count == 1)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.write(contentsOf: Data((user("delta zulus") + "\n").utf8))
+        try handle.close()
+        await index.index([.init(id: "c", file: url, format: .claude)]) { _ in }
+        #expect(index.search("bravo", in: ["c"]).isEmpty)
+        #expect(index.search("zulus", in: ["c"]).count == 1)
+    }
+
     @Test func aHugeLineThatIsntAMessageIsSkipped() async throws {
         let blob = #"{"type":"api-request-blob","body":""# + String(repeating: "x", count: 3 << 20) + #"zebra"}"#
         let url = try file([blob, user("after the blob")])

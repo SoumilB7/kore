@@ -11,7 +11,9 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
     let id = UUID()
     private(set) var title: String
     private(set) var ended = false
-    private(set) var failure: String?
+    private(set) var ending: String?
+    private(set) var unsent: String?
+    var failure: String? { ending ?? unsent }
     @ObservationIgnored let view: KoreBoxTerminalView
     @ObservationIgnored let pty: BoxPty
     @ObservationIgnored private var history: String?
@@ -56,9 +58,10 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
             self?.ended = true
         }
         pty.failed = { [weak self] why in
-            self?.failure = why
+            self?.ending = why
             self?.ended = true
         }
+        pty.unsent = { [weak self] line in self?.unsent = line }
     }
 
     var terminalView: TerminalView { view }

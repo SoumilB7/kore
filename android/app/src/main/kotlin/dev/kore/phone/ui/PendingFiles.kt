@@ -35,8 +35,11 @@ class PendingFiles(private val dir: File, private val scope: CoroutineScope) {
         data object NoAnswer : Outcome
     }
 
+    data class Unsent(val key: String, val text: String, val items: List<Item>)
+
     private val index = File(dir, INDEX)
     private val shotFile = File(dir, SHOT)
+    private val unsentFile = File(dir, UNSENT)
     private val itemsFlow = MutableStateFlow(load())
     val items: StateFlow<List<Item>> = itemsFlow.asStateFlow()
     private val refusedFlow = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 16)
@@ -95,6 +98,36 @@ class PendingFiles(private val dir: File, private val scope: CoroutineScope) {
         ids.filter { it !in shown }.forEach { file(it).delete() }
     }
 
+    @Synchronized fun sending(key: String, text: String, items: List<Item>) {
+        dir.mkdirs()
+        writeUnsent(unsent().filter { it.key != key } + Unsent(key, text, items))
+    }
+
+    @Synchronized fun settled(key: String) {
+        val all = unsent()
+        if (all.any { it.key == key }) writeUnsent(all.filter { it.key != key })
+    }
+
+    @Synchronized fun takeUnsent(except: Set<String>): List<Unsent> {
+        val (back, keep) = unsent().partition { it.key !in except }
+        if (back.isNotEmpty()) writeUnsent(keep)
+        return back.map { u -> u.copy(items = u.items.filter { file(it.id).exists() }) }
+    }
+
+    private fun unsent(): List<Unsent> = runCatching { Json.parseToJsonElement(unsentFile.readText()) as JsonArray }.getOrNull()?.mapNotNull { e ->
+        runCatching {
+            val o = e.jsonObject
+            Unsent(o["key"]!!.jsonPrimitive.content, o["text"]!!.jsonPrimitive.content, (o["items"] as JsonArray).mapNotNull(::itemOf))
+        }.getOrNull()
+    } ?: emptyList()
+
+    private fun writeUnsent(list: List<Unsent>) {
+        if (list.isEmpty()) { unsentFile.delete(); return }
+        write(unsentFile, JsonArray(list.map { u ->
+            JsonObject(mapOf("key" to JsonPrimitive(u.key), "text" to JsonPrimitive(u.text), "items" to JsonArray(u.items.map(::json))))
+        }).toString())
+    }
+
     var shot: File?
         @Synchronized get() = runCatching { shotFile.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let(::File)
         @Synchronized set(value) {
@@ -129,25 +162,25 @@ class PendingFiles(private val dir: File, private val scope: CoroutineScope) {
     private fun set(list: List<Item>) {
         itemsFlow.value = list
         dir.mkdirs()
-        write(index, JsonArray(list.map { i ->
-            JsonObject(mapOf("id" to JsonPrimitive(i.id), "name" to JsonPrimitive(i.name), "mime" to JsonPrimitive(i.mime),
-                "blobId" to (i.blobId?.let(::JsonPrimitive) ?: JsonNull), "sha" to (i.sha?.let(::JsonPrimitive) ?: JsonNull),
-                "size" to JsonPrimitive(i.size), "remote" to JsonPrimitive(i.remote)))
-        }).toString())
+        write(index, JsonArray(list.map(::json)).toString())
     }
+
+    private fun json(i: Item) = JsonObject(mapOf("id" to JsonPrimitive(i.id), "name" to JsonPrimitive(i.name), "mime" to JsonPrimitive(i.mime),
+        "blobId" to (i.blobId?.let(::JsonPrimitive) ?: JsonNull), "sha" to (i.sha?.let(::JsonPrimitive) ?: JsonNull),
+        "size" to JsonPrimitive(i.size), "remote" to JsonPrimitive(i.remote)))
+
+    private fun itemOf(e: kotlinx.serialization.json.JsonElement): Item? = runCatching {
+        val o = e.jsonObject
+        Item(o["id"]!!.jsonPrimitive.content, o["name"]!!.jsonPrimitive.content, o["mime"]!!.jsonPrimitive.content,
+            o["blobId"]?.jsonPrimitive?.contentOrNull, o["sha"]?.jsonPrimitive?.contentOrNull,
+            o["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0, o["remote"]?.jsonPrimitive?.contentOrNull == "true")
+    }.getOrNull()
 
     private fun load(): List<Item> {
         val list = runCatching {
             Json.parseToJsonElement(index.readText()) as JsonArray
-        }.getOrNull()?.mapNotNull { e ->
-            runCatching {
-                val o = e.jsonObject
-                Item(o["id"]!!.jsonPrimitive.content, o["name"]!!.jsonPrimitive.content, o["mime"]!!.jsonPrimitive.content,
-                    o["blobId"]?.jsonPrimitive?.contentOrNull, o["sha"]?.jsonPrimitive?.contentOrNull,
-                    o["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0, o["remote"]?.jsonPrimitive?.contentOrNull == "true")
-            }.getOrNull()
-        }?.filter { file(it.id).exists() } ?: emptyList()
-        val keep = list.map { it.id }.toSet() + INDEX + SHOT
+        }.getOrNull()?.mapNotNull(::itemOf)?.filter { file(it.id).exists() } ?: emptyList()
+        val keep = list.map { it.id }.toSet() + unsent().flatMap { u -> u.items.map { it.id } } + INDEX + SHOT + UNSENT
         dir.listFiles()?.forEach { if (it.name !in keep) it.delete() }
         return list
     }
@@ -164,6 +197,7 @@ class PendingFiles(private val dir: File, private val scope: CoroutineScope) {
         const val UNREAD = "couldn't be read"
         private const val INDEX = "index.json"
         private const val SHOT = "shot"
+        private const val UNSENT = "unsent.json"
         private val all = HashMap<String, PendingFiles>()
 
         @Synchronized fun of(cacheDir: File, chatId: String, scope: CoroutineScope): PendingFiles =

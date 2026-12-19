@@ -14,7 +14,7 @@ import UniformTypeIdentifiers
 @testable import LinkProtocol
 @testable import src
 
-@Suite("kore-host, a draft's pictures", .serialized)
+@Suite("kore-host, a draft's pictures", .serialized, .timeLimit(.minutes(2)))
 @MainActor
 struct DraftPicturesBoxTests {
     static func picture(_ seed: UInt64, width: Int = 600, height: Int = 450) -> Data {
@@ -49,15 +49,11 @@ struct DraftPicturesBoxTests {
     }
 
     func result(_ client: StreamClient, _ id: String) async throws -> LinkMessage.Result {
-        var found: LinkMessage.Result?
-        try await until {
-            found = client.frames.lazy.compactMap { data -> LinkMessage.Result? in
-                guard case .result(let r)? = try? LinkMessage.decode(data), r.id == id else { return nil }
-                return r
-            }.first
-            return found != nil
+        let data = await client.frame { data in
+            if case .result(let r)? = try? LinkMessage.decode(data) { r.id == id } else { false }
         }
-        return found!
+        guard case .result(let r)? = try? LinkMessage.decode(data) else { throw Waited.timeout }
+        return r
     }
 
     func upload(_ client: StreamClient, _ id: String, _ data: Data) async throws -> (blob: String?, bytes: Int) {
@@ -93,19 +89,15 @@ struct DraftPicturesBoxTests {
         while true {
             let ask = "\(id).\(piece)"
             client.socket.send(.blobGet(id: ask, chatId: hc.id, ref: ref, variant: variant, offset: data.count))
-            var got: Data?
-            try await until {
-                got = client.frames.first { frame in
-                    switch try? LinkMessage.decode(frame) {
-                    case .blobChunk(let to, _, _, _, _)?: to == ask
-                    case .result(let r)?: r.id == ask
-                    default: false
-                    }
+            let got = await client.frame { frame in
+                switch try? LinkMessage.decode(frame) {
+                case .blobChunk(let to, _, _, _, _)?: to == ask
+                case .result(let r)?: r.id == ask
+                default: false
                 }
-                return got != nil
             }
-            wire += got!.count
-            guard case .blobChunk(_, _, _, let total, let base64)? = try? LinkMessage.decode(got!), let bytes = Data(base64Encoded: base64) else { return (nil, wire) }
+            wire += got.count
+            guard case .blobChunk(_, _, _, let total, let base64)? = try? LinkMessage.decode(got), let bytes = Data(base64Encoded: base64) else { return (nil, wire) }
             data.append(bytes)
             piece += 1
             if data.count >= total || bytes.isEmpty { return (data, wire) }
@@ -142,6 +134,27 @@ struct DraftPicturesBoxTests {
         #expect(refused == nil)
         print("D5 box: picture \(photo.count) B up once in \(up.bytes) B; said \(saidBytes) B, by name \(againBytes) B, removal \(removedBytes) B; thumbnail \(thumbWire) B")
         #expect(againBytes < 1_000 && removedBytes < 500)
+    }
+
+    @Test func aClosedChatsPictureOnlyDraftKeepsItsBytes() async throws {
+        let (rig, grant, a) = try rig()
+        defer { rig.finish() }
+        let client = try await StreamClient(rig, grant: grant)
+        let photo = Self.picture(3)
+        let up = try await upload(client, "u1", photo)
+        let (said, _) = try await setDraft(client, "d1", a, [Self.named(photo, "photo.png", blob: up.blob)])
+        #expect(said.ok, "\(said)")
+        let file = Self.named(photo, "photo.png")
+        #expect(HostDaemon.closeHold(a).attachments)
+        rig.host.close(a)
+        let b = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
+        let other = Self.picture(4)
+        let up2 = try await upload(client, "u2", other)
+        let (again, _) = try await setDraft(client, "d2", b, [Self.named(other, "other.png", blob: up2.blob)])
+        #expect(again.ok)
+        #expect(FileManager.default.contents(atPath: rig.host.draftURL(file.sha256).path) == photo)
+        let back = try #require(rig.host.reopen(a.id))
+        #expect(rig.host.draftUpload(DraftFile.ref(file.sha256), back) != nil)
     }
 
     @Test func aPictureTheBoxDoesntHoldIsRefusedAndNothingChanges() async throws {

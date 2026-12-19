@@ -23,6 +23,7 @@ package final class Updater {
 
     package func windowOpened() {
         guard !checking, Bundle.main.bundleURL.pathExtension == "app", !KoreFolders.isDev, StorylineSeams.backend == nil else { return }
+        if case .current = state, let failed = Self.takeFailure(in: KoreFolders.support) { state = failed }
         checking = true
         Task {
             defer { checking = false }
@@ -39,8 +40,24 @@ package final class Updater {
               let latest = Self.tag(data)
         else { return }
         BoxUpdates.shared.latest = latest
-        if case .installing = state { return }
-        state = Self.newer(latest, than: version) ? .available(latest) : .current
+        if let next = Self.state(after: state, latest: latest, version: version) { state = next }
+    }
+
+    nonisolated static func state(after state: State, latest: String, version: String) -> State? {
+        switch state {
+        case .installing: nil
+        case .failed(let tried, _) where tried == latest: nil
+        default: newer(latest, than: version) ? .available(latest) : .current
+        }
+    }
+
+    nonisolated static func takeFailure(in folder: URL) -> State? {
+        let file = folder.appendingPathComponent("update-failed")
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        try? FileManager.default.removeItem(at: file)
+        let parts = text.trimmingCharacters(in: .newlines).split(separator: "\t", maxSplits: 1).map(String.init)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        return .failed(parts[0], parts[1])
     }
 
     nonisolated static func tag(_ data: Data) -> String? {

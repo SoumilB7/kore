@@ -21,7 +21,8 @@ extension Chat {
         arsenalRecordRead = key
         let mine = arsenalRecordKept
         arsenalRecordKept = mine.merged(over: ArsenalRecords.read(key) ?? ArsenalRecord())
-        if !mine.isEmpty { ArsenalRecords.write(arsenalRecordKept, key: key) }
+        let back = takeUnsent()
+        if !mine.isEmpty || back { ArsenalRecords.write(arsenalRecordKept, key: key) }
         if let old, !mine.queue.isEmpty, var left = ArsenalRecords.read(old), !left.queue.isEmpty {
             left.queue = []
             ArsenalRecords.write(left, key: old)
@@ -36,7 +37,7 @@ extension Chat {
 
     package var asSender: MessageSender {
         MessageSender(
-            kind: .chat, key: arsenalSenderKey, name: Self.senderName(title), short: shortID,
+            kind: .chat, key: arsenalSenderKey, name: Self.senderName(title), short: arsenalShort,
             device: Self.boxAlias(self))
     }
 
@@ -137,6 +138,32 @@ extension Chat {
                 log.changed(at: i)
             }
         }
+    }
+
+    var continuesFor: MessageSender? {
+        guard let last = transcriptView.log.entries.last(where: { $0.kind == .user && !$0.local }), let sender = last.sender, sender.kind == .chat
+        else { return nil }
+        return sender
+    }
+
+    package func sendContinuing(_ text: String) -> Bool {
+        guard let sender = continuesFor else { return sendFromLink(text, done: nil) }
+        let keptKey = arsenalRecordKept.reportTo
+        let id = UUID().uuidString.lowercased()
+        bindSender(sender, to: id, text: text, startsTurn: true)
+        guard sendFromLink(text, giveBack: false, id: id) else {
+            changeArsenalRecord { record in
+                record.messages.removeAll { $0.ids.contains(id) }
+                return true
+            }
+            return false
+        }
+        if let keptKey, keptKey == sender.key {
+            arsenalReportTo = senderChat(keptKey)?.id
+            arsenalCardsReported = []
+            keepReportTo(keptKey)
+        }
+        return true
     }
 
     func keepReportTo(_ key: String?) {

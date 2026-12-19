@@ -392,6 +392,7 @@ package enum BoxBinary {
         package var platform: String
         package var mayInstallKit: Bool
         package var step: @Sendable (String) async -> Void
+        var mayBuild = true
 
         package init(platform: String, mayInstallKit: Bool = false, step: @escaping @Sendable (String) async -> Void = { _ in }) {
             self.platform = platform
@@ -442,6 +443,8 @@ package enum BoxBinary {
         let file: URL
         if let found {
             file = found
+        } else if !request.mayBuild {
+            throw BoxBinary.NotBuilt(platform: platform)
         } else {
             file = URL(fileURLWithPath: try await BoxBuilds.shared.once("build-" + platform) {
                 try await build.build(platform, mayInstallKit: request.mayInstallKit, step: request.step).path
@@ -452,6 +455,11 @@ package enum BoxBinary {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString.prefix(8))")
         try data.write(to: temp)
         return (temp, true)
+    }
+
+    struct NotBuilt: Error, CustomStringConvertible {
+        var platform: String
+        var description: String { "no kore-host build for \(platform) on this Mac" }
     }
 
     package static func unxz(_ data: Data) throws -> Data {

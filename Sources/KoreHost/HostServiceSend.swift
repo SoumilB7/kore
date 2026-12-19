@@ -88,6 +88,7 @@ extension HostDaemon {
         guard grant.reaches([target.id]) else {
             return said(Self.failed(.denied, "This service sends only to \(grant.toLine)."), chat: target.id)
         }
+        if let held = Self.held(target) { return said(Self.failed(.refused, held.message), chat: target.id) }
         if target.record.closed == true {
             if let free = boxArsenal.serviceLimits.open(name, at: at) {
                 return said(Self.failed(.limit, "\(ServiceLimits.opensPerMinute) chats opened a minute at most a service: " + ArsenalRules.freesUp(free, now: at)), chat: target.id)
@@ -284,7 +285,7 @@ extension HostDaemon {
         guard let pending = boxArsenal.serviceAsks.removeValue(forKey: id) else { return }
         pending.timer.cancel()
         if let result { pending.socket.send(BoxTools.encode(result)) }
-        let over = BoxTools.encode(ServiceWire.Answer(id: id, by: nil, signature: nil))
+        let over = BoxTools.encode(ServiceWire.Answer(id: id, by: nil, signature: nil, ok: result?.ok ?? false, line: result?.text))
         for client in provenClients where pending.asked.contains(ObjectIdentifier(client)) { client.sendRaw(over) }
     }
 

@@ -31,6 +31,7 @@ final class MacArsenal: ArsenalHost {
     func noFreer(_ chat: Chat, _ client: Call) -> Bool { callerChat(client).map { chat.noFreer(than: $0) } ?? false }
     func freerLine(_ chat: Chat, _ client: Call) -> String { callerChat(client).map { chat.freerLine(than: $0) } ?? Chat.freerLine(always: false) }
     func held(_ chat: Chat) -> String? { nil }
+    func opened(_ chat: Chat, _ client: Call) -> Bool { callerChat(client).map { chat.isHelper(of: Workspace.openerKey($0)) } ?? false }
 
     func listed(_ client: Call, window scope: String?) -> Result<AgentChats, ArsenalFailure> {
         let windows = AgentReads.windows(own: client.chat, scope: scope)
@@ -48,10 +49,8 @@ final class MacArsenal: ArsenalHost {
         chat.arsenalRename(value, taken: AgentReads.chatsByID().values.filter { $0 !== chat }.map(\.title))
     }
     func changed(_ chat: Chat, _ live: Chat, _ command: AgentCommand) {}
-    func stop(_ chat: Chat) -> Bool {
-        let running = chat.isBusy
-        chat.stop()
-        return running
+    func stop(_ chat: Chat) -> (running: Bool, kept: Bool) {
+        (chat.stop(peer: true), chat.hasWork || chat.heldCount > 0 || chat.queuedCount > 0 || chat.transcriptView.pendingSendSince != nil)
     }
     func answered(_ chat: Chat) {}
 }

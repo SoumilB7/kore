@@ -106,8 +106,8 @@ enum Size {
     @MainActor static var logoRow: CGFloat { Zoom.pt(13) }
     static let logoPicker: CGFloat = 16
     @MainActor static var spinner: CGFloat { Zoom.pt(14) }
-    static let backgroundPromptPoint: CGFloat = 6
-    static let backgroundPromptRing: CGFloat = 1.5
+    static let needsYouPoint: CGFloat = 6
+    static let needsYouRing: CGFloat = 1.5
     @MainActor static var importLine: CGFloat { Zoom.pt(22) }
     @MainActor static var importRow: CGFloat { Zoom.pt(26) }
     static let importRowsShown = 7

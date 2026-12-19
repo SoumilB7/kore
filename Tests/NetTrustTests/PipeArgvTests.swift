@@ -71,6 +71,32 @@ struct PipeArgvTests {
         #expect(!timed.command().contains("--timeout=60") && timed.command().contains("--timeout=30"))
     }
 
+    @Test(arguments: [true, false])
+    func takesTheMacsOwnServerArgvUnderAPace(_ push: Bool) throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kore-argv-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("src"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data("x\n".utf8).write(to: dir.appendingPathComponent("src/a"))
+        let said = dir.appendingPathComponent("argv.txt"), shell = dir.appendingPathComponent("rsh")
+        try Data("#!/bin/sh\nshift\nprintf '%s\\n' \"$@\" > '\(said.path)'\nexit 1\n".utf8).write(to: shell)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        let local = dir.appendingPathComponent("src").path + "/", remote = "box:/home/u/dst/"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/rsync")
+        process.arguments = ["-a", "-z", "--timeout=60", "--ignore-times", "--stats", "--bwlimit=300", "-e", shell.path] + (push ? [local, remote] : [remote, local])
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        let words = try String(contentsOf: said, encoding: .utf8).split(separator: "\n").map(String.init)
+        #expect(words.contains("--bwlimit=300"), "openrsync hands the pace to the box: \(words)")
+        let argv = try PipeArgv.parse(words)
+        #expect(argv.sender == !push && argv.options.contains("--bwlimit=300"))
+        for bad in ["--bwlimit=0", "--bwlimit=5k", "--bwlimit=-1", "--bwlimit"] {
+            #expect(throws: PipeArgv.Refusal.badValue("--bwlimit")) { try PipeArgv.parse(["rsync", "--server", bad, ".", "/home/u/x"]) }
+        }
+    }
+
     @Test func piecesRoundTrip() {
         for piece in [PipeWire.Piece.data(Data([1, 2, 3])), .data(Data()), .eof, .exit(0), .exit(23), .exit(-1)] {
             #expect(PipeWire.decode(PipeWire.encode(piece)) == piece)

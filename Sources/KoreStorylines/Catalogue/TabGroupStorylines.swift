@@ -307,3 +307,96 @@ final class TabGroupWindowReopen: TabGroupStoryline {
         ]
     }
 }
+
+final class TabGroupFoldKeepsStrip: ChatStoryline {
+    override class var tags: Set<Tag> { [.chat, .gate] }
+
+    override func steps() -> [any Step] {
+        super.steps() + [
+            OpenTabs(29),
+            TabGroupProbe.make(4, onto: 3),
+            WaitIdle(),
+            ScrollStrip(toChip: true),
+            WaitIdle(),
+            Expect("the chip in view mid-strip, the open tab out of it") { story in
+                let workspace = try TabGroupProbe.workspace(story)
+                story.stash(Kept.self) { Kept() }.x = try Self.chipX(story)
+                return try Self.chipX(story) != nil && (Self.offset() ?? 0) > 0.5 && !Self.inStrip(StoryID.Tabs.tab(workspace.activeTab.id))
+            },
+            PressChip(),
+            Expect("folded, its chip where it was") { story in try TabGroupProbe.group(story).folded && Self.members(story) == [false] && Self.chipStayed(story) },
+            Snapshot("group-folded-in-place"),
+            PressChip(),
+            Expect("open again, its chip where it was") { story in try !TabGroupProbe.group(story).folded && Self.members(story) == [true] && Self.chipStayed(story) },
+            ScrollStrip(toChip: false),
+            WaitIdle(),
+            Expect("the strip at its start, the chip in view") { story in try Self.atStart() && Self.chipX(story) != nil },
+            PressChip(),
+            Expect("folded, the strip still at its start") { story in try TabGroupProbe.group(story).folded && Self.members(story) == [false] && Self.atStart() },
+            PressChip(),
+            Expect("open again, the strip still at its start") { story in
+                try !TabGroupProbe.group(story).folded && Self.members(story) == [true] && Self.atStart()
+            },
+        ]
+    }
+
+    final class Kept {
+        var x: CGFloat?
+    }
+
+    struct ScrollStrip: Step {
+        let toChip: Bool
+        var label: String { toChip ? "Scroll the strip so the group's chip sits mid-strip, as a reader does" : "Scroll the strip back to its start, as a reader does" }
+
+        func run(_ story: StoryContext) async throws {
+            let scroll = try await story.wait("the tab strip's scroll view") { TabGroupFoldKeepsStrip.scrollView() }
+            let clip = scroll.contentView
+            var x: CGFloat = 0
+            if toChip {
+                let id = StoryID.TabGroups.chip(try TabGroupProbe.group(story).id)
+                let chip = try await story.wait("the group's chip") { StoryRegistry.entry(id.raw)?.frame }
+                x = max(0, chip.minX - scroll.convert(scroll.bounds, to: nil).minX + clip.bounds.minX - clip.bounds.width / 2)
+            }
+            clip.scroll(to: NSPoint(x: x, y: clip.bounds.minY))
+            scroll.reflectScrolledClipView(clip)
+        }
+    }
+
+    @MainActor static func scrollView() -> NSScrollView? {
+        guard let strip = StoryRegistry.entry(StoryID.Tabs.strip.raw), let frame = strip.frame, let root = strip.window?.contentView?.superview ?? strip.window?.contentView else { return nil }
+        var views = [root]
+        while let view = views.popLast() {
+            if let scroll = view as? NSScrollView {
+                let at = scroll.convert(scroll.bounds, to: nil)
+                if abs(at.minX - frame.minX) < 2, abs(at.maxX - frame.maxX) < 2, abs(at.midY - frame.midY) < 2 { return scroll }
+            }
+            views += view.subviews
+        }
+        return nil
+    }
+
+    @MainActor static func offset() -> CGFloat? { scrollView()?.contentView.bounds.minX }
+
+    @MainActor static func atStart() -> Bool { offset().map { $0 < 0.5 } == true }
+
+    @MainActor static func members(_ story: StoryContext) throws -> Set<Bool> {
+        let tabs = try TabGroupProbe.workspace(story).tabs
+        return Set(try TabGroupProbe.members(story).map { TabGroupProbe.shown(StoryID.Tabs.tab(tabs[$0].id)) })
+    }
+
+    @MainActor static func inStrip(_ id: StoryID) -> Bool {
+        guard let strip = StoryRegistry.entry(StoryID.Tabs.strip.raw)?.frame, let frame = StoryRegistry.entry(id.raw)?.frame else { return false }
+        return frame.maxX > strip.minX && frame.minX < strip.maxX
+    }
+
+    @MainActor static func chipX(_ story: StoryContext) throws -> CGFloat? {
+        let id = StoryID.TabGroups.chip(try TabGroupProbe.group(story).id)
+        guard inStrip(id) else { return nil }
+        return StoryRegistry.entry(id.raw)?.frame?.minX
+    }
+
+    @MainActor static func chipStayed(_ story: StoryContext) throws -> Bool {
+        guard let was = story.stash(Kept.self) { Kept() }.x, let now = try chipX(story) else { return false }
+        return abs(now - was) < 1
+    }
+}

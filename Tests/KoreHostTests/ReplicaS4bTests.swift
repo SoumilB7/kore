@@ -151,7 +151,11 @@ struct ReplicaS4bTests {
         #expect(rig.host.isClosed(rig.folder.path) && rig.host.layoutStore.unfinished() == nil)
         let write = HostChat.write
         defer { HostChat.write = write }
-        HostChat.write = { _, url in if url.lastPathComponent == "close-batch.json" { throw CocoaError(.fileWriteNoPermission) } }
+        let mine = rig.root.lastPathComponent
+        HostChat.write = { data, url in
+            if url.lastPathComponent == "close-batch.json", url.path.contains(mine) { throw CocoaError(.fileWriteNoPermission) }
+            try write(data, url)
+        }
         #expect(!rig.host.layoutStore.begin(CloseBatch(folder: rig.folder.path, chatIds: [], at: 1)))
     }
 }

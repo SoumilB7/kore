@@ -162,7 +162,8 @@ export KORE_SIGN_IDENTITY="${KORE_SIGN_IDENTITY:-}"
 ( cd "$DIR" && KORE_RELEASES="$RELEASES" ./scripts/build-app.sh --install ) 2>&1 | tee "$DIR/install.log"
 status=${PIPESTATUS[0]}
 set -eo pipefail
-(( status == 0 )) || fail "Kore didn't install (see $DIR/install.log). Nothing was changed if it's still running."
+said="$(sed -n 's/^✗ //p' "$DIR/install.log" | tail -n 1)"
+(( status == 0 )) || fail "${said:-Kore didn't install (see $DIR/install.log). Nothing was changed if it's still running.}"
 
 # Started without this script's KORE_ settings: `open` passes them on, and a KORE_ variable
 # makes a dev run, which saves no window's tabs.

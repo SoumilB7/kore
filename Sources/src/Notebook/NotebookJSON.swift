@@ -55,8 +55,8 @@ package enum NotebookJSON: Hashable, Sendable {
 
 extension NotebookJSON {
     struct ParseError: Error, CustomStringConvertible {
-        package let offset: Int
-        package let reason: String
+        let offset: Int
+        let reason: String
         package var description: String { "not JSON at byte \(offset): \(reason)" }
     }
 
@@ -186,7 +186,7 @@ extension NotebookJSON {
 }
 
 extension NotebookJSON {
-    func pythonJSON() -> String {
+    package func pythonJSON() -> String {
         var out = ""
         write(into: &out, level: 0)
         return out

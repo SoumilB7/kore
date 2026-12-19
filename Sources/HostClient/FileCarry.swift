@@ -101,6 +101,30 @@ package struct CarryCount: Equatable, Sendable, Codable {
     }
 }
 
+struct CarryStamp: Equatable, Sendable, Codable {
+    var count: CarryCount
+    var newest: Int64?
+    var inode: UInt64?
+
+    static func mac(_ path: String) -> CarryStamp? {
+        guard let count = CarryCount.mac(path) else { return nil }
+        var root = stat()
+        guard lstat(path, &root) == 0 else { return nil }
+        func ns(_ info: stat) -> Int64 { Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec) }
+        var newest = ns(root)
+        var queue = root.st_mode & S_IFMT == S_IFDIR ? [path] : []
+        while let folder = queue.popLast() {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] {
+                var child = stat()
+                guard lstat(folder + "/" + name, &child) == 0 else { continue }
+                newest = max(newest, ns(child))
+                if child.st_mode & S_IFMT == S_IFDIR { queue.append(folder + "/" + name) }
+            }
+        }
+        return CarryStamp(count: count, newest: newest, inode: UInt64(root.st_ino))
+    }
+}
+
 @MainActor
 package struct CarryBox {
     package let alias: String
@@ -245,6 +269,8 @@ package final class FileCarry {
         boxCopy?.cancel()
     }
 
+    var macTrash: @Sendable (String) throws -> Void = { try FileManager.default.trashItem(at: URL(fileURLWithPath: $0), resultingItemURL: nil) }
+
     package func route(_ item: CarryItem) -> CarryRoute { CarryRoute.pick(from: item.source, into: folder, move: move) }
 
     private enum Stop: Error {
@@ -305,7 +331,7 @@ package final class FileCarry {
             if let halt = halted() { return await end(outcome, halt) }
             let item = items[index]
             let count = counts[index]
-            let result = route(item).renames ? await rename(item) : await copy(index, count: count)
+            let result = route(item).renames ? await rename(index) : await copy(index, count: count)
             switch result {
             case .success(let landed):
                 outcome.landed.append(landed)
@@ -452,19 +478,63 @@ package final class FileCarry {
         }
     }
 
-    private func rename(_ item: CarryItem) async -> Result<FilePlace, Stop> {
+    private func rename(_ index: Int) async -> Result<FilePlace, Stop> {
+        let item = items[index]
         let target = folder.child(item.name)
+        if let aside = journal.items[index].aside, await exists(aside), !(await exists(item.source)) {
+            steps.append("put back \(item.name)")
+            if case .failure(let why) = await rename(aside, to: item.source) { return .failure(stop(why.text)) }
+        }
+        setAside(index, nil)
         if item.source == target { return .success(target) }
         steps.append("rename \(item.name)")
         guard item.replace else { return await rename(item.source, to: target).mapError { stop($0.text) } }
         let aside = folder.child(Self.hidden(item.name))
-        if case .failure(let why) = await rename(item.source, to: aside) { return .failure(stop(why.text)) }
+        setAside(index, aside)
+        if case .failure(let why) = await rename(item.source, to: aside) {
+            setAside(index, nil)
+            return .failure(stop(why.text))
+        }
         if case .failure(let why) = await trash(target) {
-            _ = await rename(aside, to: item.source)
+            if case .success = await rename(aside, to: item.source) { setAside(index, nil) }
             return .failure(stop(why.text))
         }
         steps.append("trash \(target.name)")
-        return await rename(aside, to: target).mapError { stop($0.text) }
+        switch await rename(aside, to: target) {
+        case .success(let placed):
+            setAside(index, nil)
+            return .success(placed)
+        case .failure(let why):
+            if case .success = await rename(aside, to: item.source) { setAside(index, nil) }
+            return .failure(stop(why.text))
+        }
+    }
+
+    private func setAside(_ index: Int, _ aside: FilePlace?) {
+        guard journal.items[index].aside != aside else { return }
+        journal.items[index].aside = aside
+        save()
+    }
+
+    private func stamp(_ place: FilePlace) async -> CarryStamp? {
+        switch place {
+        case .mac(let path):
+            return await Task.detached(priority: .userInitiated) { CarryStamp.mac(path) }.value
+        case .box(let alias, let path):
+            guard let box = boxes[alias], case .success(let count) = await box.files.count(path) else { return nil }
+            var stamp = CarryStamp(count: count)
+            if !count.dir, case .success(let read) = await box.files.read(path, max: 1) { stamp.newest = read.stamp?.mtime }
+            return stamp
+        }
+    }
+
+    private func unchanged(_ index: Int) async -> Bool {
+        guard let kept = journal.items[index].stamp else { return true }
+        return await stamp(items[index].source) == kept
+    }
+
+    private func keptBoth(_ item: CarryItem) -> Stop {
+        .failed("\(item.name) changed after it was copied, so both are kept: the copy in \(folder.name) and the newer original.")
     }
 
     private func rename(_ from: FilePlace, to: FilePlace) async -> Result<FilePlace, CarryWhy> {
@@ -494,17 +564,24 @@ package final class FileCarry {
         if index == journal.done, journal.placed {
             steps.append("verify \(item.name)")
             switch await self.count(target) {
-            case .success(let there) where there == count: return await trashSource(item, target)
+            case .success(let there) where there == count:
+                if move, !(await unchanged(index)) { return .failure(keptBoth(item)) }
+                return await trashSource(item, target)
             case .success: return .failure(.failed("\(item.name) on \(folder.device) doesn't match its original any more, so the original stayed."))
             case .failure(let why): return .failure(stop(why.text))
             }
         }
         var whole = false
+        let fresh = await stamp(item.source)
         if resuming, case .success(let there) = await self.count(staged) {
-            whole = there == count
+            whole = there == count && (journal.items[index].stamp == nil || journal.items[index].stamp == fresh)
             steps.append("resume \(item.name)")
         } else {
             steps.append("copy \(item.name)")
+        }
+        if !whole || journal.items[index].stamp == nil {
+            journal.items[index].stamp = fresh
+            save()
         }
         var pass = 0
         while true {
@@ -541,6 +618,7 @@ package final class FileCarry {
         journal.placed = true
         save()
         try? FileManager.default.removeItem(at: macStaging.appendingPathComponent(journal.items[index].token))
+        if move, !(await unchanged(index)) { return .failure(keptBoth(item)) }
         return await trashSource(item, target)
     }
 
@@ -774,9 +852,10 @@ package final class FileCarry {
     private func trash(_ place: FilePlace) async -> Result<Void, CarryWhy> {
         switch place {
         case .mac(let path):
+            let macTrash = macTrash
             let why = await Task.detached(priority: .userInitiated) { () -> String? in
                 do {
-                    try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+                    try macTrash(path)
                     return nil
                 } catch { return error.localizedDescription }
             }.value

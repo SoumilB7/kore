@@ -82,6 +82,22 @@ struct DevicesPictureTests {
         #expect(DevicesWords.tailnetSetting(expired) == OwnCue("signed out · key expired", .signIn))
     }
 
+    @Test func aLinkOnItsFallbackNodeIsConnectedAndNamesThatNode() {
+        let status = Self.status(peers: [
+            Self.peer("nodekey:box", name: "mybox", online: false), Self.peer("nodekey:kore", name: "mybox-kore", relay: true),
+        ])
+        var box = Self.box()
+        box.entry?.nodeKeys = ["nodekey:kore"]
+        #expect(Self.picture(status: status, boxes: [box]).devices[0].status == .offline)
+        box.linkNode = "nodekey:kore"
+        let row = Self.picture(status: status, boxes: [box]).devices[0]
+        #expect(row.status == .connected && row.route == .relayed)
+        #expect(row.node == "mybox-kore · 100.64.0.9")
+        box.online = false
+        box.route = nil
+        #expect(Self.picture(status: status, boxes: [box]).devices[0].node == "mybox-kore · 100.64.0.9")
+    }
+
     @Test func koresTailnetOnTheFirstPage() {
         let status = Self.status(peers: [Self.peer("nodekey:box", name: "mybox")])
         func mac(_ state: NetState, _ status: TailnetStatus?, own: NetNodeWire.Own?, ownSignIn: String? = nil, signingIn: Bool = false) -> DevicesPicture {
@@ -422,6 +438,8 @@ struct DevicesStateTests {
         directory.rename(id, to: "  GPU box ")
         #expect(directory.name(forKey: id) == "GPU box" && directory.name(forKey: "mybox") == "GPU box")
         #expect(NodeDirectory(defaults: defaults).name(forKey: id) == "GPU box")
+        directory.rename(id, to: "mybox")
+        #expect(NodeDirectory(defaults: defaults).name(forKey: id) == "mybox")
         directory.rename("mybox", to: "")
         #expect(directory.name(forKey: id) == "box-1")
         directory.forget(id)

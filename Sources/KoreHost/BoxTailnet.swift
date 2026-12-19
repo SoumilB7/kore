@@ -151,6 +151,12 @@ package struct BoxTailnet: Sendable {
 
     static let changedHelper = "kore-tailnet changed since kore-host put it there: run `kore-host update --force`"
 
+    static func pinBeside(executable: String, to file: URL) {
+        guard let helper = helper(executable: URL(fileURLWithPath: executable), environment: [:]), let have = try? ReleaseManifest.sha256(helper) else { return }
+        guard (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) != have, (try? pin(have, to: file)) != nil else { return }
+        HostJournal.note("korenet helper pinned", ["sha256": String(have.prefix(16)), "by": "install-service"])
+    }
+
     package static func pin(_ sha256: String, to pin: URL) throws {
         try HostPaths.privateFolder(pin.deletingLastPathComponent())
         try HostPaths.privateFile(Data((sha256 + "\n").utf8), to: pin)

@@ -123,9 +123,8 @@ package final class MacNetDevices: PhoneDevices {
             : .phone(name: device.name, node: node, address: address, login: device.login, firstSeen: device.firstSeen, key: device.identityKey)
         let probe = Self.probe(device, kind: pending.kind)
         let peers = KoreNetSwitch.shared?.status?.peers
-        if let probe, let peers {
-            info.replaces = mac.replacing(probe, peers: peers).first.map { MacNet.replacesLine($0, peers: peers, now: Date()) }
-        }
+        let named = probe.flatMap { probe in peers.flatMap { mac.replacing(probe, peers: $0).first } }
+        if let named, let peers { info.replaces = MacNet.replacesLine(named, peers: peers, now: Date()) }
         mac.asks.ask(info) { [weak self] answer in
             guard answer == .allow else {
                 if answer != .gone { NetAudit.line("deny", ["node": device.nodeKey, "at": pending.box]) }
@@ -135,7 +134,7 @@ package final class MacNetDevices: PhoneDevices {
                 self?.allow(device)
                 return
             }
-            mac.peers { [weak self] peers in self?.allow(device, retire: mac.replacing(probe, peers: peers).map(\.id)) }
+            mac.peers { [weak self] peers in self?.allow(device, retire: mac.replacing(probe, peers: peers).map(\.id).filter { $0 == named?.id }) }
         }
     }
 

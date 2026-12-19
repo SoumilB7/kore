@@ -48,7 +48,7 @@ extension HostDaemon {
     }
 
     func sweepDrafts() {
-        let held = Set(chats.flatMap { $0.record.draftFiles ?? [] }.map(\.sha256))
+        let held = Set((chats + closedChats).flatMap { $0.record.draftFiles ?? [] }.map(\.sha256))
         let kept = (try? FileManager.default.contentsOfDirectory(atPath: draftsFolder.path)) ?? []
         for name in kept where !held.contains(name) {
             try? FileManager.default.removeItem(at: draftURL(name))

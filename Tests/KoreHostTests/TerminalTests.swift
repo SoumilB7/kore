@@ -121,6 +121,28 @@ struct TerminalTests {
         try await until { rig.rig.host.terminals.count == 0 && rig.rig.host.terminals.reaping == 0 }
     }
 
+    @Test func anUpdateWaitsWhileAShellRunsSomethingEvenLeft() async throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        try await rig.connect()
+        let idle = try await rig.open("o0")
+        #expect(rig.rig.host.restartBusy() == nil, "an idle shell held the update")
+        let pty = try await rig.open("o1")
+        rig.type(pty, "sleep 300\r")
+        try await until { busy(rig, pty) }
+        try await until { HostUpdate.chats(rig.rig.paths)?.terminals == 1 }
+        rig.send(UpdateWire.Update(id: "u1", version: "99.0.0", by: "mac"))
+        try await until { rig.client.raws.contains { StreamWire.id($0) == "u1" } }
+        let answer = rig.client.raws.first { StreamWire.id($0) == "u1" }.flatMap { try? JSONDecoder().decode(UpdateWire.Result.self, from: $0) }
+        #expect(answer?.outcome == .busy && answer?.line == "1 terminal is running a command")
+        rig.client.socket.close()
+        try await until { rig.rig.host.terminals.left(grant: "mac").count == 2 }
+        #expect(rig.rig.host.restartBusy() == "1 terminal is running a command")
+        rig.rig.host.terminals.stopAll()
+        #expect(rig.rig.host.restartBusy() == nil && HostUpdate.chats(rig.rig.paths)?.terminals == 0)
+        _ = idle
+    }
+
     @Test func aGoodbyeLeavesItsShellsListedToAttachAgain() async throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -204,6 +226,47 @@ struct TerminalTests {
         try await rig.connect()
         _ = try await rig.open("again")
         #expect(rig.rig.host.terminals.count == PtyWire.maxPerGrant)
+        rig.rig.host.terminals.stopAll()
+    }
+
+    private func busy(_ rig: Rig, _ pty: String) -> Bool {
+        rig.client.raws.filter { StreamWire.type($0) == PtyState.type }.compactMap { try? JSONDecoder().decode(PtyState.self, from: $0) }
+            .last { $0.ptyId == pty }?.busy == true
+    }
+
+    @Test func aNinthShellNeverEndsALeftShellThatRunsSomething() async throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        try await rig.connect()
+        var ids: [String] = []
+        for n in 0..<PtyWire.maxPerGrant { ids.append(try await rig.open("o\(n)")) }
+        rig.type(ids[0], "sleep 300\r")
+        try await until { busy(rig, ids[0]) }
+        rig.client.socket.close()
+        try await until { rig.rig.host.terminals.left(grant: "mac").count == PtyWire.maxPerGrant }
+        try await rig.connect()
+        _ = try await rig.open("again")
+        #expect(rig.rig.host.terminals.ids.contains(ids[0]), "the busy shell gave way")
+        #expect(!rig.rig.host.terminals.ids.contains(ids[1]))
+        rig.rig.host.terminals.stopAll()
+    }
+
+    @Test func aNinthShellIsRefusedWhenEveryLeftShellRunsSomething() async throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        try await rig.connect()
+        var ids: [String] = []
+        for n in 0..<PtyWire.maxPerGrant { ids.append(try await rig.open("o\(n)")) }
+        for id in ids { rig.type(id, "sleep 300\r") }
+        try await until { ids.allSatisfy { busy(rig, $0) } }
+        rig.client.socket.close()
+        try await until { rig.rig.host.terminals.left(grant: "mac").count == PtyWire.maxPerGrant }
+        try await rig.connect()
+        rig.send(PtyOpen(id: "over", cwd: rig.rig.folder.path, cols: 80, rows: 24, shell: "/bin/sh"))
+        let over = try await rig.result("over")
+        #expect(!over.ok && over.code == .busy)
+        #expect(over.message == "\(PtyWire.maxPerGrant) terminals are open on this box, each running something.")
+        #expect(Set(rig.rig.host.terminals.ids) == Set(ids))
         rig.rig.host.terminals.stopAll()
     }
 

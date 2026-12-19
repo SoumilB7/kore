@@ -1,0 +1,17 @@
+# Work areas: <area>	<path globs, longest match wins>. scripts/areas claims files against them; two chats on one file is a clash, on one area a note.
+engine	Sources/KoreCore/** Sources/src/** Sources/AgentTools/** Sources/kore-cli/** Sources/kore-fake-cli/** Tests/KoreCoreTests/**
+link-protocol	Sources/LinkProtocol/** Tests/Fixtures/link/**
+net	Sources/KoreTrust/** Sources/Tailnet/** Sources/KoreNet/** Sources/KoreHostSys/** Sources/korenet-*/** tools/kore-tailnet/** Tests/NetTrustTests/** Tests/KoreNetSystemTests/**
+host	Sources/KoreHost/** Sources/kore-host/** Tests/KoreHostTests/**
+host-client	Sources/HostClient/** Tests/HostClientTests/**
+link	Sources/KoreLink/Host/** Sources/KoreLink/Net/** Tests/KoreLinkTests/**
+arsenal	Sources/KoreLink/Agent/** Sources/KoreUI/Arsenal/** Sources/kore-command/** Sources/src/Arsenal/**
+ui-chat	Sources/KoreUI/Chat/**
+ui-files	Sources/KoreUI/Files/** Sources/KoreUI/Terminal/** Sources/KoreUI/ImageViewer.swift Sources/KoreUI/VectorPage.swift Sources/KoreUI/Attachment.swift
+ui-account	Sources/KoreUI/Account/** Sources/KoreUI/Updates/** Sources/KoreUI/NewTabInstall.swift Sources/KoreUI/StayAwake*.swift
+ui-box	Sources/KoreUI/Box/** Sources/KoreUI/Net/** Sources/KoreUI/LinkViews.swift Sources/KoreUI/NetworkWatch.swift
+ui-history	Sources/KoreUI/History/** Sources/KoreUI/Import/**
+ui-shell	Sources/KoreUI/*.swift Sources/KoreUI/Board/** Sources/KoreUI/Shared/** Sources/KoreUI/Resources/** Sources/Kore/** Tests/KoreUITests/**
+storylines	Sources/KoreStorylines/** Sources/kore-storylines/** Tests/StorylineTests/**
+phone	android/**
+build	Package.swift Package.resolved scripts/** install.sh docs/** README.md CONTRIBUTING.md

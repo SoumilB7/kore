@@ -215,8 +215,7 @@ package final class NodeDirectory: Sendable {
     private func renamed(_ key: String) -> String? {
         let given = names.withLock { held in
             if let held { return held }
-            let read = Self.withoutAliasNames(defaults.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:], entries: all)
-            if read.count != (defaults.dictionary(forKey: Self.namesKey)?.count ?? 0) { defaults.set(read, forKey: Self.namesKey) }
+            let read = storedNames()
             held = read
             return read
         }
@@ -225,6 +224,17 @@ package final class NodeDirectory: Sendable {
         let entries = all
         let entry = entries[key.lowercased()] ?? entries.values.first { $0.ssh == key }
         return entry.flatMap { given[$0.id.raw] ?? $0.ssh.flatMap { given[$0] } }
+    }
+
+    static let aliasNamesGoneKey = "koreNodeNamesAliasFree"
+
+    private func storedNames() -> [String: String] {
+        let read = defaults.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
+        guard !defaults.bool(forKey: Self.aliasNamesGoneKey) else { return read }
+        let kept = Self.withoutAliasNames(read, entries: all)
+        if kept.count != read.count { defaults.set(kept, forKey: Self.namesKey) }
+        defaults.set(true, forKey: Self.aliasNamesGoneKey)
+        return kept
     }
 
     static func withoutAliasNames(_ given: [String: String], entries: [String: Entry]) -> [String: String] {
@@ -238,7 +248,7 @@ package final class NodeDirectory: Sendable {
     package func rename(_ key: String, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         names.withLock { held in
-            var given = held ?? (defaults.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:])
+            var given = held ?? storedNames()
             var keys: Set<String> = [key]
             if let entry = all[key.lowercased()] ?? all.values.first(where: { $0.ssh == key }) {
                 keys.insert(entry.id.raw)
@@ -253,7 +263,7 @@ package final class NodeDirectory: Sendable {
 
     package func forgetNames(_ keys: Set<String>) {
         names.withLock { held in
-            let given = held ?? (defaults.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:])
+            let given = held ?? storedNames()
             let kept = given.filter { !keys.contains($0.key) }
             held = kept
             if kept.count != given.count { defaults.set(kept, forKey: Self.namesKey) }

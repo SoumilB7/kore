@@ -200,6 +200,7 @@ package final class Devices {
         facts.older = box?.older == true || connection?.hostOlder == true
         facts.online = connection?.isOnline ?? false
         facts.route = connection?.route
+        facts.linkNode = connection.flatMap { KoreNetSwitch.shared?.linkNode[$0.alias] }
         facts.lastHeard = connection?.lastHeard
         if case .refused(let why)? = connection?.phase { facts.refused = why }
         facts.entry = directory.entry(forKey: key)

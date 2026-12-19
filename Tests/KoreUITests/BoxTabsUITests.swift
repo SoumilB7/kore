@@ -233,6 +233,20 @@ struct BoxTabsUITests {
         }
     }
 
+    @Test func aBoxChatWaitingOnACardWhileUnfollowedShowsThePointNotTheDoneDot() async throws {
+        let (script, box, workspace) = try await rig()
+        defer { box.windowClosed() }
+        let tab = try #require(workspace.tabs.first)
+        let chat = try #require(tab.chat)
+        try #require(!box.connection.isFollowed("c1"))
+        #expect(chat.needsYou == nil)
+        let card = AttnItem(chatId: "c1", provider: "claude", window: Self.window, chatTitle: "Main-struc", kind: .question, cardId: "k1")
+        script.send(.attnState(aid: 1, open: [card], recent: []))
+        #expect(await until(script) { chat.boxAttention == .waiting })
+        #expect(chat.approvals.ask == nil && chat.needsYou == .question && NeedsYou.ask(tab) == .question)
+        #expect(NeedsYou.waiting(workspace.tabs).first === chat)
+    }
+
     @Test func arsenalOpenInABoxWindowOpensOnTheBox() async throws {
         let (script, box, workspace) = try await rig()
         defer { box.windowClosed() }

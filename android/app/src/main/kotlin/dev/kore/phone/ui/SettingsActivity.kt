@@ -143,7 +143,8 @@ class SettingsActivity : Activity() {
             Updates.Status.Installing -> groupRow(R.drawable.i_download, "Installing…", null)
             Updates.Status.Checking -> groupRow(R.drawable.i_download, "Checking…", null)
             Updates.Status.UpToDate -> groupRow(R.drawable.i_download, "Updates", "Up to date · $version", end = action("Check", check))
-            is Updates.Status.Problem -> groupRow(R.drawable.i_download, "Updates", st.line, secondColor = Tone.warn, end = action("Check", check))
+            is Updates.Status.Problem -> groupRow(R.drawable.i_download, "Updates", st.line, secondColor = Tone.warn,
+                end = st.offer?.let { offer -> action("Install") { kore.scope.launch { Updates.install(kore, offer) } } } ?: action("Check", check))
             Updates.Status.Idle -> groupRow(R.drawable.i_download, "Updates", version, end = action("Check", check))
         }
     }

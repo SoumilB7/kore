@@ -185,6 +185,7 @@ package struct BoxFacts: Equatable, Sendable {
     package var older = false
     package var online = false
     package var route: HostRoute?
+    package var linkNode: String?
     package var lastHeard: Date?
     package var refused: HostConnection.Refused?
     package var entry: NodeDirectory.Entry?
@@ -261,10 +262,11 @@ extension DevicesPicture {
         func peer(_ key: String?) -> TailnetStatus.Peer? { key.flatMap { k in peers.first { $0.publicKey == k } } }
         for box in boxes {
             var row = DeviceRow(id: box.key, kind: .box, name: box.name, status: boxStatus(box))
-            let tailnetPeer = net.on ? peer(box.entry.flatMap { $0.nodeKey ?? $0.lastNodeKey }) : nil
+            let linkPeer = box.online && box.route == .net ? peer(box.linkNode) : nil
+            let tailnetPeer = net.on ? linkPeer ?? peer(box.entry.flatMap { $0.nodeKey ?? $0.lastNodeKey }) : nil
             row.ssh = sshRoute(box)
             row.tailnetName = net.state == .installed ? "Tailscale" : "Kore's tailnet"
-            let reached = (box.entry?.knownKeys ?? []).lazy.compactMap { peer($0) }.first { $0.online } ?? tailnetPeer
+            let reached = linkPeer ?? (box.entry?.knownKeys ?? []).lazy.compactMap { peer($0) }.first { $0.online } ?? tailnetPeer
             row.node = reached.map { peer in ([peer.hostName] + Array(peer.tailscaleIPs.filter { !$0.contains(":") }.prefix(1))).filter { !$0.isEmpty }.joined(separator: " · ") }
             row.paused = box.paused
             row.waitsForOpen = box.waitsForOpen && row.status == .offline
@@ -296,7 +298,7 @@ extension DevicesPicture {
                 switch box.route {
                 case .net?:
                     row.route = tailnetPeer?.relayed == true ? .relayed : .tailnet
-                    if tailnetPeer?.online == false, row.status == .connected { row.status = .offline }
+                    if linkPeer == nil, tailnetPeer?.online == false, row.status == .connected { row.status = .offline }
                 case .ssh?: row.route = .ssh
                 case nil: row.route = nil
                 }

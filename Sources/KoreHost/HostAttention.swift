@@ -54,7 +54,7 @@ final class HostAttention {
             AttnItem(chatId: hc.id, provider: hc.record.provider, window: window, chatTitle: hc.title, kind: kind, cardId: cardId)
         }
         var items = chat.approvals.pending.map { item(AttnItem.kind(HostMeta.kind($0)), $0.id) }
-        if chat.approvals.offerImplementPlan { items.append(item(.planReady, HostMeta.planReadyID)) }
+        if chat.approvals.offerImplementPlan { items.append(item(.planReady, chat.approvals.planReadyCard)) }
         return items
     }
 

@@ -4,7 +4,6 @@ import src
 
 struct BackgroundPrompt: View {
     let provider: Provider
-    var needsYou = false
     var size: CGFloat = Size.spinner
     var arsenal: ArsenalTier? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -14,16 +13,8 @@ struct BackgroundPrompt: View {
     var body: some View {
         PromptMarkView.Representable(reduceMotion: reduceMotion, tint: NSColor(tint))
             .frame(width: size, height: size)
-            .overlay(alignment: .topTrailing) {
-                if needsYou {
-                    Circle().fill(Theme.warning)
-                        .frame(width: Size.backgroundPromptPoint, height: Size.backgroundPromptPoint)
-                        .background(Circle().fill(Theme.background).padding(-Size.backgroundPromptRing))
-                        .offset(x: Size.backgroundPromptPoint / 2, y: -Size.backgroundPromptPoint / 3)
-                }
-            }
-            .tip(needsYou ? "Background commands running · needs you" : "Background commands running")
-            .accessibilityLabel(Text(needsYou ? "Background commands running, needs you" : "Background commands running"))
+            .tip("Background commands running")
+            .accessibilityLabel(Text("Background commands running"))
     }
 }
 

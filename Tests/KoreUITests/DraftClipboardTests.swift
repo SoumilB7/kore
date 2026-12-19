@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import HostClient
 import ImageIO
 @testable import src
 import Testing
@@ -79,6 +80,22 @@ final class DraftClipboardTests {
         #expect(pasted.files.filter { $0.image != nil }.count == 1)
         #expect(pasted.files[1].image == bytes)
         #expect(orientation(try #require(pasted.files[1].image)) == 6)
+    }
+
+    @Test func aBoxsFilesComeBackOnlyInThatBox() async throws {
+        let notes = BoxFileRef.url("/home/kore/app/notes.md")
+        let shot = BoxFileRef.url("/home/kore/app/shot.png")
+        let local = folder.appendingPathComponent("here.md")
+        try Data("here".utf8).write(to: local)
+        await DraftClipboard.copy(
+            provider: "claude", text: "see", command: nil, attachments: [notes, shot, local].map(Attachment.init(url:)), box: "mybox", to: board)?.value
+        let copied = try #require(DraftClipboard.read(from: board))
+        #expect(copied.files.map(\.box) == ["mybox", "mybox", nil] && copied.files.allSatisfy { $0.image == nil })
+        let advertised = board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } ?? []
+        #expect(advertised == [local.absoluteString])
+        #expect(copied.urls(box: "mybox") == [notes, shot, local])
+        #expect(copied.urls(box: "otherbox") == [local])
+        #expect(copied.urls() == [local])
     }
 
     @Test func anImageWhoseFileHasGoneComesBackFromItsBytes() async throws {

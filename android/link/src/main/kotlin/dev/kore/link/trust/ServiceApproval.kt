@@ -120,4 +120,12 @@ object ServiceWire {
     }
 
     fun over(o: JsonObject): String? = if (o.s("t") == ANSWER && o["by"].let { it == null || it is kotlinx.serialization.json.JsonNull }) o.s("id") else null
+
+    data class Over(val id: String, val ok: Boolean?, val line: String?)
+
+    fun overOf(o: JsonObject): Over? {
+        val id = over(o) ?: return null
+        val ok = (o["ok"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { !it.isString }?.content?.toBooleanStrictOrNull()
+        return Over(id, ok, o.s("line")?.take(MOST))
+    }
 }

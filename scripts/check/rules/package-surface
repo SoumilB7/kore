@@ -1,0 +1,6 @@
+#!/bin/zsh
+# package and public declarations per target: internal unless another target uses it
+cd $KORE_CHECK_ROOT
+rg -c --no-config -g '*.swift' '^\s*(@\w+(\([^)]*\))?\s+)*((nonisolated|final|static|override|convenience|required|indirect|mutating|lazy|class)\s+)*(package|public)\s+(?!import|extension)' --pcre2 Sources 2>/dev/null |
+  awk -F: '{ split($1, p, "/"); n[p[1] "/" p[2]] += $2 } END { for (t in n) printf "package-surface:%s\t%d\n", t, n[t] }'
+exit 0

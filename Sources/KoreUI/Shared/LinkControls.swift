@@ -1,5 +1,6 @@
 import AppKit
 import KoreCore
+import KoreModel
 import Foundation
 import LinkProtocol
 import src
@@ -162,11 +163,21 @@ extension Workspace {
 
     package func linkSelect(_ tab: ChatTab) { select(tab) }
 
-    package enum LinkClose { case closed, asks, gone }
+    package enum LinkClose: Equatable { case closed, asks, held(String), gone }
+
+    static func phoneHeld(_ tabs: [ChatTab]) -> String? {
+        for chat in tabs.compactMap(\.chat) {
+            var hold = chat.arsenalCloseHold
+            hold.turn = false
+            if let refusal = hold.refusal { return "\u{201C}\(chat.title)\u{201D}: " + refusal }
+        }
+        return nil
+    }
 
     package func linkClose(_ tab: ChatTab, force: Bool) -> LinkClose {
         guard tabs.contains(where: { $0 === tab }) else { return .gone }
         if !force, tab.chat?.isBusy == true || tab.board?.orderedChats.contains(where: \.isBusy) == true { return .asks }
+        if let held = Self.phoneHeld([tab]) { return .held(held) }
         keepingActive { close(tab) }
         return .closed
     }
@@ -223,9 +234,18 @@ extension Workspace {
 
     package func linkRemoveSection(_ id: UUID, from board: ChatTab) { removeSection(id, from: board) }
 
-    package func linkRenameSection(_ id: UUID, on board: ChatTab, to name: String) {
-        board.board?.edit { $0.rename(id, to: name) }
+    package func linkEditSection(_ id: UUID, on board: ChatTab, name: String? = nil, swatch: Swatch?? = nil, into target: UUID? = nil) -> Bool {
+        guard let model = board.board, model.board.section(id) != nil else { return false }
+        if let target {
+            guard target != id, model.board.section(target) != nil else { return false }
+            model.edit { $0.mergeSection(id, into: target) }
+        } else if let name {
+            model.edit { $0.rename(id, to: name) }
+        } else if let swatch {
+            model.edit { $0.setSwatch(id, swatch) }
+        }
         save()
+        return true
     }
 
     package var linkSessions: [SessionSummary] { chats }
@@ -249,7 +269,8 @@ extension Workspace {
     package func linkArchiveSession(_ id: String, _ on: Bool) async -> Bool {
         guard let session = chats.first(where: { $0.id == id }) else { return false }
         if on {
-            await archive(session)
+            if openTab(for: id)?.chat?.isBusy == true { return false }
+            return await archive(session, asked: true)
         } else {
             let shown = activeID
             await unarchive(session)
@@ -258,13 +279,19 @@ extension Workspace {
         return true
     }
 
-    package enum LinkWindowClose { case closed, asks, gone, unsaved, refused }
+    package enum LinkWindowClose: Equatable { case closed, asks, held(String), gone, unsaved, refused }
 
     package func linkCloseWindow(force: Bool) -> LinkWindowClose {
         guard let window, !isClosed else { return .gone }
         let working = terminals.workingCount > 0
             || tabs.contains(where: { $0.chat?.isBusy == true || $0.board?.orderedChats.contains(where: \.isBusy) == true })
         if !force, working { return .asks }
+        let boards = tabs.flatMap { $0.board?.orderedChats ?? [] }.map { chat in
+            let tab = ChatTab()
+            tab.chat = chat
+            return tab
+        }
+        if let held = Self.phoneHeld(tabs + boards) { return .held(held) }
         flushAutoSaves()
         guard unsavedFiles.isEmpty else { return .unsaved }
         let closed = Closed()

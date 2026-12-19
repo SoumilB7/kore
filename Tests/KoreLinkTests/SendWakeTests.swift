@@ -14,6 +14,7 @@ import Testing
 final class WakeBackend: ChatBackend {
     enum Start { case ok, fail, hold }
     static var start = Start.ok
+    static var sendFails = false
     static var made: [WakeBackend] = []
 
     let provider: String
@@ -44,6 +45,7 @@ final class WakeBackend: ChatBackend {
     }
 
     func send(_ text: String, files: [Attachments.File], queued: String?, id: String?) async throws -> Bool {
+        if Self.sendFails { throw NoCLI() }
         sent.append(text)
         if let queued { queuedIDs.append(queued) }
         return true
@@ -91,6 +93,7 @@ extension AgentChannelTests {
                 let folder = root.appendingPathComponent("app")
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 WakeBackend.start = .ok
+                WakeBackend.sendFails = false
                 WakeBackend.made = []
                 StorylineSeams.backend = { provider, options in
                     let backend = WakeBackend(provider: provider, resumed: options.resume?.id)
@@ -262,6 +265,19 @@ extension AgentChannelTests {
             WakeBackend.start = .ok
             let sent = try await rig.send(short, "third")
             #expect(sent.ok && sent.message == "Sent.", "\(sent)")
+        }
+
+        @Test(arguments: ["claude", "codex"]) func aSendThatFailsAfterItsCLIStartedIsNotSent(cli: String) async throws {
+            let rig = try Rig([], callerCLI: cli)
+            defer { rig.finish() }
+            let channel = try #require(AgentChannel.current)
+            let made = Rig.said(await channel.boxCall(chat: rig.caller.id.uuidString, "chat.new", ["provider": cli, "silent": true]))
+            #expect(made.ok, "\(made)")
+            let opened = try #require(rig.tabs.last)
+            WakeBackend.sendFails = true
+            let said = try await rig.send(AgentReads.short(opened.id.uuidString), "hello there")
+            let name = cli == "claude" ? "Claude" : "Codex"
+            #expect(!said.ok && said.message == "Not sent: \(name) couldn't take it (claude: command not found).", "\(said)")
         }
 
         @Test func aChatClosedBeforeItsCLITookTheMessageSaysSo() async throws {

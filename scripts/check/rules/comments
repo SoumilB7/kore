@@ -1,0 +1,9 @@
+#!/bin/zsh
+# comment lines per target (Swift, Kotlin), lint:allow and test markers aside: almost no comments
+cd $KORE_CHECK_ROOT
+rg -c --no-config -g '*.swift' -g '*.kt' -g '*.kts' -g '!Tests/Fixtures/**' '^\s*(//|/\*|\*)' Sources Tests android 2>/dev/null |
+  awk -F: '{ split($1, p, "/"); t = (p[1] == "android") ? "android/" p[2] : p[1] "/" p[2]; n[t] += $2 } END { for (t in n) printf "comments:%s\t%d\n", t, n[t] }'
+rg -c --no-config -g '*.swift' -g '*.kt' -g '*.kts' -g '!Tests/Fixtures/**' '^\s*(//|/\*|\*).*(lint:allow|not a short id|old start, on purpose)' Sources Tests android 2>/dev/null |
+  awk -F: '{ split($1, p, "/"); t = (p[1] == "android") ? "android/" p[2] : p[1] "/" p[2]; n[t] -= $2 } END { for (t in n) printf "comments:%s\t%d\n", t, n[t] }' > /dev/null
+[[ -n ${KORE_CHECK_SHOW:-} ]] && rg -n --no-config -g '*.swift' -g '*.kt' '^\s*(//|/\*|\*)' ${KORE_CHECK_SHOW} 2>/dev/null | head -5
+exit 0

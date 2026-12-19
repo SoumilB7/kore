@@ -54,6 +54,7 @@ package final class AgentChannel {
         let peer: AgentCaller.Peer?
         let answer: ((Data) -> Void)?
         var named = false
+        var askingOwner = false
         var chat: String?
         var service: String?
         var servicePass = ""
@@ -273,12 +274,14 @@ package final class AgentChannel {
         newestConnection = connection
         clients[token] = Client(token: token, connection: connection, peer: peer)
         connection.start()
-        DispatchQueue.main.asyncAfter(deadline: .now() + AgentProto.helloWithin) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, let client = self.clients[token], !client.named else { return }
-                self.refuse(client, .invalid, "No hello.")
-            }
+        Self.afterHello(AgentProto.helloWithin) { [weak self] in
+            guard let self, let client = self.clients[token], !client.named, !client.askingOwner else { return }
+            self.refuse(client, .invalid, "No hello.")
         }
+    }
+
+    static var afterHello: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, run in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(run) }
     }
 
     private final class ConnectionHolder: @unchecked Sendable {
@@ -321,6 +324,7 @@ package final class AgentChannel {
         for line in lines {
             guard AgentChannel.current === self, let client = clients[token] else { return }
             guard client.named else {
+                if client.askingOwner { continue }
                 guard let message = try? JSONDecoder().decode(AgentIn.self, from: line) else {
                     return refuse(client, .invalid, "Not a JSON object.")
                 }

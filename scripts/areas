@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""scripts/areas: who is working where, so a clash shows before work starts.
+
+  scripts/areas claim <chat> <file|folder|area>... [-m <what>] [--force]
+      claim the files you'll change; a file another chat claimed is a clash (refused without
+      --force), a shared area or a file the change reaches (scripts/impact) is a note, and a hot
+      file (changed by 4 of the version branch's last 40 commits) is called out
+  scripts/areas release <chat> [<file>...]   drop your claims (all of them with no files)
+  scripts/areas show                         every claim, by chat
+  scripts/areas who <file>...                who has these files and their areas
+  scripts/areas check <chat> [<base>]        in your clone, before READY: what you changed that you
+                                             didn't claim, and what another chat holds (exit 1 on a clash)
+
+Claims live in ~/Library/Application Support/KoreDev/areas/claims.tsv, beside every clone. The
+areas are scripts/areas.tsv. CHANGELOG lines go in changelog.d/<slug>.md, never CHANGELOG.md.
+"""
+import fnmatch
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+CLAIMS = os.environ.get("KORE_AREAS_CLAIMS", os.path.expanduser("~/Library/Application Support/KoreDev/areas/claims.tsv"))
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", ROOT, *args], capture_output=True, text=True).stdout
+
+
+def areas():
+    out = []
+    for line in open(os.path.join(HERE, "areas.tsv")):
+        if line.strip() and not line.startswith("#"):
+            name, _, globs = line.rstrip("\n").partition("\t")
+            out.append((name, globs.split()))
+    return out
+
+
+def area_of(path, table):
+    best, width = None, -1
+    for name, globs in table:
+        for g in globs:
+            pattern = g.replace("**", "*")
+            if fnmatch.fnmatch(path, pattern) and len(g) > width:
+                best, width = name, len(g)
+    return best or "-"
+
+
+def expand(things, table):
+    files = set(git("ls-files").split())
+    out = []
+    names = {n for n, _ in table}
+    for t in things:
+        t = t.rstrip("/")
+        if t in names:
+            out += [f for f in files if area_of(f, table) == t]
+        elif t in files or not any(f.startswith(t + "/") for f in files):
+            out.append(t)
+        else:
+            out += [f for f in files if f.startswith(t + "/")]
+    return sorted(set(out))
+
+
+def load():
+    rows = []
+    if os.path.exists(CLAIMS):
+        for line in open(CLAIMS):
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) >= 4:
+                rows.append(cols[:4])
+    return rows
+
+
+def save(rows):
+    os.makedirs(os.path.dirname(CLAIMS), exist_ok=True)
+    tmp = CLAIMS + ".tmp"
+    with open(tmp, "w") as f:
+        for r in rows:
+            f.write("\t".join(r) + "\n")
+    os.replace(tmp, CLAIMS)
+
+
+def hot():
+    counts = {}
+    for f in git("log", "-40", "--name-only", "--format=", "HEAD").split():
+        counts[f] = counts.get(f, 0) + 1
+    return {f for f, n in counts.items() if n >= 4}
+
+
+def reached(files):
+    tool = os.path.join(HERE, "impact", "query")
+    if not os.path.exists(tool) or not files:
+        return set()
+    out = subprocess.run([tool, "--plain", *files], capture_output=True, text=True, cwd=ROOT).stdout
+    return {l.split("\t")[1] for l in out.splitlines() if l.startswith("reach\t")}
+
+
+def report(chat, files, rows, table):
+    mine = set(files)
+    others = [r for r in rows if r[0] != chat]
+    clashes = [(f, r[0]) for r in others for f in [r[1]] if f in mine]
+    my_areas = {area_of(f, table) for f in files}
+    shared = sorted({(area_of(r[1], table), r[0]) for r in others if area_of(r[1], table) in my_areas and r[1] not in mine})
+    reach = reached(files)
+    touches = sorted({(r[1], r[0]) for r in others if r[1] in reach})
+    for f, who in sorted(set(clashes)):
+        print(f"✘ clash {f}: {who} has it")
+    for a, who in shared:
+        print(f"note area {a}: {who} works there too")
+    for f, who in touches:
+        print(f"note {f} ({who}'s) uses what you change")
+    for f in sorted(mine & hot()):
+        print(f"hot {f}: changed by 4+ of the last 40 commits; say what you change in it")
+    return clashes
+
+
+def main(args):
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    table, rows = areas(), load()
+    cmd, rest = args[0], args[1:]
+    if cmd == "claim":
+        force = "--force" in rest
+        rest = [a for a in rest if a != "--force"]
+        what = ""
+        if "-m" in rest:
+            i = rest.index("-m")
+            what = rest[i + 1]
+            del rest[i:i + 2]
+        chat, things = rest[0], rest[1:]
+        if any(t in ("CHANGELOG.md",) for t in things):
+            print("✘ CHANGELOG.md isn't claimed: add changelog.d/<slug>.md instead")
+            return 1
+        files = expand(things, table)
+        clashes = report(chat, files, rows, table)
+        if clashes and not force:
+            print(f"not claimed: {len(clashes)} clash(es); agree with them first (or --force)")
+            return 1
+        stamp = time.strftime("%Y-%m-%d %H:%M")
+        held = {(r[0], r[1]) for r in rows}
+        rows += [[chat, f, stamp, what] for f in files if (chat, f) not in held]
+        save(rows)
+        print(f"{chat} claims {len(files)} files in {', '.join(sorted({area_of(f, table) for f in files}))}")
+        return 0
+    if cmd == "release":
+        chat, files = rest[0], set(expand(rest[1:], table)) if rest[1:] else None
+        rows = [r for r in rows if not (r[0] == chat and (files is None or r[1] in files))]
+        save(rows)
+        print(f"{chat} released {'all' if files is None else len(files)}")
+        return 0
+    if cmd == "show":
+        by = {}
+        for r in rows:
+            by.setdefault(r[0], []).append(r)
+        for chat, rs in sorted(by.items()):
+            print(f"{chat}: {len(rs)} files in {', '.join(sorted({area_of(r[1], table) for r in rs}))} (since {min(r[2] for r in rs)}){' · ' + rs[0][3] if rs[0][3] else ''}")
+        return 0
+    if cmd == "who":
+        for f in rest:
+            holders = [r[0] for r in rows if r[1] == f]
+            print(f"{f}\t{area_of(f, table)}\t{', '.join(holders) or 'nobody'}")
+        return 0
+    if cmd == "check":
+        chat = rest[0]
+        base = rest[1] if len(rest) > 1 else git("merge-base", "HEAD", "origin/main").strip()
+        changed = [f for f in git("diff", "--name-only", base).split() if f]
+        claimed = {r[1] for r in rows if r[0] == chat}
+        bad = 0
+        for f in changed:
+            if f == "CHANGELOG.md":
+                print("✘ CHANGELOG.md changed: put the lines in changelog.d/<slug>.md")
+                bad = 1
+            elif f.startswith("changelog.d/"):
+                continue
+            elif f not in claimed:
+                holders = [r[0] for r in rows if r[1] == f and r[0] != chat]
+                if holders:
+                    print(f"✘ clash {f}: {', '.join(holders)} has it and you changed it")
+                    bad = 1
+                else:
+                    print(f"unclaimed {f} ({area_of(f, table)})")
+        print(f"{len(changed)} files changed, {len([f for f in changed if f in claimed])} claimed")
+        return bad
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -27,20 +27,25 @@ struct ArsenalTitlebarButton: View {
 
     static let symbol = "bolt.horizontal.circle"
 
+    static func shown(_ chat: Chat) -> Bool {
+        chat.arsenal != nil || (Arsenal.shared.servicesKept && !chat.services.onBox)
+    }
+
     var body: some View {
-        if let tier = chat.arsenal {
+        if Self.shown(chat) {
+            let tier = chat.arsenal
             OptionMenuButton(source: "arsenal", items: { Arsenal.shared.tierItems(chat) }, chevron: false) {
                 Image(systemName: Self.symbol)
                     .font(Chrome.bodyMedium)
-                    .foregroundStyle(Theme.Arsenal.color(tier))
+                    .foregroundStyle(tier.map(Theme.Arsenal.color) ?? Theme.tertiary)
                     .frame(width: size, height: size)
                     .background(hovered.value ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
                     .contentShape(RoundedRectangle(cornerRadius: Radius.control))
             }
             .onHover { hovered.value = $0 }
-            .tip("Arsenal · \(tier.title)")
+            .tip("Arsenal · \(tier?.title ?? "Off")")
             .accessibilityLabel("Arsenal")
-            .accessibilityValue(tier.title)
+            .accessibilityValue(tier?.title ?? "Off")
             .storyID(StoryID.Titlebar.arsenal)
             .transition(.asymmetric(insertion: .opacity.animation(Motion.fade), removal: .identity))
         }

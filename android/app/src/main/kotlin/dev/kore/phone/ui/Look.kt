@@ -132,6 +132,12 @@ fun View.pressFill(fill: Int?, pressedFill: Int, radius: Int, edge: Int? = null)
 
 class Spinner(context: Context, var tint: Int) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; style = Paint.Style.STROKE }
+    private val point = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Tone.warn }
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    var needsYou = false
+        set(v) { if (field != v) { field = v; invalidate() } }
+    var ring = Tone.l1
+        set(v) { if (field != v) { field = v; invalidate() } }
     private var step = 0
     private val tick = object : Runnable {
         override fun run() {
@@ -176,6 +182,11 @@ class Spinner(context: Context, var tint: Int) : View(context) {
             val dx = Math.cos(a).toFloat()
             val dy = Math.sin(a).toFloat()
             canvas.drawLine(cx + dx * 2.4f * unit, cy + dy * 2.4f * unit, cx + dx * 5.4f * unit, cy + dy * 5.4f * unit, paint)
+        }
+        if (needsYou) {
+            ringPaint.color = ring
+            canvas.drawCircle(cx + 4.8f * unit, cy - 4.8f * unit, 3.2f * unit, ringPaint)
+            canvas.drawCircle(cx + 4.8f * unit, cy - 4.8f * unit, 2.2f * unit, point)
         }
     }
 }

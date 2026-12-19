@@ -28,6 +28,7 @@ package enum AgentGrants {
         AgentBoxCalls.install()
         AgentChannel.installServiceCards()
         Arsenal.shared.adopt(allowed: enabled)
+        Arsenal.shared.servicesKept = hasServices()
         for chat in AgentReads.chatsByID().values { Arsenal.shared.restore(chat) }
     }
 
@@ -90,7 +91,10 @@ package enum AgentGrants {
 
     static var hasServices: @MainActor () -> Bool = { AgentChannel.serviceGrants.count > 0 }
 
-    static func servicesChanged() { AgentChannel.sync() }
+    static func servicesChanged() {
+        Arsenal.shared.servicesKept = hasServices()
+        AgentChannel.sync()
+    }
 
     package static var ownReminders = false
 }

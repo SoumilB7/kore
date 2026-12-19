@@ -761,13 +761,15 @@ package final class MacNet {
             peers { [weak self] peers in
                 guard let self, self.shaking[key] != nil else { return }
                 var card = info
-                card.replaces = self.replacing(record, peers: peers).first.map { MacNet.replacesLine($0, peers: peers ?? [], now: self.clock()) }
+                let named = self.replacing(record, peers: peers).first
+                card.replaces = named.map { MacNet.replacesLine($0, peers: peers ?? [], now: self.clock()) }
                 let ask = self.asks.ask(card) { [weak self] answer in
                     guard let self else { return }
                     guard answer == .allow else { return self.answered(answer, record: record, connection: connection) }
                     self.peers { [weak self] peers in
                         guard let self else { return }
-                        self.answered(.allow, record: record, connection: connection, retire: self.replacing(record, peers: peers).map(\.id))
+                        let retire = self.replacing(record, peers: peers).map(\.id).filter { $0 == named?.id }
+                        self.answered(.allow, record: record, connection: connection, retire: retire)
                     }
                 }
                 self.held[key] = (connection, ask)

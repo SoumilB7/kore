@@ -33,7 +33,21 @@ struct SyncFlapTests {
             }
         }
 
-        func send(_ payload: Data) { inner.send(payload) }
+        let sent = Mutex<[Data]>([])
+
+        func send(_ payload: Data) {
+            sent.withLock { $0.append(payload) }
+            inner.send(payload)
+        }
+
+        var watchPaces: [Int?] {
+            sent.withLock { $0 }.compactMap { frame in
+                guard let object = try? JSONSerialization.jsonObject(with: frame) as? [String: Any], let cmd = object["cmd"] as? [String: Any],
+                    cmd["type"] as? String == "sync.watch", (cmd["watch"] as? String)?.isEmpty != false
+                else { return nil }
+                return .some(cmd["pace"] as? Int)
+            }
+        }
         func close() { inner.close() }
 
         @MainActor func drop(boxSees: Bool = true) {

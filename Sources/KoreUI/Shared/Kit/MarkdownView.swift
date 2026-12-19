@@ -164,6 +164,7 @@ private struct CopyBelow<Block: View>: View {
 private struct CopyByCorner<Block: View>: View {
     let id: StoryID
     let text: () -> String
+    let html: () -> String
     @ViewBuilder let block: Block
     @Environment(\.transcriptSelection) private var selection
     @StateObject private var hovered = Local(false)
@@ -186,7 +187,7 @@ private struct CopyByCorner<Block: View>: View {
             .onHover { hovered.value = $0 }
             .storyID(id)
             .storyAction(id.part(.hover)) { hovered.value = true }
-            .accessibilityActions { Button("Copy") { copyToBoard(text, copied) } }
+            .accessibilityActions { Button("Copy") { copyToBoard(text, copied, html: html) } }
     }
 
     private var chip: some View {
@@ -194,7 +195,7 @@ private struct CopyByCorner<Block: View>: View {
         let gap = HitTarget.reach(width: size, height: size).leading
         let beside = past.value == 0 && room.value >= size + gap
         return IconButton(symbol: copied.value ? "checkmark" : "doc.on.doc", kind: .mini, font: Chrome.label, help: "Copy") {
-            copyToBoard(text, copied)
+            copyToBoard(text, copied, html: html)
         }
         .background(Theme.background, in: RoundedRectangle(cornerRadius: Radius.chip))
         .storyID(id.part(.copy))
@@ -211,10 +212,11 @@ private struct CopyByCorner<Block: View>: View {
 }
 
 @MainActor
-private func copyToBoard(_ text: () -> String, _ copied: Local<Bool>) {
+private func copyToBoard(_ text: () -> String, _ copied: Local<Bool>, html: (() -> String)? = nil) {
     let board = TranscriptSelection.pasteboard
     board.clearContents()
     board.setString(text(), forType: .string)
+    if let html { board.setString(html(), forType: .html) }
     copied.value = true
     Task {
         try? await Task.sleep(for: .seconds(Motion.copied))
@@ -295,13 +297,14 @@ private struct VisibleRightEdge: NSViewRepresentable {
 }
 
 extension MarkdownTable {
-    func copyText(markdown: Bool) -> String {
-        Clip(lo: nil, hi: nil, plainText: !markdown).block(MarkdownBlock(id: 0, kind: .table(self), isOpen: false), [0]) ?? ""
-    }
+    func copyText() -> String { Clip(lo: nil, hi: nil).markdownTable(self, [0]) }
+
+    func copyHTML() -> String { Clip(lo: nil, hi: nil).htmlTable(self, [0]) }
 }
 
 private struct SidewaysWhenWide<Content: View>: View {
     var fade = false
+    var id: StoryID?
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -317,6 +320,7 @@ private struct SidewaysWhenWide<Content: View>: View {
                                 .frame(width: Size.tabFade)
                         }
                     }
+                    .storyID(id?.part(.sideways))
             } else {
                 ScrollView(.horizontal) { content }
                     .scrollBounceBehavior(.basedOnSize)
@@ -377,13 +381,13 @@ private struct MarkdownTableView: View {
     private var columns: Int { max(table.header.count, table.rows.map(\.count).max() ?? 0) }
 
     var body: some View {
-        CopyByCorner(id: StoryID.Transcript.table(path), text: { [table] in table.copyText(markdown: false) }) { grid }
+        CopyByCorner(id: StoryID.Transcript.table(path), text: { [table] in table.copyText() }, html: { [table] in table.copyHTML() }) { grid }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var grid: some View {
-        SidewaysWhenWide {
+        SidewaysWhenWide(fade: true, id: StoryID.Transcript.table(path)) {
             Grid(horizontalSpacing: Stroke.hairline, verticalSpacing: Stroke.hairline) {
                 GridRow {
                     ForEach(0..<columns, id: \.self) { column in

@@ -111,6 +111,22 @@ struct KoreLogTests {
         #expect(KoreLog.hash("a") == KoreLog.hash("a") && KoreLog.hash("a") != KoreLog.hash("b"))
     }
 
+    @Test func aGuardDecisionKeepsItsNumbersAndStackFramesStayReadable() {
+        let p = GuardProcess(pid: 5, ppid: 1, start: 1, name: "swift-build", footprint: 3 << 30, written: 0)
+        let unit = GuardUnit(owner: .chat("c1"), top: p.identity, members: [p.identity], isRoot: false, footprint: 3 << 30, growth: 1 << 30,
+                             grew: 1 << 30, wrote: 2 << 30, grower: p, named: p)
+        let m = GuardMargins(pressuredFor: 40, growthPerMinute: 1 << 30, recentPerMinute: 1 << 30, secondsLeft: 150, swapUsed: 0,
+                             diskFree: 5 << 30, pressure: 2, freePercent: 12)
+        let kept = Dictionary(KoreLog.safe(GuardLines.logFields(unit, m, command: "swift build")), uniquingKeysWith: { a, _ in a })
+        #expect(kept["owner"] == "chat:c1" && kept["cause"] == "memory" && kept["pids"] == "1" && kept["footprint_mb"] == "3072")
+        #expect(kept["grew_mb"] == "1024" && kept["wrote_mb"] == "2048" && kept["rate_mb"] == "1024" && kept["left_s"] == "150")
+        #expect(kept["disk_mb"] == "5120" && kept["pressure"] == "2" && kept["free_pct"] == "12" && kept["pressured_s"] == "40")
+        let frames = "main < @objc NSApplication.run() < closure #1 in Workspace.frontTab.getter < " + String(repeating: "Kore+0x1a2b < ", count: 20)
+        let stack = KoreLog.safe(["frames": frames, "frames3": "x < @objc Foo.bar()"])
+        #expect(stack.map(\.0) == ["frames", "frames3"] && stack[0].1 == frames && stack[1].1 == "x < @objc Foo.bar()")
+        #expect(KoreLog.body("stall-stack", stack).contains(frames))
+    }
+
     @Test func tokensAndEmailsAreRedacted() {
         #expect(KoreLog.redacted("key sk-ant-api03-AbCdEf123456 here") == "key [redacted] here")
         #expect(KoreLog.redacted("ghp_ABCDEFabcdef0123456789") == "[redacted]")

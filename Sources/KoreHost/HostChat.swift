@@ -5,6 +5,7 @@ import LinkProtocol
 import src
 
 package struct ChatRecord: Codable, Sendable, Equatable {
+    package var adoptedMove: String?
     package var id: String
     package var provider: String
     package var folder: String
@@ -81,6 +82,7 @@ package struct MoveHold: Codable, Sendable, Equatable {
     package var moveId: String
     package var grant: String
     package var at: Double
+    var name: String?
 }
 
 package struct LogLine: Codable, Sendable {
@@ -319,6 +321,7 @@ package final class HostChat {
     var serverGiven: Bool?
     private var rowBy: [(id: String, by: String)] = []
 
+    var sidesOf: @MainActor () -> HostSides? = { nil }
     package var changed: ((HostChat, _ upserts: [LinkEntry], _ removed: [String], _ order: [String]?, _ turns: [LinkTurn], _ reset: Bool) -> Void)?
 
     init(record: ChatRecord, dir: URL) {
@@ -341,7 +344,7 @@ package final class HostChat {
     package var gen: Int { record.owner?.gen ?? 0 }
     package var isReplica: Bool { record.owner.map { !$0.onBox } ?? false }
     package var isFrozen: Bool { record.moving != nil }
-    package var ownedHere: Bool { !isReplica && !isFrozen }
+    package var ownedHere: Bool { !isReplica && !isFrozen && sidesOf()?.held(HostDaemon.standard(record.folder)) == nil }
     var followedByOthers = false
     package var cliRunning: Bool { chat != nil }
     package var idle: Bool {
@@ -583,6 +586,9 @@ package final class HostChat {
             chat.launchEnvironment = { [weak services] in try services?.codexEnvironment?() ?? [:] }
         }
         if let point = record.autoCompact { chat.setAutoCompact(point == 0 ? nil : point) }
+        if let used = record.controls?.contextUsed, let window = record.controls?.contextWindow, window > 0 {
+            chat.context.seedFork(ContextUsage(used: used, window: window, autoCompacts: nil, at: Date()), filled: true)
+        }
         expectingWake = session != nil && !entries.isEmpty
         (wakeKept, wakeBase) = (nil, nil)
         attach(chat)
@@ -900,14 +906,44 @@ package final class HostChat {
         try? saveRecord()
     }
 
-    func setMoving(_ hold: MoveHold?) {
+    @discardableResult
+    func setMoving(_ hold: MoveHold?, evenUnsaved: Bool = false) -> Bool {
+        let was = record.moving
         record.moving = hold
-        try? saveRecord()
+        do {
+            try saveRecord()
+            return true
+        } catch {
+            if !evenUnsaved { record.moving = was }
+            return false
+        }
     }
 
-    func setOwner(_ owner: ChatOwner?) {
+    @discardableResult
+    func setOwner(_ owner: ChatOwner?, adopted move: String? = nil) -> Bool {
+        let was = (record.owner, record.adoptedMove)
         record.owner = owner
-        try? saveRecord()
+        if let move { record.adoptedMove = move }
+        do {
+            try saveRecord()
+            return true
+        } catch {
+            (record.owner, record.adoptedMove) = was
+            return false
+        }
+    }
+
+    func handOver(to owner: ChatOwner) -> Bool {
+        let kept = record
+        record.owner = owner
+        record.moving = nil
+        do {
+            try saveRecord()
+            return true
+        } catch {
+            record = kept
+            return false
+        }
     }
 
     func adopted(session: String, transcript: String?, title: String?, modelId: String?, effort: String?, mode: String?) {
@@ -924,12 +960,6 @@ package final class HostChat {
             record.controls?.effort = effort
         }
         if let mode { record.mode = mode }
-        try? saveRecord()
-    }
-
-    func adoptedNew(from host: String, transcript: String?) {
-        record.from = host
-        record.transcript = transcript
         try? saveRecord()
     }
 
@@ -1041,13 +1071,26 @@ package final class HostChat {
     package var settings: ChatSettings {
         let controls = HostMeta.controls(self)
         let live = chat?.controls
-        return ChatSettings(
-            modelId: controls.modelId ?? record.modelId, effort: controls.effort ?? record.effort, mode: live?.mode ?? record.mode,
-            fast: chat.flatMap { $0.launchFastMode ?? ($0.controls.fastKnown ? $0.controls.fastMode : nil) } ?? record.fast,
-            plan: provider.planToggle != nil ? live?.planMode ?? record.planMode ?? false : nil, planAllow: live?.planAllow ?? record.planAllow ?? false,
-            autoCompact: record.autoCompact, login: record.provider == "claude" ? record.account ?? LinkAccount.main : nil, arsenal: arsenal,
-            draft: record.draft ?? "", at: record.settingsAt, modeCeiling: modeCeiling, contextUsed: controls.contextUsed,
-            contextWindow: controls.contextWindow, reminder: record.reminder)
+        return ChatSettings { setting, s in
+            switch setting {
+            case .modelId: s.modelId = controls.modelId ?? record.modelId
+            case .effort: s.effort = controls.effort ?? record.effort
+            case .context: (s.contextUsed, s.contextWindow) = (controls.contextUsed, controls.contextWindow)
+            case .modeCeiling: s.modeCeiling = modeCeiling
+            case .mode: s.mode = live?.mode ?? record.mode
+            case .fast: s.fast = chat.flatMap { $0.launchFastMode ?? ($0.controls.fastKnown ? $0.controls.fastMode : nil) } ?? record.fast
+            case .plan: s.plan = provider.planToggle != nil ? live?.planMode ?? record.planMode ?? false : nil
+            case .planAllow: s.planAllow = live?.planAllow ?? record.planAllow ?? false
+            case .autoCompact: s.autoCompact = record.autoCompact
+            case .opener: break
+            case .draft: s.draft = record.draft ?? ""
+            case .login: s.login = record.provider == "claude" ? record.account ?? LinkAccount.main : nil
+            case .reminder: s.reminder = record.reminder
+            case .arsenal: s.arsenal = arsenal
+            case .at: s.at = record.settingsAt
+            case .changed: break
+            }
+        }
     }
 
     func keepReminder(_ reminder: LinkReminder?) { record.reminder = reminder }
@@ -1058,46 +1101,54 @@ package final class HostChat {
     }
 
     func carry(_ settings: ChatSettings, draft: Bool = true) {
-        if chat == nil, let reading = settings.contextReading, let window = reading.window {
-            var kept =
-                record.controls
-                ?? LinkProtocol.ChatControls(
-                    modelId: record.modelId, effort: record.effort, fast: nil, fastOffered: false, planAllow: false, contextPct: nil,
-                    autoCompactAt: nil, compacting: false, remote: .off)
-            (kept.contextUsed, kept.contextWindow, kept.contextPct) = (reading.used, window, min(100, reading.used * 100 / window))
-            record.controls = kept
-        }
-        if let ceiling = settings.modeCeiling {
-            record.modeCeiling = ceiling
-            if let session = record.session { ModeCeilings.put(ceiling, for: session) }
-            chat?.setModeCeiling(ceiling)
-        }
-        if let fast = settings.fast {
-            record.fast = fast
-            record.controls?.fast = fast
-        }
-        if provider.planToggle != nil, let plan = settings.plan { record.planMode = plan }
-        if let allow = settings.planAllow {
-            record.planAllow = allow
-            record.controls?.planAllow = allow
-        }
-        if let opener = settings.opener {
-            record.opener = opener
-            chat?.opener = opener
-        }
-        if let reminder = settings.reminder { record.reminder = reminder }
-        if let point = settings.autoCompact {
-            record.autoCompact = point
-            record.controls?.autoCompactAt = point == 0 ? nil : point
-        }
-        if draft, let text = settings.draft, record.draft != (text.isEmpty ? nil : text) {
-            record.draft = text.isEmpty ? nil : text
-            record.draftRev = (record.draftRev ?? 0) + 1
-        }
-        if let chat {
-            if let fast = settings.fast { chat.launchFastMode = fast }
-            if let allow = settings.planAllow { chat.setPlanAllow(allow) }
-            if let point = settings.point { chat.setAutoCompact(point) }
+        for setting in ChatSettings.Setting.allCases {
+            switch setting {
+            case .modelId, .effort, .mode, .login, .arsenal:
+                break
+            case .context:
+                guard chat == nil, let reading = settings.contextReading, let window = reading.window else { break }
+                var kept =
+                    record.controls
+                    ?? LinkProtocol.ChatControls(
+                        modelId: record.modelId, effort: record.effort, fast: nil, fastOffered: false, planAllow: false, contextPct: nil,
+                        autoCompactAt: nil, compacting: false, remote: .off)
+                (kept.contextUsed, kept.contextWindow, kept.contextPct) = (reading.used, window, min(100, reading.used * 100 / window))
+                record.controls = kept
+            case .modeCeiling:
+                guard let ceiling = settings.modeCeiling else { break }
+                record.modeCeiling = ceiling
+                if let session = record.session { ModeCeilings.put(ceiling, for: session) }
+                chat?.setModeCeiling(ceiling)
+            case .fast:
+                guard let fast = settings.fast else { break }
+                record.fast = fast
+                record.controls?.fast = fast
+                chat?.launchFastMode = fast
+            case .plan:
+                if provider.planToggle != nil, let plan = settings.plan { record.planMode = plan }
+            case .planAllow:
+                guard let allow = settings.planAllow else { break }
+                record.planAllow = allow
+                record.controls?.planAllow = allow
+                chat?.setPlanAllow(allow)
+            case .autoCompact:
+                guard let point = settings.autoCompact else { break }
+                record.autoCompact = point
+                record.controls?.autoCompactAt = point == 0 ? nil : point
+                if let point = settings.point { chat?.setAutoCompact(point) }
+            case .opener:
+                guard let opener = settings.opener else { break }
+                record.opener = opener
+                chat?.opener = opener
+            case .draft:
+                guard draft, let text = settings.draft, record.draft != (text.isEmpty ? nil : text) else { break }
+                record.draft = text.isEmpty ? nil : text
+                record.draftRev = (record.draftRev ?? 0) + 1
+            case .reminder:
+                if let reminder = settings.reminder { record.reminder = reminder }
+            case .at, .changed:
+                break
+            }
         }
         try? saveRecord()
     }

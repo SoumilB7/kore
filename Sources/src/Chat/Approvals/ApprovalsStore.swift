@@ -6,6 +6,9 @@ package final class ApprovalsStore {
 
     package private(set) var pending: [Approval] = []
     package var offerImplementPlan = false
+    private var plansReady = 0
+
+    package var planReadyCard: String { "planReady-\(plansReady)" }
 
     package func apply(_ event: ChatEvent) {
         switch event {
@@ -15,6 +18,7 @@ package final class ApprovalsStore {
             remove(id)
         case .planReady:
             offerImplementPlan = true
+            plansReady += 1
         case .turnStarted:
             offerImplementPlan = false
         case .turnFinished:
@@ -33,5 +37,22 @@ package final class ApprovalsStore {
 
     package func remove(_ id: String) {
         pending.removeAll { $0.id == id }
+    }
+
+    package var ask: CardAsk? { pending.first?.ask ?? (offerImplementPlan ? .planReady : nil) }
+
+    package func ask(agent id: String) -> CardAsk? { pending.first { $0.agent == .sub(id) }?.ask }
+}
+
+package enum CardAsk: Sendable {
+    case permission, question, plan, planReady, signIn
+}
+
+extension Approval {
+    package var ask: CardAsk {
+        if signIn { return .signIn }
+        if plan != nil { return .plan }
+        if !questions.isEmpty { return .question }
+        return .permission
     }
 }

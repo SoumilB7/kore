@@ -6,7 +6,7 @@ public enum GuardDarwin {
     public static let ram: Int64 = {
         var v: UInt64 = 0
         var size = MemoryLayout<UInt64>.size
-        return sysctlbyname("hw.memsize", &v, &size, nil, 0) == 0 ? Int64(v) : 16 << 30
+        return sysctlbyname("hw.memsize", &v, &size, nil, 0) == 0 ? Int64(clamping: v) : 16 << 30
     }()
 
     static let swapVolume = FileManager.default.fileExists(atPath: "/System/Volumes/VM") ? "/System/Volumes/VM" : "/"
@@ -14,9 +14,9 @@ public enum GuardDarwin {
     public static func reading(at: Double) -> GuardReading {
         var swap = xsw_usage()
         var size = MemoryLayout<xsw_usage>.size
-        let swapUsed = sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0 ? Int64(swap.xsu_used) : 0
+        let swapUsed = sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0 ? Int64(clamping: swap.xsu_used) : 0
         var fs = statfs()
-        let free = statfs(swapVolume, &fs) == 0 ? Int64(fs.f_bavail) * Int64(fs.f_bsize) : Int64.max
+        let free = statfs(swapVolume, &fs) == 0 ? bytes(fs.f_bavail, fs.f_bsize) : Int64.max
         return GuardReading(at: at, pressure: int32("kern.memorystatus_vm_pressure_level") ?? 1,
                             freePercent: int32("kern.memorystatus_level") ?? 100, swapUsed: swapUsed,
                             compressed: int64("vm.compressor_bytes_used") ?? 0, diskFree: free)
@@ -56,20 +56,33 @@ public enum GuardDarwin {
                 String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
             }
             let comm = withUnsafeBytes(of: info.pbi_comm) { raw in String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self) }
-            out.append(GuardProcess(
-                pid: pid, ppid: Int32(info.pbi_ppid),
-                start: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1e6,
-                name: name.isEmpty ? comm : name, footprint: Int64(usage.ri_phys_footprint),
-                written: Int64(usage.ri_diskio_byteswritten)))
+            guard let process = process(
+                pid: pid, ppid: info.pbi_ppid, start: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1e6,
+                name: name.isEmpty ? comm : name, footprint: usage.ri_phys_footprint, written: usage.ri_diskio_byteswritten)
+            else { continue }
+            out.append(process)
         }
         return out
+    }
+
+    static let implausible: UInt64 = 1 << 48
+
+    static func process(pid: Int32, ppid: UInt32, start: Double, name: String, footprint: UInt64, written: UInt64) -> GuardProcess? {
+        guard footprint < implausible, written < implausible else { return nil }
+        return GuardProcess(pid: pid, ppid: Int32(clamping: ppid), start: start, name: name,
+                            footprint: Int64(clamping: footprint), written: Int64(clamping: written))
+    }
+
+    static func bytes(_ blocks: UInt64, _ size: UInt32) -> Int64 {
+        let (total, overflow) = blocks.multipliedReportingOverflow(by: UInt64(size))
+        return overflow ? .max : Int64(clamping: total)
     }
 
     public static func parent(_ pid: Int32) -> Int32? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_status != SZOMB else { return nil }
-        return Int32(info.pbi_ppid)
+        return Int32(clamping: info.pbi_ppid)
     }
 
     public static func start(_ pid: Int32) -> Double? {

@@ -160,6 +160,7 @@ extension HostDaemon {
     static func closeHold(_ hc: HostChat) -> ArsenalCloseHold {
         var hold = hc.chat?.arsenalCloseHold ?? ArsenalCloseHold()
         if !(hc.record.draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { hold.draft = true }
+        if !(hc.record.draftFiles ?? []).isEmpty { hold.attachments = true }
         return hold
     }
 

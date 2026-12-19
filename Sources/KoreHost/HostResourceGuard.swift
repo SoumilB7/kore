@@ -5,6 +5,7 @@ import src
 
 @MainActor
 package final class HostResourceGuard {
+
     package private(set) static var current: HostResourceGuard?
 
     package private(set) var engine: GuardEngine
@@ -12,16 +13,17 @@ package final class HostResourceGuard {
     private let chats: () -> [Chat]
     private let terminals: () -> [String]
     private let showOnTerminal: (String, String) -> Void
-    private let ending: @Sendable (@escaping @Sendable () -> Void) -> Void
+    private let ending: @Sendable (_ end: @escaping @Sendable () -> Void, _ ended: @escaping @MainActor @Sendable () -> Void) -> Void
     private let tick: Duration
     private let origin = ContinuousClock.now
     private var loop: Task<Void, Never>?
     private var tracking = 0
     private var working = false
+    private var stopping: Set<GuardProcess.Identity> = []
 
     package init(system: any GuardSystem, ram: Int64, tick: Duration = .seconds(2), chats: @escaping () -> [Chat],
                  terminals: @escaping () -> [String], showOnTerminal: @escaping (String, String) -> Void,
-                 ending: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { end in Task.detached(priority: .userInitiated) { end() } }) {
+                 ending: @escaping @Sendable (_ end: @escaping @Sendable () -> Void, _ ended: @escaping @MainActor @Sendable () -> Void) -> Void = { end, ended in Task.detached(priority: .userInitiated) { end(); await ended() } }) {
         self.system = system
         self.tick = tick
         self.chats = chats
@@ -84,7 +86,10 @@ package final class HostResourceGuard {
         for id in terminals() { known.insert(.terminal(id)) }
         let roots = GuardRoots.shared.identities(processes ?? []).filter { known.contains($0.value) }
         let system = system
-        let actions = engine.tick(reading, processes: processes, roots: roots, kore: getpid()) { system.link($0) }
+        let actions = engine.tick(reading, processes: processes, roots: roots, kore: getpid()) { system.link($0) }.filter { action in
+            guard case .stop(let unit, _) = action else { return true }
+            return !stopping.contains(unit.top)
+        }
         for action in actions { perform(action, table: processes ?? []) }
         return actions
     }
@@ -94,20 +99,25 @@ package final class HostResourceGuard {
         case .stop(let unit, let margins):
             let command = GuardLines.command(unit.named, arguments: system.arguments(unit.named.pid) ?? [])
             let line = GuardLines.stopped(command, unit: unit, margins: margins, on: GuardLines.box)
-            HostJournal.note("guard stop", ["owner": "\(unit.owner)", "command": command, "footprint": GuardLines.gb(unit.footprint), "margins": "\(margins)"])
+            HostJournal.note("guard stop", GuardLines.logFields(unit, margins, command: command))
             var targets = unit.isRoot ? [unit.top] : GuardLinux.subtree(unit.top, in: table)
             if !unit.isRoot { for m in unit.members where !targets.contains(m) { targets.append(m) } }
             let system = system
             let grace = engine.thresholds.killGrace
             let ends = targets
-            ending { system.end(ends, grace: grace) }
-            switch unit.owner {
-            case .chat(let id): chat(id)?.stopForResources(line: line, modelNote: GuardLines.modelNote(command, unit: unit, on: GuardLines.box), on: GuardLines.box)
-            case .terminal(let id): showOnTerminal(id, "⚠ " + line)
+            stopping.insert(unit.top)
+            ending({ system.end(ends, grace: grace) }) { [weak self] in
+                guard let self else { return }
+                self.stopping.remove(unit.top)
+                HostJournal.note("guard stopped", ["owner": "\(unit.owner)", "command": command])
+                switch unit.owner {
+                case .chat(let id): self.chat(id)?.stopForResources(line: line, modelNote: GuardLines.modelNote(command, unit: unit, on: GuardLines.box), on: GuardLines.box)
+                case .terminal(let id): self.showOnTerminal(id, "⚠ " + line)
+                }
             }
         case .notice(let unit, let margins):
             let command = GuardLines.command(unit.named, arguments: system.arguments(unit.named.pid) ?? [])
-            HostJournal.note("guard notice", ["owner": "\(unit.owner)", "command": command, "margins": "\(margins)"])
+            HostJournal.note("guard notice", GuardLines.logFields(unit, margins, command: command))
             let line = GuardLines.notice(command, margins: margins, on: GuardLines.box)
             switch unit.owner {
             case .chat(let id): chat(id)?.noteResources(line)

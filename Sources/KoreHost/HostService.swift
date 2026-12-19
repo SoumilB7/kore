@@ -88,6 +88,7 @@ package enum HostService {
     package static func install(
         _ kind: Kind, executable: String, home: URL, user: String, paths: HostPaths, run: HostRunner = system
     ) throws -> [String] {
+        BoxTailnet.pinBeside(executable: executable, to: paths.tailnetPin)
         switch kind {
         case .systemd:
             // Without linger, systemd stops the user manager and its units about 10 s after the last login ends.

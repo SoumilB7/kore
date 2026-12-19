@@ -23,6 +23,17 @@ extension Workspace {
 
     static func boxChatId(_ chat: Chat?) -> String? { (chat?.services as? BoxChatServices)?.chatId }
 
+    static func boxChat(alias: String, id: String) -> Chat? {
+        for workspace in boxWindows(alias) {
+            for tab in workspace.tabs {
+                for chat in [tab.chat] + (tab.board.map { Array($0.chats.values) } ?? []) {
+                    if let chat, (chat.services as? BoxChatServices)?.chatId == id { return chat }
+                }
+            }
+        }
+        return nil
+    }
+
     func boxLayoutWindow(editedAt: Int64) -> LayoutWindow? {
         guard let box else { return nil }
         let shown = boxChatTabs
@@ -57,7 +68,11 @@ extension Workspace {
 
     private static func wantedSections(_ model: BoardModel, _ state: BoxLayoutState) -> [BoxLayoutPlan.Section] {
         model.board.sections.map { section in
-            .init(key: section.id.uuidString, boxId: state.sections[section.id], name: section.name, chatIds: section.tiles.compactMap { boxChatId(model.chats[$0.id]) })
+            let boxId = state.sections[section.id]
+            let mine = section.swatch?.rawValue
+            let said: String?? = boxId.flatMap { state.swatches[$0] != mine ? .some(mine) : nil }
+            return .init(
+                key: section.id.uuidString, boxId: boxId, name: section.name, chatIds: section.tiles.compactMap { boxChatId(model.chats[$0.id]) }, swatch: said)
         }
     }
 
@@ -113,8 +128,9 @@ extension Workspace {
 
     private func boxBoardTab(_ title: String, id: String, _ there: LinkTab.Board, _ state: BoxLayoutState) -> ChatTab {
         let sections = there.sections.map { section -> BoardSection in
-            let made = BoardSection(name: section.name)
+            let made = BoardSection(name: section.name, swatch: section.swatch.flatMap(Swatch.init(rawValue:)))
             state.sections[made.id] = section.id
+            state.swatches[section.id] = section.swatch
             return made
         }
         var board = Board(name: title.isEmpty ? "Board" : title)
@@ -141,14 +157,16 @@ extension Workspace {
         var mine: [String: UUID] = [:]
         for section in model.board.sections { if let id = state.sections[section.id] { mine[id] = section.id } }
         for section in there.sections {
+            state.swatches[section.id] = section.swatch
             guard let id = mine[section.id] else {
-                let new = BoardSection(name: section.name)
+                let new = BoardSection(name: section.name, swatch: section.swatch.flatMap(Swatch.init(rawValue:)))
                 model.edit { $0.addSection(at: .right, new) }
                 state.sections[new.id] = section.id
                 mine[section.id] = new.id
                 continue
             }
             if !section.name.isEmpty, model.board.section(id)?.name != section.name { model.edit { $0.rename(id, to: section.name) } }
+            if model.board.section(id)?.swatch?.rawValue != section.swatch { model.edit { $0.setSwatch(id, section.swatch.flatMap(Swatch.init(rawValue:))) } }
         }
         let on = Set(there.sections.flatMap(\.chatIds))
         for tile in model.board.tiles {
@@ -245,6 +263,7 @@ final class BoxLayoutState {
     var unplaced: Set<String> = []
     var boards: [UUID: String] = [:]
     var sections: [UUID: String] = [:]
+    var swatches: [String: String] = [:]
     var seen: [String: Set<String>] = [:]
     var closedBoards: Set<String> = []
 }

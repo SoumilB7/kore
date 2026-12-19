@@ -100,20 +100,8 @@ final class HistorySearchesWords: ChatStoryline {
 
     override func steps() -> [any Step] {
         let provider = variant.provider ?? "claude"
-        let (found, other) = ("searched-\(provider)", "unrelated-\(provider)")
-        let seed: [any Step] = [
-            Do("Two chats in the folder's history") { story in
-                let world = ScriptedWorld.shared
-                world.sessions[found] = (0..<30).flatMap { MessageRailMarks.turn($0, found, say: $0 == 4 ? "It was the zebra crossing." : nil) }
-                for (id, title, zebra) in [(found, "Road work", true), (other, "Paint job", false)] {
-                    let file = provider == "claude" ? ClaudeHistory.transcript(sessionId: id, in: story.folder) : story.outputs.appendingPathComponent("\(id).jsonl")
-                    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try Self.history(provider, session: id, folder: story.folder, zebra: zebra).write(to: file, atomically: true, encoding: .utf8)
-                    if provider != "claude" { world.list(id, provider: provider, folder: story.folder, title: title, file: file) }
-                }
-            },
-        ]
-        return seed + super.steps() + [
+        let (found, other) = Self.chats(provider)
+        return [Self.seed(provider)] + super.steps() + [
             Press(.id(StoryID.Titlebar.history)),
             WaitForElement(.id(StoryID.History.row(found))),
             Click(.id(StoryID.History.search)),
@@ -126,6 +114,22 @@ final class HistorySearchesWords: ChatStoryline {
         ] + MessageRailMarks.atTop(4) + [
             Snapshot("history-search-opened"),
         ]
+    }
+
+    static func chats(_ provider: String) -> (found: String, other: String) { ("searched-\(provider)", "unrelated-\(provider)") }
+
+    static func seed(_ provider: String) -> any Step {
+        let (found, other) = chats(provider)
+        return Do("Two chats in the folder's history") { story in
+            let world = ScriptedWorld.shared
+            world.sessions[found] = (0..<30).flatMap { MessageRailMarks.turn($0, found, say: $0 == 4 ? "It was the zebra crossing." : nil) }
+            for (id, title, zebra) in [(found, "Road work", true), (other, "Paint job", false)] {
+                let file = provider == "claude" ? ClaudeHistory.transcript(sessionId: id, in: story.folder) : story.outputs.appendingPathComponent("\(id).jsonl")
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try history(provider, session: id, folder: story.folder, zebra: zebra).write(to: file, atomically: true, encoding: .utf8)
+                if provider != "claude" { world.list(id, provider: provider, folder: story.folder, title: title, file: file) }
+            }
+        }
     }
 
     private static func history(_ provider: String, session: String, folder: URL, zebra: Bool) -> String {
@@ -142,5 +146,28 @@ final class HistorySearchesWords: ChatStoryline {
                 #"{"timestamp":"2026-10-20T09:00:01.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"\#(answer)"}]}}"#,
             ]
         }.joined(separator: "\n") + "\n"
+    }
+}
+
+final class HistoryFindsInTheChatInFront: ChatStoryline {
+    override class var tags: Set<Tag> { [.chat, .gate] }
+
+    override func steps() -> [any Step] {
+        let provider = variant.provider ?? "claude"
+        let found = HistorySearchesWords.chats(provider).found
+        return [HistorySearchesWords.seed(provider)] + super.steps() + [
+            Press(.id(StoryID.Titlebar.history)),
+            WaitForElement(.id(StoryID.History.row(found))),
+            Press(.id(StoryID.History.row(found))),
+            WaitForElement(.id(StoryID.Transcript.rail)),
+            WaitIdle(),
+            Press(.id(StoryID.Titlebar.history)),
+            WaitForElement(.id(StoryID.History.row(found))),
+            Click(.id(StoryID.History.search)),
+            WaitForFocus(.id(StoryID.History.search)),
+            TypeText("Zebra"),
+            ExpectElement(.id(StoryID.History.row(found))),
+            Press(.id(StoryID.History.row(found))),
+        ] + MessageRailMarks.atTop(4)
     }
 }

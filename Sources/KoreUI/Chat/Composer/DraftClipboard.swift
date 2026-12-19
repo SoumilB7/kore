@@ -1,4 +1,5 @@
 import AppKit
+import HostClient
 import KoreCore
 import src
 import UniformTypeIdentifiers
@@ -8,6 +9,7 @@ struct DraftClipboard: Codable, Equatable, Sendable {
         let path: String
         let name: String
         let image: Data?
+        var box: String? = nil
     }
 
     let provider: String
@@ -29,9 +31,12 @@ struct DraftClipboard: Codable, Equatable, Sendable {
         self.files = files
     }
 
-    init(provider: String, text: String, command: SlashCommand?, attachments: [Attachment]) {
+    init(provider: String, text: String, command: SlashCommand?, attachments: [Attachment], box: String? = nil) {
         let files = attachments.compactMap { attachment in
-            attachment.url.map { File(path: $0.path, name: attachment.name, image: nil) }
+            attachment.url.map { url in
+                BoxFileRef.path(url).map { File(path: $0, name: attachment.name, image: nil, box: box ?? "") }
+                    ?? File(path: url.path, name: attachment.name, image: nil)
+            }
         }
         self.init(provider: provider, text: text, command: command.map(ChatDraft.Command.init), files: files)
     }
@@ -44,14 +49,14 @@ struct DraftClipboard: Codable, Equatable, Sendable {
         DraftClipboard(
             provider: provider, text: text, command: command,
             files: files.map { file in
-                guard file.image == nil, pictures.contains(file.path) else { return file }
+                guard file.image == nil, file.box == nil, pictures.contains(file.path) else { return file }
                 return File(path: file.path, name: file.name, image: FileBytes.read(URL(fileURLWithPath: file.path), cap: Self.maxImageBytes))
             })
     }
 
     @MainActor @discardableResult
-    static func copy(provider: String, text: String, command: SlashCommand?, attachments: [Attachment], to board: NSPasteboard) -> Task<Void, Never>? {
-        let draft = DraftClipboard(provider: provider, text: text, command: command, attachments: attachments)
+    static func copy(provider: String, text: String, command: SlashCommand?, attachments: [Attachment], box: String? = nil, to board: NSPasteboard) -> Task<Void, Never>? {
+        let draft = DraftClipboard(provider: provider, text: text, command: command, attachments: attachments, box: box)
         draft.write(to: board)
         let pictures = Self.pictures(attachments)
         guard !pictures.isEmpty else { return nil }
@@ -74,7 +79,7 @@ struct DraftClipboard: Codable, Equatable, Sendable {
         draft.setData(data, forType: Self.type)
         let plain = plainText
         if !plain.isEmpty { draft.setString(plain, forType: .string) }
-        let items = [draft] + files.map { file in
+        let items = [draft] + files.filter { $0.box == nil }.map { file in
             let item = NSPasteboardItem()
             item.setString(URL(fileURLWithPath: file.path).absoluteString, forType: .fileURL)
             if let image = file.image, let type = UTType(filenameExtension: (file.name as NSString).pathExtension) {
@@ -99,15 +104,16 @@ struct DraftClipboard: Codable, Equatable, Sendable {
         data(on: board).flatMap(decode)
     }
 
-    @MainActor static func pasting(from board: NSPasteboard) -> Task<(DraftClipboard, [URL])?, Never>? {
+    @MainActor static func pasting(from board: NSPasteboard, box: String? = nil) -> Task<(DraftClipboard, [URL])?, Never>? {
         guard let data = data(on: board) else { return nil }
-        return Task { await FileBytes.off { decode(data).map { ($0, $0.urls()) } } }
+        return Task { await FileBytes.off { decode(data).map { ($0, $0.urls(box: box)) } } }
     }
 
     static func isOn(_ board: NSPasteboard) -> Bool { board.availableType(from: [type]) != nil }
 
-    func urls() -> [URL] {
+    func urls(box: String? = nil) -> [URL] {
         files.compactMap { file in
+            if let from = file.box { return from == box ? BoxFileRef.url(file.path) : nil }
             var folder: ObjCBool = false
             if FileManager.default.fileExists(atPath: file.path, isDirectory: &folder) {
                 return URL(fileURLWithPath: file.path, isDirectory: folder.boolValue)

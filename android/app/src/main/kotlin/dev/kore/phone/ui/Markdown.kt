@@ -40,6 +40,13 @@ object Markdown {
         ) repeat(2) { lines.removeAt(lines.lastIndex) }
     }
 
+    fun marker(item: JsonObject, ordered: Boolean, n: Int): Pair<String, String?> =
+        when ((item["task"] as? kotlinx.serialization.json.JsonPrimitive)?.content) {
+            "true" -> "☑" to "done"
+            "false" -> "☐" to "not done"
+            else -> (if (ordered) "$n." else "•") to null
+        }
+
     internal data class Line(val text: String, val offset: Int, val last: Boolean = false)
 
     private fun blocks(lines: List<Line>): List<Pair<Int, JsonObject>> {

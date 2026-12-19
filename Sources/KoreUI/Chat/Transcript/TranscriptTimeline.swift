@@ -13,6 +13,7 @@ struct TranscriptTimeline: View, Equatable {
     @StateObject private var followTaken = Held(0)
     @StateObject private var wasFollowing = Held(true)
     @StateObject private var inputsSeen = Held(0)
+    @StateObject private var movesSeen = Held(0)
     @StateObject private var openMessages = Held((count: 0, followed: false))
     @StateObject private var zoomFollowing = Held(Bool?.none)
     @StateObject private var zoomRejoining = Held(false)
@@ -47,9 +48,11 @@ struct TranscriptTimeline: View, Equatable {
     @StateObject private var seen = Held([CGFloat]())
     @StateObject private var seenShown = Held([CGFloat]())
     @StateObject private var textScale = Held(CGFloat?.none)
+    @StateObject private var zoomPlace = Held((text: TextPoint, y: CGFloat, size: CGSize, offset: CGFloat, top: CGFloat, inputs: Int, until: Date, held: CGFloat?)?.none)
     @StateObject private var renewing = Held(Date?.none)
     @StateObject private var blankCheck = Held((task: Task<Void, Never>?.none, due: Date.distantPast, soon: false))
     @StateObject private var remounts = Held(0)
+    @StateObject private var hiddenAtEnd = Held(Int?.none)
     @StateObject private var remountedAt = Held([Date]())
     @StateObject private var settling = Held((offset: CGFloat?, until: Date, limit: Date)?.none)
     @StateObject private var mount = Local(0)
@@ -114,7 +117,9 @@ struct TranscriptTimeline: View, Equatable {
             .id(mount.value)
             .overlay(alignment: .trailing) {
                 if !hidden, !band {
-                    MessageRail(store: store, tracker: sticky, reading: reading.value, atEnd: following.value, actions: actions) { id in
+                    MessageRail(store: store, tracker: sticky, reading: reading.value, atEnd: following.value, actions: actions,
+                        readerInputs: { shift.readerInputs }
+                    ) { id in
                         following.value = false
                         letGo()
                         pageKeep.value = nil
@@ -142,6 +147,7 @@ struct TranscriptTimeline: View, Equatable {
             .accessibilityAction(named: Text("Copy Selection")) { store.selection.copy() }
             .scrollPosition(binding)
             .defaultScrollAnchor(.bottom, for: .alignment)
+            .onReceive(NotificationCenter.default.publisher(for: Zoom.willChange)) { _ in keepPlaceAcrossZoom() }
             .onScrollPhaseChange { old, new, context in
                 ScrollLog.write("phase", "\(old)->\(new) off=\(ScrollLog.n(context.geometry.contentOffset.y)) follow=\(following.value) in=\(shift.readerInputs)")
                 gesturing.value = new != .idle
@@ -183,6 +189,7 @@ struct TranscriptTimeline: View, Equatable {
                 }
                 shift.laidOut(at: new[1])
                 seen.value = new
+                holdZoomPlace()
                 if !shift.keep(), !widthHold.holding, old.count == new.count, new[4] == old[4] {
                     let grew = following.value && new[0] > old[0]
                     let pinned = following.value && !Self.readerLeft(inputs: shift.readerInputs, taken: followTaken.value)
@@ -228,7 +235,8 @@ struct TranscriptTimeline: View, Equatable {
                 if Self.takesEnd(following: following.value, was: wasFollowing.value, atEnd: atEnd, movedUp: offset < geometry.value.offset - 1) {
                     followTaken.value = inputsSeen.value
                 }
-                let readerMovedNow = shift.readerInputs != inputsSeen.value
+                let readerMovedNow = shift.readerMoves != movesSeen.value && shift.lastMoveReaders
+                movesSeen.value = shift.readerMoves
                 inputsSeen.value = shift.readerInputs
                 wasFollowing.value = following.value
                 let readerLeft = Self.readerLeft(inputs: shift.readerInputs, taken: followTaken.value)
@@ -418,7 +426,11 @@ struct TranscriptTimeline: View, Equatable {
             }
             .onChange(of: hidden) { _, hidden in
                 countOnScreen()
-                if hidden { actions.unloadOld() }
+                guard hidden else { return }
+                let seen = seenShown.value
+                let atEnd = following.value || (seen.count == 5 && seen[1] + seen[2] >= seen[0] - Self.atBottom)
+                hiddenAtEnd.value = atEnd ? shift.readerInputs : nil
+                actions.unloadOld()
             }
             .onChange(of: store.unloads) { renewOutOfSight() }
             .onChange(of: sections.isEmpty) { _, empty in if !empty { landHistory(sections.count) } }
@@ -455,6 +467,14 @@ struct TranscriptTimeline: View, Equatable {
                     checkBlank()
                     guard new[1] == 0 else { return }
                     let showing = old[1] == 1
+                    if showing {
+                        if Self.backAtEndOnShow(hiddenAtEnd: hiddenAtEnd.value, inputs: shift.readerInputs, following: following.value) {
+                            ScrollLog.write("follow", "hidden-at-end")
+                            following.value = true
+                            followTaken.value = shift.readerInputs
+                        }
+                        hiddenAtEnd.value = nil
+                    }
                     if showing, old[0] == new[0], glidingUntil.value.map({ Date() >= $0 }) ?? true { return }
                     if Self.renewsOnShow(showing: showing, grew: old[0] != new[0], following: following.value, magnified: shift.isMagnified) {
                         renewAtEnd()
@@ -648,7 +668,7 @@ struct TranscriptTimeline: View, Equatable {
             }
             blankCheck.value.task = nil
             blankCheck.value.soon = false
-            guard !store.sections.isEmpty, seen.value.count == 5, shift.windowVisible || StoryHost.installed else { return }
+            guard !store.sections.isEmpty, seen.value.count == 5, shift.windowShows else { return }
             let (height, offset, visible) = (seen.value[0], seen.value[1], seen.value[2])
             let frames = shift.frames
             let drawn = shift.drawn
@@ -695,8 +715,8 @@ struct TranscriptTimeline: View, Equatable {
     }
 
     private func rebuild(_ offset: CGFloat) {
-        if !following.value, remounts.value == 0 {
-            if let row = widthHold.anchor(at: offset + insetTop.value) {
+        if !following.value {
+            if remounts.value == 0, let row = widthHold.anchor(at: offset + insetTop.value) {
                 rebuildKeep.value = (row.id, row.y, widthHold.height(of: row.id))
             } else {
                 settle(at: offset)
@@ -724,6 +744,7 @@ struct TranscriptTimeline: View, Equatable {
         ScrollLog.write("renew-at-end")
         following.value = true
         inputsSeen.value = shift.readerInputs
+        movesSeen.value = shift.readerMoves
         followTaken.value = shift.readerInputs
         glidingUntil.value = nil
         glideCut.value = store.sentAt
@@ -832,6 +853,10 @@ struct TranscriptTimeline: View, Equatable {
         !settling && offset > was + 1 && offset + visible >= height - atBottom
     }
 
+    static func backAtEndOnShow(hiddenAtEnd: Int?, inputs: Int, following: Bool) -> Bool {
+        !following && hiddenAtEnd == inputs
+    }
+
     static func renewsOnShow(showing: Bool, grew: Bool, following: Bool, magnified: Bool) -> Bool {
         showing && grew && following && !magnified
     }
@@ -850,6 +875,39 @@ struct TranscriptTimeline: View, Equatable {
             shift.aim()
             withTransaction(instant) { proxy.scrollTo(Self.end, anchor: .bottom) }
         }
+    }
+
+    private func keepPlaceAcrossZoom() {
+        let g = seen.value
+        zoomPlace.value = nil
+        guard !hidden, !following.value, !shift.zoomAdjusting, g.count == 5, g[1] + g[2] < g[0] - Self.atBottom,
+            let top = viewTop(), let place = store.selection.place(at: CGPoint(x: g[4] / 3, y: g[1] + g[2] / 2))
+        else { return }
+        ScrollLog.write("zoom-place", "text=\(place.text) y=\(ScrollLog.n(place.y)) mid=\(ScrollLog.n(g[1] + g[2] / 2)) top=\(ScrollLog.n(top))")
+        zoomPlace.value = (place.text, place.y, place.size, g[1], top, shift.readerInputs, Date() + WidthHold.lasts, nil)
+        store.selection.placeLaidOut = { [self] in holdZoomPlace() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + WidthHold.lasts) { [weak selection = store.selection] in selection?.placeLaidOut = nil }
+    }
+
+    private func holdZoomPlace() {
+        guard let kept = zoomPlace.value else { return }
+        guard Date() < kept.until, shift.readerInputs == kept.inputs, !following.value, !shift.zoomAdjusting else {
+            zoomPlace.value = nil
+            return
+        }
+        guard let y = store.selection.y(of: kept.text, laidOutFrom: kept.size), let top = viewTop() else { return }
+        let offset = kept.offset + y - kept.y + kept.top - top
+        guard kept.held.map({ abs($0 - offset) > 0.5 }) ?? true else { return }
+        zoomPlace.value?.held = offset
+        geometry.value.offset = offset
+        widthHold.rest = (offset, false)
+        ScrollLog.write("hold", "why=zoom place=\(ScrollLog.n(offset)) y=\(ScrollLog.n(y)) top=\(ScrollLog.n(top))")
+        shift.hold(.offset(offset), until: Date() + WidthHold.lasts)
+    }
+
+    private func viewTop() -> CGFloat? {
+        guard let clip = store.selection.responder?.enclosingScrollView?.contentView else { return nil }
+        return clip.convert(CGPoint(x: 0, y: clip.bounds.minY), to: nil).y
     }
 
     private func scroll(_ position: Held<ScrollPosition>, to offset: CGFloat, why: String) {

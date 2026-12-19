@@ -324,6 +324,64 @@ struct NotebookEditorTests {
         #expect(document.notice == nil && !document.isDirty)
     }
 
+    static func savedNotebook(_ name: String, _ source: String) throws -> (URL, FileDocument, NotebookEditor) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-nb-\(name)-\(UUID().uuidString.prefix(6))")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("n.ipynb")
+        let original = Self.notebook([(.code, source)]).data()
+        try original.write(to: url)
+        let document = FileDocument(url: url, autoSave: Self.noAutoSave())
+        let e = NotebookEditor(notebook: try Notebook(data: original), url: url)
+        e.document = document
+        document.attachNotebook(e, read: original)
+        return (url, document, e)
+    }
+
+    @Test func reloadDropsTheUnsavedEditsAndReadsTheDisk() throws {
+        let (url, document, e) = try Self.savedNotebook("reload", "a = 1")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let state = NotebookState()
+        state.editor = e
+        state.token = document.revision
+        e.setSource(e.cells[0].id, "a = mine")
+        #expect(state.kept(token: document.revision + 1, discards: document.notebookDiscards) === e, "a redraw keeps unsaved edits")
+        let theirs = Self.notebook([(.code, "a = theirs")]).data()
+        try theirs.write(to: url)
+        document.diskChanged()
+        #expect(document.notice == .changed)
+        document.reloadInPlace()
+        #expect(!document.isDirty && document.notice == nil)
+        #expect(state.kept(token: document.revision, discards: document.notebookDiscards) == nil, "Reload reads the disk again")
+        e.reload(try Notebook(data: theirs))
+        document.attachNotebook(e, read: theirs)
+        document.notebookEdited()
+        #expect(e.cells[0].source == "a = theirs" && !document.isDirty && !e.notebookDirty)
+        #expect(document.save())
+        #expect(try Notebook(data: Data(contentsOf: url)).cells[0].source == "a = theirs")
+    }
+
+    @Test func aManualSaveNeverOverwritesAChangedNotebook() throws {
+        let (url, document, e) = try Self.savedNotebook("manual", "a = 1")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let second = Date(timeIntervalSinceReferenceDate: floor(Date().timeIntervalSinceReferenceDate) - 60)
+        try FileManager.default.setAttributes([.modificationDate: second], ofItemAtPath: url.path)
+        document.attachNotebook(e, read: try Data(contentsOf: url))
+        e.setSource(e.cells[0].id, "a = 2")
+        let stamp = try #require(TextFile.Stamp.of(url))
+        let theirs = Self.notebook([(.code, "a = 3")]).data()
+        try theirs.write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: second], ofItemAtPath: url.path)
+        #expect(TextFile.Stamp.of(url) == stamp, "same size and time: only the bytes differ")
+        #expect(!document.save())
+        #expect(document.notice == .changed && document.isDirty)
+        #expect(try Data(contentsOf: url) == theirs)
+        try Self.notebook([(.code, "a = 30")]).data().write(to: url)
+        #expect(!document.save(), "a changed stamp is refused too")
+        document.keepMine()
+        #expect(document.save())
+        #expect(try Notebook(data: Data(contentsOf: url)).cells[0].source == "a = 2")
+    }
+
     @Test func sourceAndPreviewHandTheUnsavedStateOver() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-nb-switch-\(UUID().uuidString.prefix(6))")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

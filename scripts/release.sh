@@ -102,18 +102,46 @@ mkdir -p "$OUT"
 built() { # build/release's copy into OUT, when OUT is another folder
     if [[ -f "build/release/$1" && ! "$OUT" -ef build/release ]]; then cp "build/release/$1" "$OUT/"; fi
 }
+# What a file is built from, as those sources are now (tracked and untracked): a file in OUT is
+# used again only while its <name>.key still matches, and the run says so.
+source_key() {
+    local paths
+    case $1 in
+        kore-host-linux-*) paths=(Sources Package.swift Package.resolved scripts/build-host.sh) ;;
+        kore-tailnet-*) paths=(tools/kore-tailnet scripts/build-tailnet.sh) ;;
+        kore.apk) paths=(android) ;;
+        *) print -r -- "$1"; return ;;
+    esac
+    { git ls-files -coz --exclude-standard -- $paths | xargs -0 shasum 2>/dev/null; print -r -- "$1" } | shasum | cut -c1-16
+}
+fresh() { [[ -f "$OUT/$1" && -f "$OUT/$1.key" && "$(<"$OUT/$1.key")" == "$(source_key $1)" ]] }
+want() { # <file> <build command…>: built unless OUT holds one of these very sources
+    local name=$1; shift
+    if fresh $name; then print "reused $name: built $(date -r "$OUT/$name" '+%Y-%m-%d %H:%M') from the same sources"; return; fi
+    [[ -f "$OUT/$name" ]] && print "rebuilding $name: the one in $OUT was built from other sources"
+    rm -f "$OUT/$name" "$OUT/$name.key" "build/release/$name"
+    "$@"
+    built $name
+    [[ -f "$OUT/$name" ]] && source_key $name > "$OUT/$name.key"
+    return 0
+}
 if [[ -z $PUBLISH ]]; then
 # A dry run may build fewer (KORE_HOST_ARCHS="x86_64"); a real run needs both.
 for arch in ${=${KORE_HOST_ARCHS:-x86_64 aarch64}}; do
-    [[ -f "$OUT/kore-host-linux-$arch.xz" ]] || { scripts/build-host.sh $arch; built kore-host-linux-$arch.xz; }
+    want kore-host-linux-$arch.xz scripts/build-host.sh $arch
 done
-[[ -f "$OUT/kore-tailnet-macos-arm64" ]] || { scripts/build-tailnet.sh macos-arm64; built kore-tailnet-macos-arm64; }
+want kore-tailnet-macos-arm64 scripts/build-tailnet.sh macos-arm64
 for arch in ${=${KORE_HOST_ARCHS:-x86_64 aarch64}}; do
-    [[ -f "$OUT/kore-tailnet-linux-$arch.xz" ]] || { scripts/build-tailnet.sh linux-$arch; built kore-tailnet-linux-$arch.xz; }
+    want kore-tailnet-linux-$arch.xz scripts/build-tailnet.sh linux-$arch
 done
 # The phone app, signed with the owner's keystore (a dry run leaves it out: no Keychain).
+if [[ -f "$OUT/kore.apk" ]] && ! fresh kore.apk; then
+    print "left out kore.apk: the one in $OUT was built from other sources"
+    rm -f "$OUT/kore.apk" "$OUT/kore.apk.key"
+fi
 if [[ ! -f "$OUT/kore.apk" && -z $DRY ]]; then
     android/scripts/sign-release.sh "$OUT"
+    [[ -f "$OUT/kore.apk" ]] && source_key kore.apk > "$OUT/kore.apk.key"
     # R8's mapping for this APK, kept on this Mac (never published): a crash from the field is
     # retraced with it. A later --prepare of the same version replaces it, as it does the APK.
     map=android/app/build/outputs/mapping/release/mapping.txt
@@ -132,6 +160,9 @@ git archive --format=tar.gz --prefix=kore/ -o "$OUT/kore-src.tar.gz" HEAD
 assets=()
 for name in kore-src.tar.gz kore-tailnet-macos-arm64 kore-tailnet-linux-x86_64.xz kore-tailnet-linux-aarch64.xz \
     kore-host-linux-x86_64.xz kore-host-linux-aarch64.xz kore-host.sh kore.apk; do
+    if [[ -f "$OUT/$name" && $name != kore-src.tar.gz && $name != kore-host.sh ]] && ! fresh $name; then
+        print -u2 "✘ $name in $OUT was built from other sources than these: nothing listed"; exit 1
+    fi
     if [[ -f "$OUT/$name" ]]; then assets+=($name)
     elif [[ -n $DRY ]]; then print "skipped $name (not built)"
     else print -u2 "$name wasn't built: nothing published"; exit 1; fi

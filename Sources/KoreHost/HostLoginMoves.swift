@@ -16,8 +16,16 @@ package final class HostLoginMoves {
         return false
     }
     nonisolated package static let codexKey = "codex:main"
+    nonisolated static let pauseLife: TimeInterval = 10 * 60
+    var now: () -> Date = Date.init
     private struct Saved: Codable, Sendable {
         var paused: [String: String] = [:]
+        var pausedAt: [String: Double]?
+
+        func live(_ login: String, at now: Date) -> Bool {
+            guard paused[login] != nil, let at = pausedAt?[login] else { return false }
+            return now.timeIntervalSince1970 - at < HostLoginMoves.pauseLife
+        }
     }
 
     private var saved: Saved
@@ -29,13 +37,40 @@ package final class HostLoginMoves {
         saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
     }
 
-    package func paused(_ login: String) -> Bool { saved.paused[login] != nil }
+    package func paused(_ login: String) -> Bool {
+        lapse()
+        return saved.paused[login] != nil
+    }
 
     nonisolated package static func isPaused(_ login: String, state: URL) -> Bool {
         guard let data = try? Data(contentsOf: state.appendingPathComponent("login-moves.json")),
             let saved = try? JSONDecoder().decode(Saved.self, from: data)
         else { return false }
-        return saved.paused[login] != nil
+        return saved.live(login, at: Date())
+    }
+
+    private func lapse() {
+        let at = now()
+        let gone = saved.paused.keys.filter { !saved.live($0, at: at) }
+        guard !gone.isEmpty else { return }
+        for login in gone {
+            HostJournal.note("login export", ["move": saved.paused[login], "login": login, "outcome": "lapsed"])
+            saved.paused[login] = nil
+            saved.pausedAt?[login] = nil
+        }
+        save()
+    }
+
+    private func pause(_ login: String, _ moveId: String) {
+        saved.paused[login] = moveId
+        saved.pausedAt = (saved.pausedAt ?? [:]).merging([login: now().timeIntervalSince1970]) { $1 }
+        save()
+    }
+
+    private func unpause(_ login: String) {
+        saved.paused[login] = nil
+        saved.pausedAt?[login] = nil
+        save()
     }
 
     private func save() {
@@ -181,14 +216,13 @@ package final class HostLoginMoves {
         guard let moveId = args.moveId, let login = args.login, accounts.exists(login), let url = credentials(login) else {
             return .refused(id, .goneLogin, "That login isn't on this box.")
         }
+        lapse()
         if let other = saved.paused[login], other != moveId { return .refused(id, .invalid, "busy") }
         let running = chatsOn(login)
         guard running == 0 else { return .refused(id, .invalid, "inUse:\(running)") }
-        saved.paused[login] = moveId
-        save()
+        pause(login, moveId)
         guard let data = try? Data(contentsOf: url), !data.isEmpty else {
-            saved.paused[login] = nil
-            save()
+            unpause(login)
             return .refused(id, .goneLogin, "notThere")
         }
         HostJournal.note("login export", ["move": moveId, "login": login, "outcome": "paused"])
@@ -197,6 +231,7 @@ package final class HostLoginMoves {
 
     package func exportCommit(_ args: ControlArgs, id: String) -> LoginMoveResult {
         guard let moveId = args.moveId else { return .refused(id, .invalid, "Name the move.") }
+        lapse()
         guard let login = saved.paused.first(where: { $0.value == moveId })?.key else {
             return LoginMoveResult(id: id, ok: true)
         }
@@ -208,8 +243,7 @@ package final class HostLoginMoves {
         } else if let dir = accounts.folder(login) {
             try? FileManager.default.removeItem(at: dir)
         }
-        saved.paused[login] = nil
-        save()
+        unpause(login)
         accounts.forget()
         HostJournal.note("login export", ["move": moveId, "login": login, "outcome": "deleted"])
         return LoginMoveResult(id: id, ok: true)
@@ -218,8 +252,7 @@ package final class HostLoginMoves {
     package func exportAbort(_ args: ControlArgs, id: String) -> LoginMoveResult {
         guard let moveId = args.moveId else { return .refused(id, .invalid, "Name the move.") }
         if let login = saved.paused.first(where: { $0.value == moveId })?.key {
-            saved.paused[login] = nil
-            save()
+            unpause(login)
             HostJournal.note("login export", ["move": moveId, "login": login, "outcome": "kept"])
         }
         return LoginMoveResult(id: id, ok: true)
@@ -318,14 +351,13 @@ package final class HostLoginMoves {
 
     private func codexExportPrepare(_ args: ControlArgs, id: String) -> LoginMoveResult {
         guard let moveId = args.moveId else { return .refused(id, .invalid, "Name the move.") }
+        lapse()
         if let other = saved.paused[Self.codexKey], other != moveId { return .refused(id, .invalid, "busy") }
         let running = codexChats()
         guard running == 0 else { return .refused(id, .invalid, "inUse:\(running)") }
-        saved.paused[Self.codexKey] = moveId
-        save()
+        pause(Self.codexKey, moveId)
         guard let data = try? Data(contentsOf: codexAuth), !data.isEmpty else {
-            saved.paused[Self.codexKey] = nil
-            save()
+            unpause(Self.codexKey)
             return .refused(id, .goneLogin, "notThere")
         }
         HostJournal.note("login export", ["cli": "codex", "move": moveId, "outcome": "paused"])

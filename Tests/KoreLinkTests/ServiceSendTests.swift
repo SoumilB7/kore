@@ -261,6 +261,43 @@ extension AgentChannelTests {
             #expect(chat[0]?["type"] as? String == "bye")
         }
 
+        @Test func stopAgentControlStopsServicesAndKeepsTheirRevoke() async throws {
+            let (rig, _) = try await rig()
+            let wasAllowed = Arsenal.shared.allowed
+            defer {
+                AgentTaps.setAllowed = nil
+                Arsenal.shared.adopt(allowed: wasAllowed)
+                AgentGrants.setEnabled(true)
+                finish(rig)
+            }
+            AgentTaps.setAllowed = { AgentGrants.setEnabled($0) }
+            AgentGrants.setEnabled(true)
+            Arsenal.shared.adopt(allowed: true)
+            let switchBoxes = Arsenal.shared.switchBoxes
+            var boxesSwitched: [Bool] = []
+            Arsenal.shared.switchBoxes = { boxesSwitched.append($0) }
+            defer { Arsenal.shared.switchBoxes = switchBoxes }
+            let pass = try grant("watcher")
+            AgentGrants.servicesChanged()
+            #expect(Arsenal.shared.servicesKept)
+            Arsenal.shared.stopAll()
+            #expect(!AgentGrants.enabled && !Arsenal.shared.allowed, "Stop agent control turns Arsenal off")
+            #expect(boxesSwitched == [false], "and every box's switch, so box services stop too")
+            let lines = await call(rig, "watcher", pass, [sendTo(AgentReads.short(rig.caller.id.uuidString), "still here")])
+            #expect(lines[0]?["type"] as? String == "bye" && lines[0]?["message"] as? String == AgentChannel.serviceOffLine, "\(String(describing: lines[0]?.object))")
+            #expect(!(await reached(MessageSender.serviceText("watcher", "still here"))))
+            #expect(rig.caller.arsenal == nil && ArsenalTitlebarButton.shown(rig.caller), "the Services menu stays one click away")
+            ArsenalServices.defaults = UserDefaults(suiteName: "kore-services-\(UUID().uuidString.prefix(6))")!
+            defer { ArsenalServices.defaults = .standard }
+            #expect(Arsenal.shared.tierItems(rig.caller).contains { $0.title == "Services" })
+            let binding = BoxBinding(alias: "kss-box", folder: "/home/me/app")
+            let boxChat = Chat(
+                provider: try #require(Registry.provider("claude")), folder: binding.folderURL, modeMemory: ModeMemory(defaults: nil),
+                compactMemory: AutoCompactMemory(defaults: nil), services: BoxChatServices(binding: binding, chatId: "kss1"))
+            #expect(!ArsenalTitlebarButton.shown(boxChat), "a box chat never shows the Mac's services")
+            #expect(!Arsenal.shared.tierItems(boxChat).contains { $0.title == "Services" })
+        }
+
         @Test func toNarrowsExactlyAndATitleNamesNone() async throws {
             let (rig, _) = try await rig([SendWakeTests.login])
             defer { finish(rig) }

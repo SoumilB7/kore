@@ -18,6 +18,9 @@ enum LinkActions {
     }
 
     static func apply(_ command: LinkCommand, chat: Chat?, files: [URL] = [], control: LinkControlLevel = .standard, fullAccess: Bool = false) -> Outcome {
+        if let held = chat?.heldLine {
+            if case .stop = command {} else { return .failed(.elsewhere, held) }
+        }
         if case .deny(let code, let message) = LinkPolicy.check(command, chat.map(LinkSnapshot.facts), control: control, fullAccess: fullAccess) {
             return .failed(code, message)
         }
@@ -30,7 +33,7 @@ enum LinkActions {
             return .done
         case .answer(_, let cardId, let action, _, let answers):
             guard let chat else { return .failed(.goneChat, "") }
-            if cardId == LinkSnapshot.planReadyID { return planReady(chat, action == .implement ? .implement : .stay) }
+            if cardId == chat.approvals.planReadyCard { return planReady(chat, action == .implement ? .implement : .stay) }
             guard let approval = chat.approvals.pending.first(where: { $0.id == cardId }) else {
                 return .failed(.goneCard, "That was answered or withdrawn.")
             }

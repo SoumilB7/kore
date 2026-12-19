@@ -140,11 +140,16 @@ final class TerminalPanel {
     @ObservationIgnored var environment = ProcessInfo.processInfo.environment
     @ObservationIgnored var shellPath: String?
     @ObservationIgnored var remote: (@MainActor (_ folder: URL?, _ draft: String?, _ history: String?) -> any TerminalSession)?
+    @ObservationIgnored var held: (@MainActor () -> String?)?
     @ObservationIgnored var left: (@MainActor () async -> [any TerminalSession])?
+    @ObservationIgnored private var finding = false
     private(set) var focusSerial = 0
     @ObservationIgnored private(set) var focusPending = false
 
-    init(folder: URL) { self.folder = folder }
+    init(folder: URL) {
+        self.folder = folder
+        held = { MacSides.shared.held(folder) }
+    }
     var active: TerminalEntry? { entries.first { $0.id == selected } }
 
     func title(of entry: TerminalEntry) -> String {
@@ -179,9 +184,20 @@ final class TerminalPanel {
             newShell()
             return
         }
+        guard !finding else { return }
+        finding = true
         Task { @MainActor [weak self] in
             let kept = await left()
-            guard let self, self.entries.isEmpty else { return kept.forEach { $0.close(immediately: false) } }
+            guard let self else { return kept.forEach { $0.leave() } }
+            self.finding = false
+            guard self.entries.isEmpty else {
+                for session in kept {
+                    let entry = TerminalEntry(shell: session)
+                    entry.view.suspendsRenderingWhenNotVisible = self.suspendsRenderingWhenNotVisible
+                    self.entries.append(entry)
+                }
+                return
+            }
             guard !kept.isEmpty else {
                 self.newShell()
                 return
@@ -197,8 +213,10 @@ final class TerminalPanel {
     }
 
     @discardableResult func newShell(draft: String? = nil, history: String? = nil, folder start: URL? = nil) -> TerminalEntry {
-        let session: any TerminalSession =
-            remote?(start, draft, history) ?? TerminalShell(folder: start ?? folder, draft: draft, history: history, executable: shellPath, environment: environment)
+        let session: any TerminalSession
+        if let remote { session = remote(start, draft, history) }
+        else if let why = held?() { session = HeldShell(why) }
+        else { session = TerminalShell(folder: start ?? folder, draft: draft, history: history, executable: shellPath, environment: environment) }
         let entry = TerminalEntry(shell: session)
         entry.view.suspendsRenderingWhenNotVisible = suspendsRenderingWhenNotVisible
         entries.append(entry)

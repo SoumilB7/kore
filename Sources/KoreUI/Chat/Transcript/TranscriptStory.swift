@@ -130,7 +130,7 @@ extension StoryTranscript {
         guard let view = selection.responder else { return nil }
         let p = view.convert(point, from: nil)
         var best: (entry: UUID, path: [Int], frame: CGRect)?
-        for (entry, texts) in selection.slots {
+        for (entry, texts) in selection.slots where selection.onScreen(entry) {
             for (path, slot) in texts where slot.frame.minY <= p.y && p.y <= slot.frame.maxY {
                 let d = max(0, slot.frame.minX - p.x, p.x - slot.frame.maxX)
                 if best == nil || d < max(0, best!.frame.minX - p.x, p.x - best!.frame.maxX) { best = (entry, path, slot.frame) }
@@ -236,6 +236,7 @@ extension StoryTranscript {
     package var readerAtEnd: Bool { store.readerAtEnd?() ?? false }
     package var endWhy: String { "\(store.storyEndWhy?() ?? "-"); on screen \(store.isOnScreen) (views \(store.viewsOnScreen), covered \(store.covered), hidden \(store.hidden)), unloads \(store.unloads)" }
     package var showing: Bool { !store.hidden }
+    package var drawPending: Bool { store.drawScheduled }
     package var drawnLayers: Int? { scrollView.flatMap(ScrollShift.drawn) }
     package func showAll() { store.showAll() }
     package var mapAgents: [String] {

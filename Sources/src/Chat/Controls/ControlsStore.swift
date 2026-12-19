@@ -119,7 +119,7 @@ package final class ControlsStore {
 
     package var planning: Bool { activeMode.id == "plan" }
 
-    func autoAllows(_ approval: Approval) -> Bool { planAllow && planning && approval.isPermission }
+    func autoAllows(_ approval: Approval, railed: Bool = false) -> Bool { planAllow && planning && approval.isPermission && (railed || PlanAllowRails.mayAllow(approval)) }
 
     func restorePlanAllow(chat session: String) { planAllow = memory.planAllow(chat: session) }
     package func keepPlanAllow(chat session: String) { memory.remember(planAllow: planAllow, chat: session) }

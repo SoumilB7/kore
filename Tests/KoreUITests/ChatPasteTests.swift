@@ -52,14 +52,31 @@ struct ChatPasteTests {
         var count = 7
         board.changeCount = { count }
         board.put(clip(Self.macA, cut: false))
-        board.taken()
+        board.taken(board.generation)
         #expect(board.clip != nil && board.pastesChat)
         board.put(clip(Self.box1, cut: true))
-        board.taken()
+        board.taken(board.generation)
         #expect(board.clip == nil && !board.pastesChat)
         board.put(clip(Self.macA, cut: false))
         count += 1
         #expect(board.clip != nil && !board.pastesChat)
+    }
+
+    @Test func aLineOrALateMoveActsOnlyOnTheCutItWasFor() {
+        let board = ChatClipboard()
+        let first = clip(Self.box1, cut: true)
+        board.put(first)
+        let asked = board.generation
+        #expect(board.holds(first, asked))
+        let second = ChatClipboard.Clip(spot: Self.macA, id: "s2", provider: "claude", title: "Build", cut: true)
+        board.put(second)
+        #expect(!board.holds(first, asked), "Stop and move asks again for the chat cut since")
+        board.taken(asked)
+        #expect(board.clip == second, "the first move finishing late keeps the newer cut")
+        board.put(first)
+        #expect(!board.holds(first, asked), "cutting the same chat again is a new request")
+        board.taken(board.generation)
+        #expect(board.clip == nil)
     }
 
     @Test func linesSayWhereFromAndWhereTo() {

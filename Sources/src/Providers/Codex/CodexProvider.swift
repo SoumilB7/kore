@@ -12,9 +12,9 @@ extension ProviderDescriptor {
         sessions: { folder in try? await CodexHistory.threads(in: folder) },
         setArchived: { id, archived, folder in
             if archived {
-                try? await CodexHistory.archive(id, in: folder)
+                (try? await CodexHistory.archive(id, in: folder)) != nil
             } else {
-                try? await CodexHistory.unarchive(id, in: folder)
+                (try? await CodexHistory.unarchive(id, in: folder)) != nil
             }
         },
         historyFile: { id, folder in try? await CodexHistory.rolloutPath(id, in: folder) },

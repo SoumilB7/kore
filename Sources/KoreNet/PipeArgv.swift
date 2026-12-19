@@ -18,6 +18,7 @@ package struct PipeArgv: Equatable, Sendable {
     static let longValues: [String: @Sendable (String) -> Bool] = [
         "--timeout": { Int($0).map { (0...86_400).contains($0) } ?? false },
         "--compress-level": { Int($0).map { (0...22).contains($0) } ?? false },
+        "--bwlimit": { Int($0).map { (1...10_000_000).contains($0) } ?? false },
         "--files-from": { $0 == "-" },
         "--modify-window": { Int($0) != nil },
         "--max-size": { $0.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." } },

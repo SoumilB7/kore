@@ -10,7 +10,7 @@ extension ChatTab {
 
 extension Workspace {
     func adoptMirrors() {
-        guard box == nil, !isClosed else { return }
+        guard box == nil, !isClosed, localCopy == nil else { return }
         guard let pair = PairedBox.pairFor(folder), pair.syncsChats else {
             for tab in tabs where tab.isMirror { close(tab, remember: false) }
             mirrorBinding = nil

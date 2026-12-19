@@ -217,11 +217,16 @@ extension Attachments {
     static func saveImage(_ data: Data) -> URL? {
         let isPNG = data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
         guard let png = isPNG ? data : ImageDecode.png(data) else { return nil }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Kore", isDirectory: true)
+        let directory = pictures
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appendingPathComponent("Image \(UUID().uuidString.prefix(6)).png")
-        return (try? png.write(to: url)) != nil ? url : nil
+        for _ in 0..<3 {
+            let url = directory.appendingPathComponent("Image \(UUID().uuidString.prefix(8)).png")
+            if (try? png.write(to: url, options: .withoutOverwriting)) != nil { return url }
+        }
+        return nil
     }
+
+    static var pictures: URL { KoreFolders.support.appendingPathComponent("Pictures", isDirectory: true) }
 
 
     static func chips(fromClaude content: JSONValue) -> [Attachment] {

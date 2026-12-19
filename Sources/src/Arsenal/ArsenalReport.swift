@@ -47,6 +47,7 @@ extension Chat {
             guard case .exited(let status) = event, status != 0, status != 15 else { return nil }
             return "\(provider.name) exited (code \(status))"
         case .endedTurn, .stopped:
+            if case .turnFinished(_, let ended, _) = event, let failure = Self.failureLine(ended) { return MessageSender.cut(failure, max: MessageSender.lastKept) }
             let turn: String? = if case .turnFinished(let turn, _, _) = event { turn } else { nil }
             let answer = transcriptView.entries.last { $0.kind == .answer && (turn == nil || $0.turn == turn) }
             return MessageSender.lastLine(of: answer?.text)
@@ -98,7 +99,23 @@ extension Chat {
     }
 
     static let arsenalRearmWindow: TimeInterval = 2 * 3600
+    static let ownerJoinedLine = "The owner joined."
+
+    static func failureLine(_ outcome: TurnOutcome) -> String? {
+        switch outcome {
+        case .failed(let why), .authFailed(let why), .limited(let why, _): "Failed: " + why
+        default: nil
+        }
+    }
     @MainActor static var arsenalNow: () -> Date = { Date() }
+
+    func arsenalOwnerTyped() {
+        guard arsenalReportTo != nil || arsenalRecord.reportTo != nil else { return arsenalNewMessage() }
+        arsenalOwnerJoined = true
+        arsenalReported = nil
+        arsenalRearmed = false
+        arsenalWakeTurnDue = false
+    }
 
     func arsenalNewMessage() {
         arsenalReportTo = nil
@@ -150,6 +167,10 @@ extension Chat {
         report.kind = .report
         report.outcome = outcome
         report.last = arsenalReportLast(event, outcome)
+        if arsenalOwnerJoined, outcome != .waitingOnCard {
+            arsenalOwnerJoined = false
+            report.last = MessageSender.cut(Self.ownerJoinedLine + (report.last.map { " " + $0 } ?? ""), max: MessageSender.lastKept)
+        }
         if outcome == .waitingOnCard {
             if let card = arsenalCardToReport { arsenalCardsReported.insert(card.id) }
             if let to { arsenalReportTo = to }

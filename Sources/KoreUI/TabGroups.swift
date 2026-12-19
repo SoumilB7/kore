@@ -46,8 +46,8 @@ extension Workspace {
     package func newGroup(with tab: ChatTab) -> UUID {
         let new = TabGroup(color: tabGroups.nextColor())
         if boxLayoutHeld() { return new.id }
-        tabGroups.add(new)
         if tabGroups.member[tab.id] != nil { removeFromGroup(tab) }
+        tabGroups.add(new)
         tabGroups.set(tab.id, to: new.id)
         tabGroups.normalize(order: tabs.map(\.id))
         UILog.event("tab-group", ["action": "made", "group": new.id.uuidString])

@@ -65,6 +65,10 @@ extension AgentChannel {
 
     package static var wakePatience: Duration = .seconds(40)
 
+    static func awayLine(_ alias: String) -> String {
+        "\(NodeNames.name(alias)) can't be reached now: Kore keeps the message and sends it once it's back"
+    }
+
     private func wake(_ ref: String, _ args: AgentArgs, _ client: Client, _ id: String, in scope: Workspace?) -> String? {
         let quoted = "\u{201C}\(ref.prefix(80))\u{201D}"
         guard let own = callerChat(client), let home = AgentReads.workspace(of: own) else {
@@ -227,10 +231,15 @@ extension AgentChannel {
                 answer(.success("Its CLI is starting: the message goes once it's up (kore_wait \(short) waits for it)."))
                 return
             }
+            if let alias = chat.boxAway {
+                answer(.success(Self.awayLine(alias) + " (kore log \(short) shows it)."))
+                return
+            }
             once.patience = Task { @MainActor in
                 try? await Task.sleep(for: Self.wakePatience)
                 guard !Task.isCancelled else { return }
-                answer(.success("Its CLI is still starting: the message goes once it has (kore log \(short) shows it)."))
+                let line = chat.isWaitingForNetwork ? "Offline: it sends when the network is back" : "Its CLI is still starting: the message goes once it has"
+                answer(.success(line + " (kore log \(short) shows it)."))
             }
         }
     }

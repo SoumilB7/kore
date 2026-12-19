@@ -159,6 +159,7 @@ extension HostDaemon {
     }
 
     package func devicesChanged() {
+        resetAskedSides()
         endRevoked()
         dropRevokedBuild()
         tellKeyChanges()
@@ -171,6 +172,7 @@ extension HostDaemon {
         pipes.stop { live[$0] ?? true }
         let grants = GrantStore(paths.grants).names()
         terminals.end(heldBy: { book == nil ? false : live[$0] ?? true }, grantGone: { name in grants.map { !$0.contains(name) } ?? false })
+        homeSides()
     }
 
     func sendPending(to client: LinkClient) {
@@ -197,6 +199,11 @@ extension HostDaemon {
             }
         }
         terminals.rehome(grant, to: id)
+        do {
+            try sides?.rehome(grant, to: id)
+        } catch {
+            HostJournal.note("side rehome failed", ["grant": grant, "error": "\(error)"], level: .error)
+        }
         if let limits = rateLimits.removeValue(forKey: grant) { rateLimits[id] = limits }
     }
 

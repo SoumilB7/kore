@@ -98,6 +98,7 @@ struct TileView: View {
 struct TileMark: View {
     let chat: Chat
     let state: BoardTileState
+    let tile: UUID
 
     var body: some View {
         switch state {
@@ -123,7 +124,17 @@ struct TileMark: View {
                 .overlay(alignment: .topTrailing) {
                     Circle().fill(Theme.accent).frame(width: Size.dot, height: Size.dot).offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
                 }
-        case .waiting, .idle:
+        case .waiting:
+            Group {
+                if TabWork.running(chat) {
+                    ProgressView().controlSize(.small).frame(width: Size.spinner, height: Size.spinner)
+                        .colorMultiply(WorkingSpinner.tint(chat.provider, arsenal: chat.arsenal))
+                } else {
+                    ChatLogo(chat: chat, size: Size.logoTab)
+                }
+            }
+            .needsYou(chat.needsYou, story: StoryID.Board.tile(tile))
+        case .idle:
             ChatLogo(chat: chat, size: Size.logoTab)
         }
     }
@@ -140,7 +151,7 @@ private struct ChipView: View {
         let summary = ChatSummary(chat)
         HStack(spacing: Space.md) {
             HStack(spacing: Space.md) {
-                TileMark(chat: chat, state: state)
+                TileMark(chat: chat, state: state, tile: tile)
                 Text(summary.title)
                     .font(TextStyle.bodyMedium)
                     .foregroundStyle(Theme.text)
@@ -181,7 +192,7 @@ private struct TileHeader: View {
 
     var body: some View {
         HStack(spacing: Space.md) {
-            TileMark(chat: chat, state: state)
+            TileMark(chat: chat, state: state, tile: tile)
             Text(chat.title)
                 .font(TextStyle.bodyMedium)
                 .foregroundStyle(Theme.text)

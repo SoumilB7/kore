@@ -62,6 +62,50 @@ struct ResourceGuardTests {
         #expect(steady.allSatisfy { $0.1 == .calm })
     }
 
+    static func tight(_ at: Double) -> GuardReading {
+        GuardReading(at: at, pressure: 2, freePercent: 12, swapUsed: 2 * GB, compressed: 6 * GB, diskFree: 5 * GB - Int64(at / 60 * 1.2 * Double(GB)))
+    }
+
+    static func writing(_ mb: Int64) -> [GuardProcess] {
+        table(growth: 0).map { $0.pid == 302 ? p(302, 301, "swift-frontend", 900, written: mb) : $0 }
+    }
+
+    @Test func aBuildWritingOnATightDiskIsSaidButNeverStopped() {
+        let verdicts = Self.run(4, Self.tight)
+        #expect(!verdicts.contains { Self.isExtreme($0.1) })
+        #expect(verdicts.contains { if case .notice(let m) = $0.1 { m.cause == .disk } else { false } })
+        var e = GuardEngine(t)
+        var actions: [GuardAction] = []
+        for at in stride(from: 0.0, through: 240, by: 2) {
+            actions += e.tick(Self.tight(at), processes: Self.writing(Int64(at / 60 * 1228)), roots: Self.roots, kore: 100, link: Self.link)
+        }
+        #expect(!actions.contains { if case .stop = $0 { true } else { false } })
+        let notices = actions.compactMap { if case .notice(let u, let m) = $0 { (u, m) } else { nil } }
+        #expect(notices.count == 1 && notices.first?.0.top.pid == 300 && notices.first?.1.cause == .disk)
+        #expect(notices.first.map { GuardLines.notice("swift build", margins: $0.1) }
+            == "The Mac is running low on disk: `swift build` here is writing 1.2 GB/min.")
+    }
+
+    @Test func aLeakIsStoppedEvenWhileABuildWritesMore() {
+        var e = GuardEngine(t)
+        var stops: [GuardUnit] = []
+        for at in stride(from: 0.0, through: 240, by: 2) {
+            let grown = at / 60 * 1.5
+            let r = GuardReading(at: at, pressure: 2, freePercent: 10, swapUsed: Int64(grown * Double(Self.GB)), compressed: 6 * Self.GB,
+                                 diskFree: Int64((9 - grown * 2) * Double(Self.GB)))
+            let leak = Int64(at / 60 * 1536)
+            let table = Self.table(growth: 0).map { p -> GuardProcess in
+                switch p.pid {
+                case 302: Self.p(302, 301, "swift-frontend", 900, written: leak * 2)
+                case 502: Self.p(502, 501, "Python", 600 + leak)
+                default: p
+                }
+            }
+            for case .stop(let unit, _) in e.tick(r, processes: table, roots: Self.roots, kore: 100, link: Self.link) { stops.append(unit) }
+        }
+        #expect(!stops.isEmpty && stops.allSatisfy { $0.owner == .chat("B") && $0.top.pid == 260 })
+    }
+
     @Test func everyConditionNeedsItsWindow() {
         let room = 4 * Self.GB
         let noPressure = Self.run(4) { at in
@@ -129,7 +173,10 @@ struct ResourceGuardTests {
         #expect(byTop[200]?.isRoot == true)
         let download = try #require(byTop[260])
         #expect(download.owner == .chat("B") && Set(download.members.map(\.pid)) == [260, 270, 500, 501, 502] && download.named.name == "Python")
-        #expect(download.growth == 4096 << 20)
+        #expect(download.growth == 2048 << 20 && download.grew == 2048 << 20 && download.wrote == 2048 << 20)
+        var m3 = Self.remembered()
+        let written = GuardAttribution.units(now: Self.table(growth: 2048), then: then, roots: Self.roots, kore: 100, memory: &m3, link: Self.link, by: .disk)
+        #expect(written.first?.top.pid == 260 && written.first?.growth == 2048 << 20)
         #expect(byTop[600] == nil && byTop[700] == nil && byTop[701] == nil && byTop[100] == nil)
         var none: [GuardProcess.Identity: GuardAttribution.Owned] = [:]
         let fresh = GuardAttribution.owners(Self.table(growth: 0), roots: Self.roots, kore: 100, memory: &none, link: Self.link)
@@ -142,7 +189,8 @@ struct ResourceGuardTests {
     }
 
     static func tick(_ e: inout GuardEngine, at: Double, room: Double, growth: Int64, table: (Int64) -> [GuardProcess] = { table(growth: $0) }) -> [GuardAction] {
-        let r = GuardReading(at: at, pressure: 2, freePercent: 10, swapUsed: 0, compressed: 6 * GB, diskFree: Int64(room * Double(GB)))
+        let r = GuardReading(at: at, pressure: 2, freePercent: 10, swapUsed: Int64((9 - room) * Double(GB)), compressed: 6 * GB,
+                             diskFree: Int64(room * Double(GB)))
         return e.tick(r, processes: table(growth), roots: roots, kore: 100, link: link)
     }
 
@@ -243,6 +291,16 @@ struct ResourceGuardTests {
         #expect(Date().timeIntervalSince(started) < 2)
         p.waitUntilExit()
         #expect(tree.allSatisfy { id in GuardDarwin.start(id.pid).map { abs($0 - id.start) > 0.001 } ?? true })
+    }
+
+    @Test func aFootprintAboveInt64MaxNeverTraps() {
+        let bad: UInt64 = 0xe300000000000000
+        #expect(GuardDarwin.process(pid: 5, ppid: 1, start: 1, name: "x", footprint: bad, written: 0) == nil)
+        #expect(GuardDarwin.process(pid: 5, ppid: 1, start: 1, name: "x", footprint: 0, written: bad) == nil)
+        let odd = GuardDarwin.process(pid: 5, ppid: .max, start: 1, name: "x", footprint: 3 << 30, written: 7)
+        #expect(odd?.ppid == .max && odd?.footprint == 3 << 30 && odd?.written == 7)
+        #expect(GuardMargins.bytes(.infinity) == 0 && GuardMargins.bytes(.nan) == 0 && GuardMargins.bytes(1e30) == 9_000_000_000_000_000_000)
+        #expect(GuardDarwin.bytes(.max, 4096) == .max && GuardDarwin.bytes(bad, 1) == .max && GuardDarwin.bytes(10, 4096) == 40960)
     }
 
     @Test func theMacsReadingsAreThere() {

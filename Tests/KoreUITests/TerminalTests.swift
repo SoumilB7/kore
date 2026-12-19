@@ -399,10 +399,66 @@ struct TerminalTests {
         var hasWork: Bool { false }
         var started = 0
         var closed = 0
+        var left = 0
         let folder: URL?
         init(_ folder: URL?) { self.folder = folder }
         func start() { started += 1 }
         func close(immediately: Bool) { closed += 1 }
+        func leave() { left += 1 }
+    }
+
+    @MainActor private final class Gate {
+        var asked = 0
+        private var waiting: CheckedContinuation<Void, Never>?
+        func wait() async {
+            asked += 1
+            await withCheckedContinuation { waiting = $0 }
+        }
+        func open() {
+            waiting?.resume()
+            waiting = nil
+        }
+    }
+
+    private func settle(_ done: () -> Bool) async {
+        for _ in 0..<10_000 where !done() { await Task.yield() }
+    }
+
+    @Test func aSecondPressWhileTheBoxListsItsShellsNeverEndsThem() async {
+        let panel = TerminalPanel(folder: URL(fileURLWithPath: "/tmp"))
+        let gate = Gate()
+        let kept = [Elsewhere(nil), Elsewhere(nil)]
+        panel.remote = { start, _, _ in Elsewhere(start) }
+        panel.left = {
+            await gate.wait()
+            return kept
+        }
+        panel.toggle()
+        await settle { gate.asked == 1 }
+        panel.toggle()
+        await settle { false }
+        #expect(gate.asked == 1, "a second press asked the box again")
+        panel.newShell()
+        gate.open()
+        await settle { panel.entries.count == 3 }
+        #expect(panel.entries.count == 3)
+        #expect(kept.allSatisfy { $0.closed == 0 && $0.left == 0 }, "a shell the box kept was ended")
+    }
+
+    @Test func aWindowClosedWhileTheBoxListsItsShellsLeavesThemRunning() async {
+        var panel: TerminalPanel? = TerminalPanel(folder: URL(fileURLWithPath: "/tmp"))
+        let gate = Gate()
+        let kept = [Elsewhere(nil)]
+        panel?.left = {
+            await gate.wait()
+            return kept
+        }
+        panel?.toggle()
+        await settle { gate.asked == 1 }
+        panel = nil
+        gate.open()
+        await settle { kept[0].left == 1 }
+        #expect(kept[0].left == 1 && kept[0].closed == 0)
     }
 
     @Test func aRemoteWindowsShellsComeFromItsOwnSessions() throws {

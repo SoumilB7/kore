@@ -3,9 +3,37 @@ import HostClient
 
 @MainActor
 final class TailnetClaims: BoxClaims {
+    struct Search {
+        var reaches: () -> Bool
+        var nodes: () -> [String]?
+        var listening: ([String]) async -> [TailnetBox]
+        var hold: (Bool) -> Void
+        var readStatus: () -> Void
+
+        @MainActor static var korenet: Search? {
+            guard let net = KoreNetSwitch.shared else { return nil }
+            let unknown = { net.status.map { KoreNetSwitch.candidates($0, known: net.knownNodeKeys) } }
+            return Search(
+                reaches: { net.state.reaches }, nodes: { unknown()?.map(\.publicKey) },
+                listening: { keys in
+                    let peers = (unknown() ?? []).filter { keys.contains($0.publicKey) }
+                    return peers.isEmpty ? [] : await net.koreHostPeers(among: peers)
+                },
+                hold: { net.hold("newbox", $0) }, readStatus: { net.readStatus() })
+        }
+    }
+
     private var waiting: Task<Void, Never>?
     private var wake: CheckedContinuation<ClaimPeer?, Never>?
     private var learned: [String: BoxClaim] = [:]
+    private var asks = 0
+    private let search: () -> Search?
+    private let pause: () async -> Void
+
+    init(search: @escaping () -> Search? = { .korenet }, pause: @escaping () async -> Void = { try? await Task.sleep(for: .seconds(3)) }) {
+        self.search = search
+        self.pause = pause
+    }
 
     private var net: KoreNetSwitch? { KoreNetSwitch.shared }
 
@@ -16,23 +44,24 @@ final class TailnetClaims: BoxClaims {
 
     func newBox() async -> ClaimPeer? {
         cancel()
-        guard let net, net.state.reaches else { return nil }
-        net.hold("newbox", true)
-        defer { net.hold("newbox", false) }
-        let before = Set(net.status.map { KoreNetSwitch.candidates($0, known: net.knownNodeKeys) }?.map(\.publicKey) ?? [])
+        guard let search = search(), search.reaches() else { return nil }
+        let mine = asks
+        search.hold(true)
+        defer { search.hold(false) }
+        let before = Set(await search.listening(search.nodes() ?? []).map(\.nodeKey))
+        guard asks == mine else { return nil }
+        let pause = pause
         return await withCheckedContinuation { wake in
             self.wake = wake
             waiting = Task { @MainActor [weak self] in
                 while !Task.isCancelled {
-                    await Observed.until { net.status != nil }
-                    let fresh = net.status.map { KoreNetSwitch.candidates($0, known: net.knownNodeKeys) }?.filter { !before.contains($0.publicKey) } ?? []
-                    if !fresh.isEmpty, let found = await net.koreHostPeers(among: fresh).first {
+                    let unseen = (search.nodes() ?? []).filter { !before.contains($0) }
+                    if !unseen.isEmpty, let found = await search.listening(unseen).first, !Task.isCancelled {
                         self?.answer(Self.peer(found))
                         return
                     }
-                    let seen = net.status
-                    await Observed.until { net.status != seen || Task.isCancelled }
-                    net.readStatus()
+                    await pause()
+                    search.readStatus()
                 }
             }
         }
@@ -44,6 +73,7 @@ final class TailnetClaims: BoxClaims {
     }
 
     func cancel() {
+        asks += 1
         waiting?.cancel()
         waiting = nil
         answer(nil)

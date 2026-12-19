@@ -16,6 +16,7 @@ package struct CodexCommands {
     private var listedProcesses: [String: ActiveCommand.Process] = [:]
     private var missing: [String: Int] = [:]
     private var stopAsked: Set<String> = []
+    private var presumed: Set<String> = []
     private var turnOf: [String: TurnID] = [:]
 
     package func isRow(_ id: String) -> Bool { rows[id] != nil }
@@ -45,8 +46,10 @@ package struct CodexCommands {
     package mutating func completed(_ item: CodexItem, at: Date, into out: inout [ChatEvent]) {
         guard item.type == "commandExecution" else { return }
         running[item.id] = nil
-        guard let row = rows[item.id], row.live else { return }
-        end(item.id, Self.state(status: item.status, exit: item.exitCode, stopAsked: stopAsked.contains(item.id)), at: at, into: &out)
+        guard let row = rows[item.id] else { return }
+        let state = Self.state(status: item.status, exit: item.exitCode, stopAsked: stopAsked.contains(item.id))
+        if row.live { return end(item.id, state, at: at, into: &out) }
+        if presumed.remove(item.id) != nil { out.append(.commandEnded(id: item.id, state, at: at)) }
     }
 
     package mutating func turnCompleted(agent: AgentID, folder: URL, at: Date, into out: inout [ChatEvent]) {
@@ -79,7 +82,7 @@ package struct CodexCommands {
         }
         for (id, row) in rows.sorted(by: { $0.key < $1.key }) where row.live && row.owner == owner && !seen.contains(id) {
             missing[id, default: 0] += 1
-            if missing[id]! >= 2 { end(id, .completed, at: at, into: &out) }
+            if missing[id]! >= 2 { presume(id, at: at, into: &out) }
         }
     }
 
@@ -89,7 +92,12 @@ package struct CodexCommands {
 
     package mutating func gone(_ id: String, at: Date, into out: inout [ChatEvent]) {
         guard rows[id]?.live == true else { return }
-        end(id, .completed, at: at, into: &out)
+        presume(id, at: at, into: &out)
+    }
+
+    private mutating func presume(_ id: String, at: Date, into out: inout [ChatEvent]) {
+        end(id, .ended, at: at, into: &out)
+        presumed.insert(id)
     }
 
     mutating func endAll(at: Date, preserving observed: Set<String> = [], state: ActiveCommand.State = .ended, into out: inout [ChatEvent]) {

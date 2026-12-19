@@ -187,6 +187,11 @@ struct HostArsenalTests {
         working.finish("hello")
         try await until { hc.chat?.pendingReports.isEmpty == false }
         #expect(hc.chat?.pendingReports.first?.kind == .report)
+        let short = try #require(hc.chat?.pendingReports.first?.short)
+        #expect(short == AgentRefs.short(target.id))
+        let again = try caller(rig, hc)
+        let read = await ask("kore_read_chat", again, socket: rig.paths.agentSocket.path, ["chat": short])
+        #expect(read.ok, "\(read.text)")
     }
 
     @Test func aReportWaitsForItsSenderToComeBack() async throws {

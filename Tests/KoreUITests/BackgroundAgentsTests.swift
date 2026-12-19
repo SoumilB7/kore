@@ -253,6 +253,53 @@ struct BackgroundAgentsTests {
         #expect(script.store.agent("child")?.result == "Found it.")
     }
 
+    @Test func aFailedCodexChildSaysWhyAndAResumedOneForgetsItsOldAnswer() {
+        let translator = CodexTranslator(folder: URL(fileURLWithPath: "/tmp"))
+        let script = Script()
+        func on(_ event: CodexEvent) {
+            translator.translate(event)
+            translator.take().events.forEach(script.store.apply)
+        }
+        func failed(_ thread: String, _ message: String) {
+            let params: JSONValue = .object([
+                "turn": .object(["id": .string("c-\(thread)"), "status": .string("failed"), "error": .object(["message": .string(message)])]),
+            ])
+            on(.subThread(threadId: thread, method: "turn/completed", params: params))
+        }
+        func said(_ thread: String, _ text: String) {
+            let item: JSONValue = .object(["item": .object(["id": .string("m-\(text)"), "type": .string("agentMessage"), "text": .string(text)])])
+            on(.subThread(threadId: thread, method: "item/completed", params: item))
+        }
+        script.send("Go")
+        on(CodexEvent(notification: "turn/started", params: .object(["turn": .object(["id": .string("t1")])])))
+        on(.itemCompleted(activity("started", "call_1", thread: "bg")))
+        on(.itemCompleted(activity("started", "call_2", thread: "fg")))
+        on(.itemCompleted(activity("started", "call_3", thread: "again")))
+        said("again", "Found it.")
+        on(.itemCompleted(activity("completed", "done_3", thread: "again")))
+        on(.itemCompleted(activity("errored", "err_2", thread: "fg")))
+        #expect(script.store.agent("fg")?.status == .failed)
+        failed("fg", #"stream error: {"error":{"message":"Rate limit reached"}}"#)
+        on(turnCompleted("t1"))
+        said("bg", "Halfway through.")
+        failed("bg", #"{"detail":"Server busy"}"#)
+        #expect(script.store.agent("fg")?.result == "Rate limit reached")
+        #expect(script.store.agent("bg")?.status == .failed)
+        #expect(script.store.agent("bg")?.result == "Server busy")
+        #expect(script.store.agent("again")?.result == "Found it.")
+
+        on(CodexEvent(notification: "turn/started", params: .object(["turn": .object(["id": .string("t2")])])))
+        let resume = CodexItem(.object([
+            "id": .string("r1"), "type": .string("collabAgentToolCall"), "tool": .string("resumeAgent"),
+            "receiverThreadIds": .array([.string("again")]), "agentsStates": .object([:]),
+        ]))
+        on(.itemStarted(resume))
+        #expect(script.store.agent("again")?.status == .running && script.store.agent("again")?.result == nil)
+        on(.itemCompleted(activity("errored", "err_r", thread: "again")))
+        #expect(script.store.agent("again")?.status == .failed)
+        #expect(script.store.agent("again")?.result == nil)
+    }
+
     @Test func aCodexReadBackMarksTheSameChildrenBackground() {
         func turn(_ id: String, _ status: String, _ items: [CodexItem]) -> JSONValue {
             .object(["id": .string(id), "status": .string(status), "items": .array(items.map(\.raw))])

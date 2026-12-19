@@ -83,7 +83,7 @@ extension HostDaemon {
 
     static func short() -> String { String(UUID().uuidString.lowercased().prefix(8)) }
 
-    func layoutIntent(_ kind: LayoutIntent, _ args: ControlArgs, id: String) -> LinkMessage.Result {
+    func layoutIntent(_ kind: LayoutIntent, _ args: ControlArgs, id: String, phone: Bool = false) -> LinkMessage.Result {
         func fail(_ code: ResultCode, _ message: String) -> LinkMessage.Result { .init(id: id, ok: false, code: code, message: message) }
         guard layoutActive else { return fail(.invalid, LayoutResult.notYet) }
         switch kind {
@@ -154,6 +154,11 @@ extension HostDaemon {
                 if args.force != true, members.contains(where: \.running) {
                     return fail(.confirmClose, "A chat in it is working; closing stops it. Send again with force.")
                 }
+                if phone {
+                    for hc in members {
+                        if let held = Self.phoneCloseHold(hc) { return fail(.confirmClose, "\u{201C}\(Self.title(hc.title))\u{201D} in it: " + held) }
+                    }
+                }
                 for hc in members { close(hc, prune: false) }
                 pruneClosed()
             }
@@ -194,8 +199,10 @@ extension HostDaemon {
                 guard on else { return fail(.goneChat, "That chat isn't on that board.") }
             }
             if op == .section {
-                let has = window?.tabs.first { $0.id == boardTab }?.board?.sections.contains { $0.id == args.sectionId } == true
-                guard has else { return fail(.goneTab, "That board or section is gone.") }
+                let sections = window?.tabs.first { $0.id == boardTab }?.board?.sections ?? []
+                guard sections.contains(where: { $0.id == args.sectionId }), args.mergeInto.map({ into in sections.contains { $0.id == into } }) ?? true else {
+                    return fail(.goneTab, "That board or section is gone.")
+                }
             }
             edit(windowId) { kept, _ in Self.board(&kept, op, boardTab, args) }
             return .init(id: id, ok: true)
@@ -259,6 +266,12 @@ extension HostDaemon {
                 }
             } else if let name = args.name {
                 board.board.sections[s].name = String(name.prefix(LinkPolicy.maxTitle))
+            } else if let into = args.mergeInto {
+                guard let t = board.board.sections.firstIndex(where: { $0.id == into }), t != s else { return }
+                board.board.sections[t].chatIds += board.board.sections[s].chatIds
+                board.board.sections.remove(at: s)
+            } else {
+                board.board.sections[s].swatch = args.swatch
             }
         }
         kept.boards?[b] = board

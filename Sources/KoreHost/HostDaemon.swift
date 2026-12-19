@@ -44,8 +44,11 @@ package final class HostDaemon {
     var revs = HostRevs()
     var linkedControl: [String: GrantControl] = [:]
     var idleAfter: TimeInterval = 600
+    var sendsTaken = TakenSends()
     var maxRunning = 3
-    private var idleStops: [String: DispatchWorkItem] = [:]
+    var idleStops: [String: DispatchWorkItem] = [:]
+    var heldWakes: [String: DispatchWorkItem] = [:]
+    var movesPlacing: Set<String> = []
     private var signIns: [String: SignInHandle] = [:]
     package private(set) var ghSignedIn = false
     var arsenalSwitch = HostSwitch()
@@ -88,7 +91,7 @@ package final class HostDaemon {
     package var filesTrash: HostFiles.Trash?
     package var sessionEnv = ProcessInfo.processInfo.environment
     var moveClients: [String: ObjectIdentifier] = [:]
-    var adoptedMoves: [(moveId: String, result: MoveResult)] = []
+    var adoptedMoves: [(moveId: String, result: MoveResult)] = [], releasedMoves: [(moveId: String, grant: String, result: MoveResult)] = []
     package var stagingGrace: TimeInterval = 600
     let attention = HostAttention()
     package var now: () -> Date = { Date() }
@@ -210,15 +213,10 @@ package final class HostDaemon {
         boxArsenal.archiveAtEnd = Set(chats.filter { $0.record.archiveAtEnd == true }.map(\.id))
         for chat in chats { chat.endArsenalOnTime() }
         for chat in all { chat.settleAfterCrash() }
+        for chat in all { chat.sidesOf = { [weak self] in self?.sides } }
         loadLayout(all)
         terminals.ran = { [weak self] folder in self?.git.touched(folder) }
         sweepStaging()
-    }
-
-    package static func keepSenders(_ paths: HostPaths) {
-        let records = paths.state.appendingPathComponent("arsenal-messages", isDirectory: true)
-        try? HostPaths.privateFolder(records)
-        ArsenalRecords.root.value = records
     }
 
     package func start() throws {
@@ -228,6 +226,10 @@ package final class HostDaemon {
         HostResourceGuard.start(daemon: self)
         Self.startHeld?()
         try HostPaths.privateFolder(paths.state)
+        sides = HostSides(state: paths.state).swept { [weak self] in self?.expireSides() }
+        resetAskedSides()
+        expireSides()
+        homeSides()
         listener = try HostListener(path: paths.socket) { [weak self] socket in self?.accepted(socket) }
         openAgentSocket()
         startNet()
@@ -299,8 +301,9 @@ package final class HostDaemon {
 
     package func newChat(
         folder: String, provider: String, modelId: String?, fork: (from: String, at: String)? = nil, title: String? = nil, mode: String? = nil,
-        effort: String? = nil, session: String? = nil, settings: ChatSettings? = nil, shape: ((inout ChatRecord) -> Void)? = nil
+        effort: String? = nil, session: String? = nil, settings: ChatSettings? = nil, adopting: Bool = false, shape: ((inout ChatRecord) -> Void)? = nil
     ) -> HostChat? {
+        guard adopting || sides?.refusal(Self.standard(folder)) == nil else { return nil }
         let login = carried(login: settings?.login, provider: provider, fallback: provider == "claude" ? accounts.folderDefault(folder) : nil)
         guard config.folders.contains(folder), !HostConfig.missing(folder), Registry.provider(provider) != nil,
             let chat = try? HostChat.create(
@@ -434,6 +437,7 @@ package final class HostDaemon {
     }
 
     private func watch(_ chat: HostChat) {
+        chat.sidesOf = { [weak self] in self?.sides }
         chat.changed = { [weak self] hc, upserts, removed, order, turns, reset in
             self?.transcriptChanged(hc, upserts: upserts, removed: removed, order: order, turns: turns, reset: reset)
         }
@@ -543,23 +547,12 @@ package final class HostDaemon {
     package func sleep(_ hc: HostChat, final: Bool = false) {
         idleStops.removeValue(forKey: hc.id)?.cancel()
         if hc.cliRunning { HostJournal.note("cli stop", ["chat": hc.id, "cli": hc.record.provider]) }
+        let heldUntil = final ? nil : hc.chat.flatMap { $0.heldCount > 0 ? $0.limitReset?.at : nil }
         hc.sleep(final: final)
+        if let heldUntil { wakeForHeld(hc, at: heldUntil) }
         idleStops.removeValue(forKey: hc.id)?.cancel()
         broadcast(chats: [hc])
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { HostMemory.releaseSoon() } }
-    }
-
-    func armIdle(_ hc: HostChat) {
-        idleStops.removeValue(forKey: hc.id)?.cancel()
-        guard hc.cliRunning, hc.idle else { return }
-        let stop = DispatchWorkItem { [weak self, weak hc] in
-            MainActor.assumeIsolated {
-                guard let self, let hc, hc.idle else { return }
-                self.sleep(hc)
-            }
-        }
-        idleStops[hc.id] = stop
-        DispatchQueue.main.asyncAfter(deadline: .now() + idleAfter, execute: stop)
     }
 
     private func noted(_ chat: Chat, _ event: ChatEvent) {
@@ -842,12 +835,6 @@ package final class HostDaemon {
         return hold.refusal
     }
 
-    static func held(_ hc: HostChat) -> (code: ResultCode, message: String)? {
-        if let moving = hc.record.moving { return (.moving, "Moving to \(moving.grant)") }
-        if hc.isReplica, let owner = hc.record.owner { return (.elsewhere, "On \(owner.name ?? owner.host) · read-only here") }
-        return nil
-    }
-
     func ended(_ connection: LinkClient) {
         movesEnded(connection)
         updateEnded(connection)
@@ -887,7 +874,7 @@ package final class HostDaemon {
                 unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version), named: ownerName), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
             caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (offersDeflate ? [LinkZip.cap] : []) + (offersStandby ? [LinkStandby.cap] : []) + [LinkPace.cap, LayoutExport.cap, LayoutExport.authorityCap] + (control != .watch ? ["history", "blob", "diff", SyncTreeWire.cap, DraftFile.cap] : [])
-                + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
+                + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", WindowSide.cap, "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 
     func isClosed(_ folder: String) -> Bool { config.closed?.contains(folder) == true }
@@ -1024,7 +1011,10 @@ package final class HostDaemon {
             let files = blobs.compactMap { self.blobs[$0] ?? draftUpload($0, hc) }
             guard files.count == blobs.count else { return fail(.goneBlob, "A file wasn't uploaded, or expired. Attach it again.") }
             guard let chat = live(hc) else { return fail(.busy, "Too many CLIs are running on this box.") }
+            let taken = hc.id + "/" + id
+            guard !sendsTaken.has(taken) else { return .init(id: id, ok: true) }
             guard chat.sendFromLink(text, files: files) else { return fail(.busy, "The chat can't take a message right now.") }
+            sendsTaken.add(taken)
             armIdle(hc)
             broadcast(chats: [hc])
             return .init(id: id, ok: true)
@@ -1036,7 +1026,7 @@ package final class HostDaemon {
             guard let hc else { return fail(.goneChat, "") }
             if case .deny(let code, let message) = Self.check(command, HostMeta.facts(hc, raise: control == .full), control: control, fullAccess: fullAccess) { return fail(code, message) }
             guard let chat = hc.chat else { return fail(.goneCard, "That was answered or withdrawn.") }
-            if cardId == HostMeta.planReadyID { return planReady(chat, action == .implement ? .implement : .stay, id: id) }
+            if cardId == chat.approvals.planReadyCard { return planReady(chat, action == .implement ? .implement : .stay, id: id) }
             guard let approval = chat.approvals.pending.first(where: { $0.id == cardId }) else { return fail(.goneCard, "That was answered or withdrawn.") }
             let decision: Decision
             switch action {
@@ -1101,6 +1091,7 @@ package final class HostDaemon {
         guard let folder, config.folders.contains(folder), !HostConfig.missing(folder) else {
             return .init(id: id, ok: false, code: .goneFolder, message: "That folder isn't on this box.")
         }
+        if let refusal = sides?.refusal(Self.standard(folder)) { return .init(id: id, ok: false, code: refusal.code, message: refusal.message) }
         if let modelId, !offers(model: modelId, provider) { return .init(id: id, ok: false, code: .invalid, message: "The CLI doesn't offer that model.") }
         if let level = args?.level, !offers(effort: level, provider) { return .init(id: id, ok: false, code: .invalid, message: "The CLI doesn't offer that effort.") }
         let fork = args?.sessionId.flatMap { from in args?.entryId.map { (from: from, at: $0) } }
@@ -1269,7 +1260,7 @@ package final class HostDaemon {
         case .groupSet: return layoutIntent(.groupSet, args, id: id)
         case .groupEdit: return layoutIntent(.groupEdit, args, id: id)
         case .groupUngroup: return layoutIntent(.groupUngroup, args, id: id)
-        case .groupClose: return layoutIntent(.groupClose, args, id: id)
+        case .groupClose: return layoutIntent(.groupClose, args, id: id, phone: phone)
         case .boardNew: return layoutIntent(.boardNew, args, id: id)
         case .boardAttach: return layoutIntent(.board(.attach), args, id: id)
         case .boardDetach: return layoutIntent(.board(.detach), args, id: id)
@@ -1283,7 +1274,7 @@ package final class HostDaemon {
         case .windowShown, .macStayAwake, .accountRemove, .accountPrivacy, .syncWatch, .syncUnwatch, .syncTree, .layoutImport, .layoutRollback, .fsList, .fsRead,
             .fsMkdir, .fsWrite,
             .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount, .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush,
-            .chatCopy, .chatAdoptCopy, .chatCopyVia, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork, .accountImport, .accountExport,
+            .chatCopy, .chatAdoptCopy, .windowSide, .chatCopyVia, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork, .accountImport, .accountExport,
             .accountFingerprints, .pipeOpen, .pipeExpect, .pipeSend:
             return fail(.invalid, LinkPolicy.notTaken)
         }
@@ -1401,6 +1392,7 @@ package final class HostDaemon {
                 return .init(id: id, ok: false, code: .invalid, message: error.localizedDescription)
             }
             Task { [weak self] in
+                var paged = false
                 do {
                     let handle = try await HostAccounts.pinned(folder) {
                         try await ops.calls.signIn(method.mechanism, SignInContext(folder: home, open: { _ in }))
@@ -1408,13 +1400,14 @@ package final class HostDaemon {
                     self?.signIns[cli] = handle
                     let page = [handle.url?.absoluteString, handle.manualURL?.absoluteString, handle.code.map { "code " + $0 }].compactMap { $0 }
                     reply(.init(id: id, ok: true, message: page.joined(separator: " ")))
+                    paged = true
                     _ = try await handle.wait()
                     self?.signIns[cli] = nil
                     let read = await Self.readAccount { try await HostAccounts.pinned(folder) { try await ops.calls.status() } }
                     reply(Self.told(id: id + ":done", provider: cli, reading: read.lapsed ? .signedOut : read.reply.map(ops.parse), why: read.why))
                 } catch {
                     self?.signIns[cli] = nil
-                    reply(.init(id: id, ok: false, code: .invalid, message: AccountReason.of(error) ?? "Couldn't sign in."))
+                    reply(.init(id: paged ? id + ":done" : id, ok: false, code: .invalid, message: AccountReason.of(error) ?? "Couldn't sign in."))
                 }
             }
             return nil

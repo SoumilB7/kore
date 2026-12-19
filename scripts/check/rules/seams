@@ -1,0 +1,10 @@
+#!/bin/zsh
+# KoreUITests suites that swap a chat's backend or network seam outside the serialized HostOverrideTests group: run beside its suites they hand their chats another test's stub
+cd $KORE_CHECK_ROOT
+files=()
+for f in $(grep -rlE 'StorylineSeams\.backend = |CLIExecutable\.standIns\.value = |NetworkWatch\.shared\.pin\(' Tests/KoreUITests); do
+  grep -q '^extension HostOverrideTests' $f || files+=$f
+done
+print "seams:outside\t${#files}"
+[[ -n ${KORE_CHECK_SHOW:-} ]] && print -l $files
+exit 0

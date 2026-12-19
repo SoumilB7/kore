@@ -95,7 +95,7 @@ struct ComposerBar: View {
         let stops = chat.isBusy && !(chat.context.compacting && chat.canSend)
         let off = !stops && !chat.canSend
         return Button {
-            stops ? chat.stop() : chat.send()
+            if stops { chat.stop() } else { PendingRenders.after(chat) { chat.send() } }
         } label: {
             Image(systemName: stops ? "stop.fill" : "arrow.up")
                 .font(Glyph.send)

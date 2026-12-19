@@ -18,8 +18,6 @@ import kotlinx.serialization.json.JsonObject
 object DocViews {
     private const val BODY = 15f
     private const val COL_MIN = 72
-    private const val STACK_HEADER = 52
-    private const val STACK_HEADER_CAP = 0.4f
     private const val CELL_SP = 14f
     private const val LINE = 1.4f
     private val CODE = Tone.code
@@ -95,11 +93,13 @@ object DocViews {
         val ordered = b.bool("ordered")
         var n = b["start"].int() ?: 1
         b.objs("items").forEachIndexed { i, item ->
+            val (mark, spoken) = Markdown.marker(item, ordered, n++)
             addView(LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(ctx.label(if (ordered) "${n++}." else "•", BODY, K.dim).apply {
+                addView(ctx.label(mark, BODY, K.dim).apply {
                     setLineSpacing(0f, LINE)
                     gravity = android.view.Gravity.END
+                    contentDescription = spoken
                 }, LinearLayout.LayoutParams(ctx.dp(22), LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = ctx.dp(8) })
                 addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; build(ctx, item.objs("blocks"), this, color) },
                     LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -158,10 +158,7 @@ object DocViews {
         private fun build(width: Int) {
             removeAllViews()
             val (natural, words) = measure()
-            when (val fit = TableFit.fit(natural, words, width, context.dp(COL_MIN))) {
-                is TableFit.Fit.Grid -> grid(fit.widths)
-                TableFit.Fit.Stacked -> stacked(width)
-            }
+            grid(TableFit.fit(natural, words, width, context.dp(COL_MIN)))
         }
 
         private fun cell(text: CharSequence, bold: Boolean, column: Int) = TextView(context).apply {
@@ -175,64 +172,20 @@ object DocViews {
             links()
         }
 
-        private fun grid(widths: List<Int>) {
+        private fun grid(fit: TableFit.Fit) {
             background = context.shape(Tone.l1, 12, Tone.hair)
+            clipToOutline = true
+            val body = if (fit.scrolls) LinearLayout(context).apply { orientation = VERTICAL }.also {
+                addView(HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(it) })
+            } else this
             val all = listOf(header to true) + rows.map { it to false }
             all.forEachIndexed { i, (cells, bold) ->
                 if (cells.isEmpty()) return@forEachIndexed
-                addView(LinearLayout(context).apply {
+                body.addView(LinearLayout(context).apply {
                     orientation = HORIZONTAL
-                    widths.forEachIndexed { c, w -> addView(cell(cells.getOrNull(c) ?: "", bold, c), LayoutParams(w, LayoutParams.WRAP_CONTENT)) }
+                    fit.widths.forEachIndexed { c, w -> addView(cell(cells.getOrNull(c) ?: "", bold, c), LayoutParams(w, LayoutParams.WRAP_CONTENT)) }
                 })
-                if (i < all.lastIndex) addView(View(context).apply { setBackgroundColor(Tone.hair) }, LayoutParams(LayoutParams.MATCH_PARENT, 1))
-            }
-        }
-
-        private fun stacked(width: Int) {
-            background = null
-            val inner = width - context.dp(28)
-            val paint = TextView(context).apply { type(Type.Callout) }.paint
-            val heads = (1 until columns()).map { header.getOrNull(it)?.toString().orEmpty() }
-            val fit = TableFit.headers(
-                heads.map { paint.measureText(it).toInt() + 1 },
-                heads.map { h -> (h.split(' ', '\n').maxOfOrNull { paint.measureText(it) } ?: 0f).toInt() + 1 },
-                context.dp(STACK_HEADER), (inner * STACK_HEADER_CAP).toInt(),
-            )
-            rows.forEachIndexed { i, row ->
-                addView(LinearLayout(context).apply {
-                    orientation = VERTICAL
-                    background = context.shape(Tone.l1, 12, Tone.hair)
-                    setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
-                    addView(TextView(context).apply {
-                        text = row.firstOrNull() ?: ""
-                        type(Type.BodyMedium)
-                        setTextColor(Tone.text)
-                        picks()
-                        links()
-                    })
-                    for (c in 1 until columns()) {
-                        val value = row.getOrNull(c)?.takeIf { it.isNotEmpty() } ?: continue
-                        val above = fit.above.getOrElse(c - 1) { false }
-                        addView(LinearLayout(context).apply {
-                            orientation = if (above) VERTICAL else HORIZONTAL
-                            setPadding(0, context.dp(4), 0, 0)
-                            addView(TextView(context).apply {
-                                text = header.getOrNull(c) ?: ""
-                                type(Type.Callout)
-                                setTextColor(Tone.faint)
-                            }, if (above) LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                            else LayoutParams(fit.width, LayoutParams.WRAP_CONTENT).apply { marginEnd = context.dp(10) })
-                            addView(TextView(context).apply {
-                                text = value
-                                textSize = CELL_SP
-                                setTextColor(Tone.text)
-                                picks()
-                                links()
-                            }, if (above) LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-                            else LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-                        })
-                    }
-                }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { if (i > 0) topMargin = context.dp(6) })
+                if (i < all.lastIndex) body.addView(View(context).apply { setBackgroundColor(Tone.hair) }, LayoutParams(LayoutParams.MATCH_PARENT, 1))
             }
         }
     }

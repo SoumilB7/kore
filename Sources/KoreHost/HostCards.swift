@@ -6,7 +6,6 @@ import src
 @MainActor
 enum HostMeta {
     static let bodyCap = 4 * 1024
-    static let planReadyID = "planReady"
 
     static func level(_ mode: ModeOption) -> ModeLevel { ModeLevel(rawValue: mode.level) ?? .danger }
 
@@ -112,7 +111,7 @@ enum HostMeta {
             id: hc.id, provider: hc.provider.id, title: hc.title, state: state,
             mode: .init(id: modeID(hc), level: facts.level, planOn: hc.provider.planToggle != nil ? planOn(hc) : nil),
             modeIds: (chat?.controls.availableModes ?? hc.provider.modes).map(\.id), allowedModeIds: allowed.sorted(),
-            model: chat?.controls.currentModel?.name ?? hc.record.modelId, queued: chat?.queuedCount ?? 0, running: chat?.isBusy ?? false,
+            model: chat?.controls.currentModel?.name ?? hc.record.modelId, queued: chat.map { $0.queuedCount + $0.heldCount } ?? 0, running: chat?.isBusy ?? false,
             cards: cards(hc, raise: raise), can: .init(send: !(chat?.accountRestartPending ?? false), stop: chat?.isWorking ?? false, close: true),
             commands: Array(commands))
         if var owner = hc.record.owner, hc.isReplica || owner.gen > 0 {
@@ -155,8 +154,12 @@ enum HostMeta {
         if chat.approvals.offerImplementPlan {
             let actions = implementActions
             let title = CardLabels.Implement.title
-            let digest = LinkCardDigest(kind: .planReady, title: title, detail: nil, body: nil, plan: nil, questions: nil, actions: actions).digest
-            out.append(LinkCard(id: planReadyID, kind: .planReady, title: title, actions: actions, digest: digest))
+            let plan = chat.readyPlan
+            let body = plan.map { LinkProjection.capped($0, bodyCap) }
+            let digest = LinkCardDigest(kind: .planReady, title: title, detail: nil, body: nil, plan: plan, questions: nil, actions: actions).digest
+            out.append(LinkCard(
+                id: chat.approvals.planReadyCard, kind: .planReady, title: title, body: body?.text, bodyLen: body?.cut == true ? body?.length : nil,
+                actions: actions, digest: digest))
         }
         return out
     }

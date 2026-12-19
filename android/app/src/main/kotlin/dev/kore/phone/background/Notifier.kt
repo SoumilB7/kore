@@ -195,6 +195,8 @@ class Notifier(
 
         fun folded(n: Int) = "$n chats need you"
 
+        fun askFirst(sdk: Int, granted: Boolean, asked: Boolean) = sdk >= 33 && !granted && !asked
+
         const val SERVICE_PUBLIC = "A service asks to be allowed"
         private const val GROUP = "kore"
         const val NEEDS = "needs-you"

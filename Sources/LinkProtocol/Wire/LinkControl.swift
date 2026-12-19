@@ -82,6 +82,7 @@ package enum ControlKind: String, Sendable, CaseIterable {
     case syncFlush = "sync.flush"
     case chatCopy = "chat.copy"
     case chatAdoptCopy = "chat.adoptCopy"
+    case windowSide = "window.side"
     case chatCopyVia = "chat.copyVia"
     case syncApply = "sync.apply"
     case fsStat = "fs.stat"
@@ -182,7 +183,7 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     package var sectionId: String?
     package var toTab: Bool?
     package var swatch: String?
-    var mergeInto: String?
+    package var mergeInto: String?
     package var remove: Bool?
     package var recentId: String?
     package var sessionId: String?
@@ -215,6 +216,7 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     package var seq: Int?
     package var events: MirrorItems?
     package var rollbackAt: String?
+    package var digests: [String: String]?
     package var copyId: String?
     package var resume: Bool?
     package var copiedFrom: String?
@@ -224,6 +226,10 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     package var sha: String?
     package var key: String?
     package var settings: ChatSettings?
+    package var sent: ArsenalRecord.Message?
+    package var released: [String]?
+    package var pace: Int?
+    package var reclaim: Bool?
     package var watch: String?
     package var seen: Int?
     package var tree: Bool?
@@ -235,6 +241,7 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     package var device: String?
     package var layout: LayoutExport?
     package var reminder: LinkReminder?
+    package var side: String?
 
     package init(
         chatId: String? = nil, windowId: String? = nil, title: String? = nil, force: Bool? = nil, modelId: String? = nil,
@@ -587,8 +594,10 @@ package struct HistorySession: Codable, Sendable, Equatable {
     package var updatedAt: Int64
     package var archived: Bool
     package var open: Bool
-    package init(id: String, provider: String, title: String, updatedAt: Int64, archived: Bool, open: Bool) {
+    var sessionId: String?
+    package init(id: String, provider: String, title: String, updatedAt: Int64, archived: Bool, open: Bool, sessionId: String? = nil) {
         self.id = id
+        self.sessionId = sessionId
         self.provider = provider
         self.title = title
         self.updatedAt = updatedAt

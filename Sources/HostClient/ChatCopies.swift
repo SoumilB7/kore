@@ -269,6 +269,7 @@ package struct ChatCopies {
         guard connection.copiesChats else { return .failure(MoveFailure("Update kore-host on \(NodeNames.name(connection.alias)) to copy chats")) }
         if let failure = unchecked(connection) { return .failure(failure) }
         var made = settings
+        if let there = Self.landed(new, on: connection) { return .success(there.with(made)) }
         let moveId = UUID().uuidString.lowercased()
         let prepared = await connection.move(
             .chatAdoptCopy, told(ControlArgs(provider: provider, sessionId: new, phase: MovePhase.prepare.rawValue, moveId: moveId)), resend: true)
@@ -291,6 +292,7 @@ package struct ChatCopies {
         commit.rollbackAt = rollbackAt
         let adopted = await self.commit(told(commit), on: connection)
         made.cost.linkBytes += connection.lastMoveBytes
+        if !adopted.ok, adopted.code == .staleGen, let there = Self.landed(new, on: connection) { return .success(there.with(made)) }
         guard adopted.ok, let chatId = adopted.chatId else { return .failure(MoveFailure(adopted.message ?? "\(NodeNames.name(connection.alias)) didn't take it", adopted.code)) }
         made.chatId = chatId
         if let note = adopted.message { made.notes.append(note) }
@@ -298,6 +300,8 @@ package struct ChatCopies {
         HostLog.event(connection.alias, "copy there", ["chat": chatId, "files": String(found.files.count), "bytes": String(made.cost.rsyncSent)])
         return .success(made)
     }
+
+    static func landed(_ session: String, on connection: HostConnection) -> ChatMeta? { connection.chats.values.first { $0.sessionId == session } }
 
     package func cut(_ source: CopySource, to target: CopyEnd, as new: String = SessionCopy.newId()) async -> (copy: Result<ChatCopy, MoveFailure>, kept: MoveFailure?) {
         let made = await copy(source, to: target, as: new, stop: true, whole: true, draft: true)
@@ -327,5 +331,13 @@ package struct ChatCopies {
     nonisolated static func line(_ error: any Error) -> String {
         if let copy = error as? SessionCopy.CopyError { return copy.line }
         return "Couldn't copy the session: \(error.localizedDescription)"
+    }
+}
+
+extension ChatMeta {
+    func with(_ copy: ChatCopy) -> ChatCopy {
+        var copy = copy
+        copy.chatId = id
+        return copy
     }
 }

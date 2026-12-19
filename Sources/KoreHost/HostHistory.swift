@@ -32,12 +32,12 @@ extension HostDaemon {
 
     func history(windowId: String, query: String?, archived: Bool) async -> [HistorySession] {
         guard let folder = folder(windowId: windowId) else { return [] }
-        let words = query?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
-        func shown(_ title: String) -> Bool { words.isEmpty || title.lowercased().contains(words) }
+        let words = (query ?? "").lowercased().split(separator: " ")
+        func shown(_ title: String) -> Bool { words.allSatisfy { title.lowercased().contains($0) } }
         var out: [HistorySession] = closedChats.filter { $0.record.folder == folder && ($0.record.archived == true) == archived && shown($0.title) }.map {
             HistorySession(
                 id: $0.id, provider: $0.record.provider, title: $0.title, updatedAt: Int64($0.closedAt.timeIntervalSince1970 * 1000),
-                archived: $0.record.archived == true, open: false)
+                archived: $0.record.archived == true, open: false, sessionId: $0.record.session)
         }
         let open = archived ? [] : chats.filter { $0.record.folder == folder && shown($0.title) }
         let boxSessions = Set((chats + closedChats).compactMap(\.record.session))
@@ -63,7 +63,9 @@ extension HostDaemon {
         for hc in open where chats.contains(where: { $0 === hc }) {
             let at = hc.record.session.flatMap { updated[$0] } ?? hc.lastUsed
             out.append(
-                HistorySession(id: hc.id, provider: hc.record.provider, title: hc.title, updatedAt: Int64(at.timeIntervalSince1970 * 1000), archived: false, open: true))
+                HistorySession(
+                    id: hc.id, provider: hc.record.provider, title: hc.title, updatedAt: Int64(at.timeIntervalSince1970 * 1000), archived: false, open: true,
+                    sessionId: hc.record.session))
         }
         return out.sorted { $0.updatedAt > $1.updatedAt }
     }
@@ -112,7 +114,9 @@ extension HostDaemon {
         case .historyArchive:
             let on = args.on ?? true
             if let hc {
-                if on, chats.contains(where: { $0 === hc }) { close(hc) }
+                let open = chats.contains { $0 === hc }
+                if on, open, args.force != true, hc.running { return fail(.confirmClose, "It's working; archiving stops it. Send again with force to archive.") }
+                if on, open { close(hc) }
                 hc.setArchived(on)
             } else if on {
                 kept.archived.insert(session)
@@ -168,6 +172,7 @@ extension HostDaemon {
             given?.apply(to: &record)
             if let ceiling { Self.lower(&record, to: ceiling, provider: cli) }
         }
+        if let held = sides?.refusal(Self.standard(folder)) { return .failure(OpenRefusal(held.code, .refused, held.message)) }
         guard let made = newChat(folder: folder, provider: provider, modelId: nil, title: kept.titles[session] ?? title, session: session, shape: shape) else {
             return .failure(OpenRefusal(.goneFolder, .noWindow, "That folder isn't on this box."))
         }

@@ -7,7 +7,24 @@ extension HostDaemon {
     var staging: URL { paths.state.appendingPathComponent("staging") }
 
     func sweepStaging() {
-        let dirs = (try? FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let sides = HostSides(state: paths.state)
+        for hc in chats + closedChats {
+            guard let hold = hc.record.moving else { continue }
+            if Self.inSwitch(hc, hold.moveId, sides) { continue }
+            hc.setMoving(nil)
+            HostJournal.note("move cleared at start", ["chat": hc.id, "move": hold.moveId])
+        }
+        var dirs = (try? FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for kept in dirs where kept.lastPathComponent.hasSuffix("-ready-before") {
+            let ready = kept.deletingLastPathComponent().appendingPathComponent(String(kept.lastPathComponent.dropLast("-before".count)))
+            let moveId = String(ready.lastPathComponent.dropLast("-ready".count))
+            if (chats + closedChats).contains(where: { $0.record.adoptedMove == moveId }) {
+                SessionFiles.settle(ready)
+            } else if (try? SessionFiles.restore(ready)) == nil {
+                HostJournal.note("move restore failed", ["move": moveId])
+                dirs.removeAll { $0 == kept }
+            }
+        }
         for dir in dirs {
             let made = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
             if Date().timeIntervalSince(made) > 86400 { try? FileManager.default.removeItem(at: dir) }
@@ -31,26 +48,32 @@ extension HostDaemon {
             : SessionFiles.claudeProjects(sessionEnv).appendingPathComponent(ClaudeHistory.projectKey(for: URL(fileURLWithPath: folder)))
     }
 
-    func release(_ args: ControlArgs, id: String, from client: LinkClient) -> MoveResult {
+    func release(_ args: ControlArgs, id: String, from client: LinkClient) async -> MoveResult {
         func refused(_ code: ResultCode, _ message: String) -> MoveResult { .refused(id, code, message) }
         guard let grant = client.holder, let phase = args.phase.flatMap(MovePhase.init(rawValue:)) else { return refused(.invalid, "Name the phase.") }
         guard let hc = args.chatId.flatMap(chat) else { return refused(.goneChat, "No such chat on this box.") }
+        if phase != .abort, sides?.allows(Self.standard(hc.record.folder), move: args.moveId) == false { return refused(.moving, Self.wholeWindowLine) }
+        if args.reclaim == true { return reclaim(hc, args, id: id, grant: grant) }
         switch phase {
         case .prepare:
-            if let refusal = Self.held(hc) { return refused(refusal.code, refusal.message) }
-            guard args.gen == hc.gen else { return refused(.staleGen, "The chat moved since; look again.") }
+            let again = args.moveId.flatMap { asked in hc.record.moving.map { $0.moveId == asked && $0.grant == grant } } ?? false
+            if !again, let refusal = Self.chatHeld(hc) { return refused(refusal.code, refusal.message) }
+            guard again || args.gen == hc.gen else { return refused(.staleGen, "The chat moved since; look again.") }
             guard let session = hc.record.session else { return refused(.goneSession, "Nothing to move yet: the chat hasn't started.") }
             if !hc.idle {
                 guard args.stop == true else { return refused(.busy, "The chat is working.") }
                 hc.chat?.stop()
             }
-            let moveId = UUID().uuidString.lowercased()
-            hc.setMoving(MoveHold(moveId: moveId, grant: grant, at: Date().timeIntervalSince1970))
+            let moveId = args.moveId ?? UUID().uuidString.lowercased()
+            if !again, !hc.setMoving(MoveHold(moveId: moveId, grant: grant, at: Date().timeIntervalSince1970, name: args.host)) {
+                return refused(.busy, "The box couldn't save the hold.")
+            }
+            sides?.touch(moveId)
             moveClients[moveId] = ObjectIdentifier(client)
             sleep(hc, final: true)
             let found = sessionFiles(hc, session: session)
             guard let first = found.files.first(where: { !$0.contains("/") || hc.record.provider == ProviderDescriptor.codex.id }) else {
-                unfreeze(hc)
+                unfreeze(hc, evenUnsaved: true)
                 return refused(.goneSession, "The CLI's session file isn't on this box.")
             }
             hc.setTranscript(found.root.appendingPathComponent(first).path)
@@ -64,31 +87,79 @@ extension HostDaemon {
                     root: found.root.path, files: found.files, gen: hc.gen, title: hc.title, modelId: settings.controls?.modelId ?? settings.modelId,
                     effort: settings.controls?.effort ?? settings.effort, mode: settings.mode))
             answer.move?.bytes = SessionFiles.bytes(found)
+            guard let digests = await Task.detached(operation: { SessionFiles.digests(found) }).value else {
+                unfreeze(hc, evenUnsaved: true)
+                return refused(.busy, "The box couldn't read the session file.")
+            }
+            answer.move?.digests = Self.digestless.contains(hc.id) ? nil : digests
             answer.move?.settings = hc.settings
             answer.move?.rollbackAt = Self.rollbackPoint(settings.provider, session: session)
             return answer
         case .commit:
+            if let moveId = args.moveId, var done = releasedMoves.first(where: { $0.moveId == moveId && $0.grant == grant })?.result {
+                done.id = id
+                return done
+            }
+            if hc.record.moving == nil, let owner = hc.record.owner, owner.host == grant, owner.move != nil, owner.move == args.moveId {
+                return MoveResult(id: id, ok: true, chatId: hc.id, owner: owner)
+            }
             guard let hold = hc.record.moving, hold.moveId == args.moveId, hold.grant == grant else { return refused(.staleGen, "That move isn't under way.") }
-            let owner = ChatOwner(host: grant, gen: hc.gen + 1, since: Int64(Date().timeIntervalSince1970 * 1000), name: args.host, mirrored: 0)
-            hc.setOwner(owner)
-            hc.setMoving(nil)
+            var owner = ChatOwner(host: grant, gen: hc.gen + 1, since: Int64(Date().timeIntervalSince1970 * 1000), name: args.host, mirrored: 0)
+            owner.move = hold.moveId
+            guard hc.handOver(to: owner) else {
+                unfreeze(hc, evenUnsaved: true)
+                return refused(.busy, "The box couldn't save the hand-over, so the chat stays here.")
+            }
             moveClients[hold.moveId] = nil
             HostJournal.note("move commit", ["chat": hc.id, "move": hold.moveId, "gen": "\(owner.gen)"])
             followersChanged(hc)
             broadcast(chats: [hc])
-            return MoveResult(id: id, ok: true, chatId: hc.id, owner: owner)
+            let result = MoveResult(id: id, ok: true, chatId: hc.id, owner: owner)
+            releasedMoves.append((hold.moveId, grant, result))
+            if releasedMoves.count > 32 { releasedMoves.removeFirst(releasedMoves.count - 32) }
+            return result
         case .abort:
-            if let hold = hc.record.moving, hold.moveId == args.moveId, hold.grant == grant { unfreeze(hc) }
+            if let hold = hc.record.moving, hold.moveId == args.moveId, hold.grant == grant, !unfreeze(hc) {
+                return refused(.busy, "The box couldn't save the release.")
+            }
             return MoveResult(id: id, ok: true, chatId: hc.id)
         }
     }
 
-    func unfreeze(_ hc: HostChat) {
-        guard let hold = hc.record.moving else { return }
-        moveClients[hold.moveId] = nil
-        hc.setMoving(nil)
-        HostJournal.note("move abort", ["chat": hc.id, "move": hold.moveId])
+    private func reclaim(_ hc: HostChat, _ args: ControlArgs, id: String, grant: String) -> MoveResult {
+        func refused(_ code: ResultCode, _ message: String) -> MoveResult { .refused(id, code, message) }
+        guard let moveId = args.moveId else { return refused(.invalid, "Name the move.") }
+        if let owner = hc.record.owner, owner.onBox, owner.move == moveId { return MoveResult(id: id, ok: true, chatId: hc.id, owner: owner) }
+        if let hold = hc.record.moving, hold.moveId == moveId, hold.grant == grant {
+            guard unfreeze(hc) else { return refused(.busy, "The box couldn't save the release.") }
+            return MoveResult(id: id, ok: true, chatId: hc.id, owner: hc.record.owner)
+        }
+        guard let owner = hc.record.owner, owner.host == grant, owner.move == moveId else { return MoveResult(id: id, ok: true, chatId: hc.id, owner: hc.record.owner) }
+        var back = ChatOwner(host: ChatOwner.box, gen: owner.gen + 1, since: Int64(Date().timeIntervalSince1970 * 1000))
+        back.move = moveId
+        guard hc.setOwner(back) else { return refused(.busy, "The box couldn't save taking the chat back.") }
+        releasedMoves.removeAll { $0.moveId == moveId }
+        HostJournal.note("move reclaim", ["chat": hc.id, "move": moveId, "gen": "\(back.gen)"])
+        followersChanged(hc)
         broadcast(chats: [hc])
+        return MoveResult(id: id, ok: true, chatId: hc.id, owner: back)
+    }
+
+    static let wholeWindowLine = "This window switches as a whole: use the switch at the top left."
+
+    @discardableResult
+    func unfreeze(_ hc: HostChat, evenUnsaved: Bool = false) -> Bool {
+        guard let hold = hc.record.moving else { return true }
+        guard hc.setMoving(nil, evenUnsaved: evenUnsaved) || evenUnsaved else { return false }
+        moveClients[hold.moveId] = nil
+        defer { broadcast(chats: [hc]) }
+        HostJournal.note("move abort", ["chat": hc.id, "move": hold.moveId])
+        return true
+    }
+
+    static func inSwitch(_ hc: HostChat, _ moveId: String, _ sides: HostSides?) -> Bool {
+        guard let side = sides?.side(of: standard(hc.record.folder))?.side else { return false }
+        return [side.pending?.op, side.onBox ? nil : side.op].compactMap { $0 }.contains { moveId.hasPrefix($0 + "-") }
     }
 
     func movesEnded(_ client: LinkClient) {
@@ -97,6 +168,7 @@ extension HostDaemon {
             moveClients[moveId] = nil
             let dir = staging.appendingPathComponent(moveId)
             if let hc = chats.first(where: { $0.record.moving?.moveId == moveId }) {
+                if Self.inSwitch(hc, moveId, sides) { continue }
                 unfreeze(hc)
                 try? FileManager.default.removeItem(at: dir)
                 continue
@@ -111,13 +183,18 @@ extension HostDaemon {
         }
     }
 
-    func adopt(_ args: ControlArgs, id: String, from client: LinkClient) -> MoveResult {
+    func adoptReminder(_ hc: HostChat, _ reminder: LinkReminder?) {
+        guard remindersArmed, reminder?.firedAt == nil, reminder != nil || hc.record.reminderGen != nil else { return hc.keepReminder(reminder) }
+        _ = setReminder(hc, reminder)
+    }
+
+    func adopt(_ args: ControlArgs, id: String, from client: LinkClient) async -> MoveResult {
         let commit = args.phase == MovePhase.commit.rawValue
         if commit, let moveId = args.moveId, var done = adoptedMoves.first(where: { $0.moveId == moveId })?.result {
             done.id = id
             return done
         }
-        let result = adoptOnce(args, id: id, from: client)
+        let result = await adoptOnce(args, id: id, from: client)
         if commit, result.ok, let moveId = args.moveId {
             adoptedMoves.append((moveId, result))
             if adoptedMoves.count > 32 { adoptedMoves.removeFirst(adoptedMoves.count - 32) }
@@ -125,7 +202,7 @@ extension HostDaemon {
         return result
     }
 
-    private func adoptOnce(_ args: ControlArgs, id: String, from client: LinkClient) -> MoveResult {
+    private func adoptOnce(_ args: ControlArgs, id: String, from client: LinkClient) async -> MoveResult {
         func refused(_ code: ResultCode, _ message: String) -> MoveResult { .refused(id, code, message) }
         let (args, capped) = Self.boxCapped(args, fullAccess: client.mayFullAccess)
         guard let grant = client.holder, let phase = args.phase.flatMap(MovePhase.init(rawValue:)), let moveId = args.moveId,
@@ -137,6 +214,10 @@ extension HostDaemon {
                 hc.record.session == args.sessionId, hc.record.provider == args.provider
             else { return nil }
             return hc
+        }
+        sides?.touch(moveId)
+        if phase != .abort, let folder = args.folder.map(Self.standard), sides?.allows(folder, move: moveId) == false {
+            return refused(.moving, Self.wholeWindowLine)
         }
         switch phase {
         case .prepare:
@@ -163,12 +244,19 @@ extension HostDaemon {
                     moveId: moveId, chatId: target?.id, provider: provider, sessionId: session, folders: [], root: dir.path, files: files,
                     gen: target?.gen ?? 0, fastForward: target != nil))
         case .commit:
+            let ready = staging.appendingPathComponent(moveId + "-ready", isDirectory: true)
+            if let done = (chats + closedChats).first(where: { $0.record.adoptedMove == moveId }) {
+                SessionFiles.settle(ready)
+                if let session = done.record.session { Self.keepSent(args.sent, session: session) }
+                return MoveResult(id: id, ok: true, chatId: done.id, owner: done.record.owner, settings: Self.said(done))
+            }
             guard let session = args.sessionId, let provider = args.provider, let folder = args.folder.map(Self.standard), serves(folder),
                 !HostConfig.missing(folder)
             else { return refused(.goneFolder, "That folder isn't on this box.") }
             guard FileManager.default.fileExists(atPath: dir.path) else { return refused(.goneSession, "Nothing was staged for that move.") }
             let files = SessionFiles.tree(staging, under: moveId).map { String($0.dropFirst(moveId.count + 1)) }
             guard !files.isEmpty else { return refused(.goneSession, "Nothing was staged for that move.") }
+            guard !movesPlacing.contains(moveId) else { return refused(.busy, "The box is still placing that session.") }
             let root = sessionRoot(provider, folder: folder)
             let fastForward = held()
             if fastForward == nil, let other = (chats + closedChats).first(where: { $0.record.session == session }),
@@ -179,13 +267,29 @@ extension HostDaemon {
                 return refused(.staleGen, "\(other.title) moved on here meanwhile; this copy stays on the Mac.")
             }
             let rewrite = FolderRewrite(from: args.folders ?? (args.from.map { [$0] } ?? []), to: SessionFiles.real(folder))
-            do {
-                try rewrite.files(files, from: dir, to: root)
-            } catch {
-                return refused(.busy, "The box couldn't place the session: \(error.localizedDescription)")
+            defer { try? FileManager.default.removeItem(at: ready) }
+            movesPlacing.insert(moveId)
+            let digests = args.digests
+            let placing: (changed: Bool, failed: String?) = await Task.detached {
+                if let digests, !SessionFiles.matches(dir, digests) { return (true, nil) }
+                do {
+                    try? FileManager.default.removeItem(at: ready)
+                    _ = try rewrite.files(files, from: dir, to: ready)
+                    guard SessionFiles.intact(ready, files, provider: provider) else { return (false, "The session's last row didn't copy whole · try again") }
+                    try SessionFiles.replace(files, from: ready, into: root)
+                    return (false, nil)
+                } catch {
+                    return (false, "The box couldn't place the session: \(error.localizedDescription)")
+                }
+            }.value
+            movesPlacing.remove(moveId)
+            if placing.changed { return refused(.busy, "The session changed while it copied · try again") }
+            if let failed = placing.failed { return refused(.busy, failed) }
+            let placed = { [self] in
+                SessionFiles.settle(ready)
+                try? FileManager.default.removeItem(at: dir)
+                moveClients[moveId] = nil
             }
-            try? FileManager.default.removeItem(at: dir)
-            moveClients[moveId] = nil
             let main = files.first { provider == ProviderDescriptor.codex.id || !$0.contains("/") }.map { root.appendingPathComponent($0).path }
             let owner = ChatOwner(host: ChatOwner.box, gen: (args.gen ?? 0) + 1, since: Int64(Date().timeIntervalSince1970 * 1000))
             Self.keepRollbackPoint(args.rollbackAt, provider: provider, session: session)
@@ -207,8 +311,13 @@ extension HostDaemon {
                     }
                 }
                 if let draft = args.settings?.draft { hc.carry(ChatSettings(draft: draft)) }
-                if let settings = args.settings { hc.keepReminder(settings.reminder) }
-                hc.setOwner(owner)
+                if let settings = args.settings { adoptReminder(hc, settings.reminder) }
+                guard hc.setOwner(owner, adopted: moveId) else {
+                    try? SessionFiles.restore(ready)
+                    return refused(.busy, "The box couldn't save the handover.")
+                }
+                placed()
+                Self.keepSent(args.sent, session: session)
                 hc.forgetLog()
                 if !complete { hc.stream.restart(with: []) }
                 HostJournal.note(
@@ -222,9 +331,13 @@ extension HostDaemon {
             guard
                 let hc = newChat(
                     folder: folder, provider: provider, modelId: args.modelId, title: args.title, mode: args.mode, effort: args.level, session: session,
-                    settings: args.settings)
-            else { return refused(.invalid, "The box couldn't make the chat.") }
-            hc.adoptedNew(from: args.host ?? grant, transcript: main)
+                    settings: args.settings, adopting: true, shape: { [from = args.host ?? grant] in (($0.from, $0.transcript, $0.adoptedMove) = (from, main, moveId)) })
+            else {
+                try? SessionFiles.restore(ready)
+                return refused(.invalid, "The box couldn't make the chat.")
+            }
+            placed()
+            Self.keepSent(args.sent, session: session)
             HostJournal.note("move adopt", ["chat": hc.id, "move": moveId, "new": "true"])
             broadcast(chats: [hc])
             return MoveResult(id: id, ok: true, message: Self.joined(capped, hc.carriedNote), chatId: hc.id, owner: nil, settings: Self.said(hc))
@@ -294,6 +407,8 @@ extension HostDaemon {
         }
         return (args, line)
     }
+
+    static var digestless: Set<String> = []
 
     // claude refuses bypass-permission flags when run as root unless IS_SANDBOX is set.
     nonisolated(unsafe) static var bypassRefusedAsRoot = ClaudeSession.bypassRefusedAsRoot

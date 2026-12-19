@@ -11,9 +11,14 @@ final class AppChatServices: ChatServices {
         var options = options
         let folder = options.folder
         options.restricted = { FolderTrust.shared.isRestricted(folder) }
+        if let pair = SyncPairs.all().first(where: { SyncPairs.within(folder.standardizedFileURL.path, $0.mac) }) {
+            options.instructions = SyncedNote.file(adding: options.instructions, other: NodeNames.name(pair.alias), in: HostCache.root().appendingPathComponent("notes"))
+        }
         if let seam = StorylineSeams.backend { return seam(provider.id, options) }
         return FeedBackend.enabled ? FeedBackend(options) : provider.makeBackend(options)
     }
+
+    func heldHere(_ chat: Chat) -> String? { MacSides.resuming.contains(ObjectIdentifier(chat)) ? nil : MacSides.shared.held(chat.folder) }
 
     func planWindows(_ cli: String, _ snapshot: PlanSnapshot?) {
         UsageCues.shared.take(cli, snapshot: snapshot)

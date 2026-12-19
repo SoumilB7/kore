@@ -33,15 +33,23 @@ public final class ChatTextIndex: @unchecked Sendable {
         var read: UInt64 = 0
         var size: UInt64 = 0
         var modified = Date.distantPast
+        var inode: UInt64 = 0
+        var mark: [UInt8] = []
+        var source: Source?
+        var counted = 0
         var used = 0
+
+        var charge: Int { raw.count + folded.count + starts.count * MemoryLayout<Int32>.size }
     }
 
     private let lock = NSLock()
     private var texts: [String: Text] = [:]
+    private var evicted: [String: Source] = [:]
+    private var charged = 0
     private var clock = 0
     private let limit: Int
 
-    public init(limit: Int = 256 << 20) {
+    public init(limit: Int = 512 << 20) {
         self.limit = limit
     }
 
@@ -53,13 +61,13 @@ public final class ChatTextIndex: @unchecked Sendable {
                 group.addTask { [self] in
                     guard !Task.isCancelled else { return }
                     if update(source) { done(source.id) }
+                    evict()
                 }
                 return true
             }
             for _ in 0..<Self.workers where add() {}
             while await group.next() != nil { _ = add() }
         }
-        evict()
     }
 
     private static let workers = 3
@@ -67,20 +75,25 @@ public final class ChatTextIndex: @unchecked Sendable {
     public func search(_ query: String, in ids: [String]) -> [Hit] {
         let needle = Self.fold(Array(query.utf8))
         guard !needle.isEmpty else { return [] }
-        let found: [(String, Text)] = lock.withLock {
+        let found: [(String, Text?, Source?)] = lock.withLock {
             clock += 1
             return ids.compactMap { id in
-                guard let text = texts[id] else { return nil }
-                text.used = clock
-                return (id, text)
+                if let text = texts[id] {
+                    text.used = clock
+                    return (id, text, nil)
+                }
+                return evicted[id].map { (id, nil, $0) }
             }
         }
-        return found.compactMap { id, text in text.lock.withLock { Self.hit(id, needle, in: text) } }
+        return found.compactMap { id, held, source in
+            guard !Task.isCancelled else { return nil }
+            let text = held ?? Text()
+            if held == nil, let source { Self.read(source, into: text) }
+            return text.lock.withLock { Self.hit(id, needle, in: text) }
+        }
     }
 
-    var heldBytes: Int {
-        lock.withLock { texts.values.reduce(0) { sum, text in sum + text.lock.withLock { text.raw.count } } }
-    }
+    var heldBytes: Int { lock.withLock { charged } }
 
     private static func hit(_ id: String, _ needle: [UInt8], in text: Text) -> Hit? {
         var count = 0
@@ -147,37 +160,97 @@ public final class ChatTextIndex: @unchecked Sendable {
     private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x0A || byte == 0x09 || byte == 0x0D }
 
     private static func fold(_ bytes: [UInt8]) -> [UInt8] {
-        bytes.map { $0 >= 0x41 && $0 <= 0x5A ? $0 + 0x20 : $0 }
+        var folded = bytes
+        bytes.withUnsafeBufferPointer { source in
+            folded.withUnsafeMutableBufferPointer { fold(source, into: $0.baseAddress!) }
+        }
+        return folded
     }
 
-    private static func stamp(_ file: URL) -> (UInt64, Date)? {
+    private static func fold(_ source: UnsafeBufferPointer<UInt8>, into folded: UnsafeMutablePointer<UInt8>) {
+        let count = source.count
+        var at = 0
+        while at < count {
+            let byte = source[at]
+            if byte < 0x80 {
+                folded[at] = byte >= 0x41 && byte <= 0x5A ? byte + 0x20 : byte
+                at += 1
+                continue
+            }
+            let length = byte >= 0xF0 ? 4 : byte >= 0xE0 ? 3 : byte >= 0xC0 ? 2 : 1
+            guard length > 1, at + length <= count else {
+                folded[at] = byte
+                at += 1
+                continue
+            }
+            var value = UInt32(byte) & (0xFF >> (length + 1))
+            for next in 1..<length { value = value << 6 | UInt32(source[at + next] & 0x3F) }
+            if let scalar = Unicode.Scalar(value), scalar.properties.changesWhenLowercased,
+                case let lower = Array(scalar.properties.lowercaseMapping.utf8), lower.count == length
+            {
+                for next in 0..<length { folded[at + next] = lower[next] }
+            } else {
+                for next in 0..<length { folded[at + next] = source[at + next] }
+            }
+            at += length
+        }
+    }
+
+    private static func stamp(_ file: URL) -> (size: UInt64, modified: Date, inode: UInt64)? {
         var info = stat()
         guard stat(file.path, &info) == 0 else { return nil }
         let at = info.modified
-        return (UInt64(info.st_size), Date(timeIntervalSince1970: TimeInterval(at.tv_sec) + TimeInterval(at.tv_nsec) / 1e9))
+        return (UInt64(info.st_size), Date(timeIntervalSince1970: TimeInterval(at.tv_sec) + TimeInterval(at.tv_nsec) / 1e9), UInt64(info.st_ino))
+    }
+
+    private static let markLength = 64
+
+    private static func mark(_ fd: Int32, before end: UInt64) -> [UInt8] {
+        let length = Int(min(UInt64(markLength), end))
+        var bytes = [UInt8](repeating: 0, count: length)
+        let got = bytes.withUnsafeMutableBytes { pread(fd, $0.baseAddress, length, off_t(end) - off_t(length)) }
+        return got == length ? bytes : []
+    }
+
+    private static func same(_ file: URL, read: UInt64, mark held: [UInt8]) -> Bool {
+        let fd = open(file.path, O_RDONLY)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        return mark(fd, before: read) == held
     }
 
     private func update(_ source: Source) -> Bool {
-        guard let (size, modified) = Self.stamp(source.file) else { return false }
+        guard let stamp = Self.stamp(source.file) else { return false }
         let text = lock.withLock {
+            evicted[source.id] = nil
             if let held = texts[source.id] { return held }
             let made = Text()
+            made.source = source
             texts[source.id] = made
             return made
         }
         return text.reader.withLock {
-            if text.lock.withLock({ text.size == size && text.modified == modified }) { return false }
+            let (current, read, mark, inode) = text.lock.withLock {
+                (text.size == stamp.size && text.modified == stamp.modified && text.inode == stamp.inode, text.read, text.mark, text.inode)
+            }
+            if current { return false }
+            let kept = read <= stamp.size && inode == stamp.inode && Self.same(source.file, read: read, mark: mark)
             let held = text.lock.withLock {
-                if size < text.read {
-                    (text.raw, text.folded, text.starts, text.read) = ([], [], [], 0)
-                }
+                if !kept { (text.raw, text.folded, text.starts, text.read, text.mark) = ([], [], [], 0, []) }
                 return text.raw.count
             }
             Self.read(source, into: text)
-            return text.lock.withLock {
-                if !Task.isCancelled { (text.size, text.modified) = (size, modified) }
+            let changed = text.lock.withLock {
+                if !Task.isCancelled { (text.size, text.modified, text.inode) = (stamp.size, stamp.modified, stamp.inode) }
                 return text.raw.count != held
             }
+            let now = text.lock.withLock { text.charge }
+            lock.withLock {
+                guard texts[source.id] === text else { return }
+                charged += now - text.counted
+                text.counted = now
+            }
+            return changed
         }
     }
 
@@ -232,7 +305,8 @@ public final class ChatTextIndex: @unchecked Sendable {
             filled -= position
             if filled > 0, position > 0 { memmove(buffer, buffer + position, filled) }
         }
-        text.lock.withLock { text.read = lineStart }
+        let tail = mark(fd, before: lineStart)
+        text.lock.withLock { (text.read, text.mark) = (lineStart, tail) }
     }
 
     private static func wanted(_ head: UnsafeRawBufferPointer, _ format: Format) -> Bool {
@@ -325,11 +399,11 @@ public final class ChatTextIndex: @unchecked Sendable {
 
     private func evict() {
         lock.withLock {
-            var held = texts.values.reduce(0) { sum, text in sum + text.lock.withLock { text.raw.count } }
-            guard held > limit else { return }
-            for (id, text) in texts.sorted(by: { $0.value.used < $1.value.used }) where held > limit {
-                held -= text.lock.withLock { text.raw.count }
+            guard charged > limit else { return }
+            for (id, text) in texts.sorted(by: { $0.value.used < $1.value.used }) where charged > limit {
+                charged -= text.counted
                 texts[id] = nil
+                evicted[id] = text.source
             }
         }
     }

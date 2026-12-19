@@ -48,6 +48,7 @@ extension HostArsenalTests {
             let mine = try #require(rig.host.live(hc))
             let theirs = try #require(rig.host.live(target))
             theirs.arsenalOrigins = Chat.origins(madeBy: mine)
+            target.setOpener(ArsenalOpener(by: hc.id, turn: nil))
             for kind in cards { theirs.approvals.apply(.approvalRequested(kind.card)) }
             rig.host.arsenalSaid(tier, until: tier == "device" ? until : nil, hc)
             let (short, socket) = (AgentRefs.short(target.id), rig.paths.agentSocket.path)

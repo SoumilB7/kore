@@ -32,10 +32,9 @@ class KoreApp : Application() {
         mesh.nodes.value.forEach { n -> if (n.id.toString() == node) n.setPresence(true, chat) else n.setPresence(true) }
     }
 
-    private var started = 0
-    @Volatile private var picking = false
+    private val away = Away { mesh.nodes.value.forEach { it.setPresence(true) } }
 
-    fun awayForPick() { picking = true }
+    fun awayForPick() { away.picking = true }
     private val main = Handler(Looper.getMainLooper())
     private val offScreen = Runnable {
         log.info("screen", "on" to false)
@@ -52,7 +51,7 @@ class KoreApp : Application() {
         log.info("start", "version" to runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull())
         registerReceiver(object : android.content.BroadcastReceiver() {
             override fun onReceive(c: android.content.Context, i: android.content.Intent) {
-                if (started > 0) mesh.nodes.value.forEach { it.reconnectNow() }
+                if (away.anyShown) mesh.nodes.value.forEach { it.reconnectNow() }
             }
         }, android.content.IntentFilter().apply {
             addAction(android.content.Intent.ACTION_SCREEN_ON)
@@ -67,8 +66,7 @@ class KoreApp : Application() {
             }
             override fun onActivityPostCreated(a: Activity, b: Bundle?) = dev.kore.phone.ui.fitBars(a)
             override fun onActivityStarted(a: Activity) {
-                if (started++ == 0) {
-                    picking = false
+                if (away.started()) {
                     main.removeCallbacks(offScreen)
                     log.info("screen", "on" to true)
                     mesh.onScreen(true)
@@ -79,20 +77,15 @@ class KoreApp : Application() {
                 mesh.services.showNext()
                 val chat = if (a is dev.kore.phone.ui.ChatActivity) a.intent?.getStringExtra("chat") else null
                 focus(a.nodeId, chat)
+                dev.kore.phone.ui.Updates.resumed(this@KoreApp)
             }
             override fun onActivityPaused(a: Activity) { if (front?.get() === a) front = null }
             override fun onActivityStopped(a: Activity) {
-                started = maxOf(0, started - 1)
-                if (started == 0) main.postDelayed(offScreen, if (picking) PICK_GRACE_MS else OFF_SCREEN_GRACE_MS)
+                away.stopped()?.let { main.postDelayed(offScreen, it) }
             }
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) = Unit
             override fun onActivityDestroyed(a: Activity) = Unit
         })
-    }
-
-    companion object {
-        const val OFF_SCREEN_GRACE_MS = 5_000L
-        const val PICK_GRACE_MS = 120_000L
     }
 }
 

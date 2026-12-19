@@ -19,6 +19,7 @@ final class FileDocument: Identifiable {
     private(set) var isDirty = false
     private(set) var notice: Notice?
     private(set) var readOnly = false
+    var frozen = false
     var language: Language
     var wrap: Bool
     var caret = Caret()
@@ -44,6 +45,7 @@ final class FileDocument: Identifiable {
 
     @ObservationIgnored var reloadedRanges: [NSRange] = []
     private(set) var revision = 0
+    @ObservationIgnored private(set) var notebookDiscards = 0
     @ObservationIgnored private var diskStamp: TextFile.Stamp?
     let rendering = FileRendering()
     var showsRaw: Bool {
@@ -91,6 +93,7 @@ final class FileDocument: Identifiable {
         var copy: (@MainActor (String) async -> Result<BoxFileCache.Copy, BoxFetchFailure>)?
         var reading = false
         var saving = false
+        var again = false
         var stamp: FileStamp?
         var theirs: FileStamp?
     }
@@ -312,11 +315,11 @@ final class FileDocument: Identifiable {
         return true
     }
 
-    func downloadFromBox() {
+    func downloadFromBox(window: String) {
         guard let box else { return }
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
-        FilePaste.carry([.box(alias: box.alias, path: box.path)], into: .mac(downloads.path), move: false) { _ in }
+        FilePaste.carry([.box(alias: box.alias, path: box.path)], into: .mac(downloads.path), move: false, window: window) { _ in }
     }
 
     private func keepPreview(_ data: Data) {
@@ -349,19 +352,30 @@ final class FileDocument: Identifiable {
         revision += 1
     }
 
-    private func saveToBox(automatically: Bool) {
-        guard var box, !box.saving, isText, !readOnly else { return }
+    @discardableResult
+    private func saveToBox(automatically: Bool) -> Bool {
+        guard var box, isText, !readOnly else { return false }
+        guard !box.saving else {
+            self.box?.again = true
+            return true
+        }
         let text = storage.string
-        let out = file.lineEnding == .crlf ? text.replacingOccurrences(of: "\n", with: "\r\n") : text
-        guard var data = out.data(using: file.encoding) else { return }
-        if file.hasBOM, file.encoding == .utf8 { data.insert(contentsOf: [0xEF, 0xBB, 0xBF], at: 0) }
+        let data: Data
+        do {
+            data = try file.encoded(text)
+        } catch {
+            if automatically { autoSaveFailed(error.localizedDescription) } else { tellSaveFailed(error.localizedDescription) }
+            return false
+        }
         let base = notice == .deleted ? nil : box.theirs ?? box.stamp
         box.saving = true
+        box.again = false
         self.box = box
-        Task { [weak self] in
+        Task { [self] in
             let result = await box.write(box.path, data, base)
-            guard let self else { return }
             self.box?.saving = false
+            let again = self.box?.again == true
+            self.box?.again = false
             switch result {
             case .success(let stamp):
                 self.box?.stamp = stamp
@@ -373,7 +387,7 @@ final class FileDocument: Identifiable {
                 editor.refreshChanges()
                 keepPreview(data)
                 revision += 1
-                if isDirty { scheduleAutoSave() }
+                if isDirty, closed || again { saveToBox(automatically: false) } else if isDirty { scheduleAutoSave() }
             case .failure(.conflict(let theirs)):
                 if let theirs {
                     self.box?.theirs = theirs
@@ -381,10 +395,18 @@ final class FileDocument: Identifiable {
                 } else {
                     notice = .deleted
                 }
+                if closed { tellSaveFailed(theirs == nil ? "This file was deleted on \(NodeNames.name(box.alias))." : "This file changed on \(NodeNames.name(box.alias)).") }
             case .failure(.refused(let why)):
                 notice = .saveFailed(why)
+                if closed { tellSaveFailed(why) }
             }
         }
+        return true
+    }
+
+    private func tellSaveFailed(_ message: String) {
+        let window = NSApp.keyWindow
+        Task { @MainActor in await KoreAsk.tell("“\(self.name)” couldn't be saved.", detail: message, key: "save-failed", in: window) }
     }
 
     @discardableResult func openAnyway() -> Task<Void, Never> {
@@ -463,11 +485,8 @@ final class FileDocument: Identifiable {
 
     private func write(automatically: Bool) -> Bool {
         if let notebook = activeNotebook { return writeNotebook(notebook, automatically: automatically) }
-        guard isText, !readOnly else { return false }
-        if box != nil {
-            saveToBox(automatically: automatically)
-            return true
-        }
+        guard isText, !readOnly, notice != .changed else { return false }
+        if box != nil { return saveToBox(automatically: automatically) }
         let text = storage.string
         let written: Data
         do {
@@ -475,12 +494,7 @@ final class FileDocument: Identifiable {
             try FileSave.write(written, to: url)
             file.stamp = TextFile.Stamp.of(url)
         } catch {
-            if automatically { autoSaveFailed(error.localizedDescription) }
-            else {
-                let window = NSApp.keyWindow
-                let message = error.localizedDescription
-                Task { @MainActor in await KoreAsk.tell("“\(self.name)” couldn't be saved.", detail: message, key: "save-failed", in: window) }
-            }
+            if automatically { autoSaveFailed(error.localizedDescription) } else { tellSaveFailed(error.localizedDescription) }
             return false
         }
         saved = text
@@ -651,16 +665,15 @@ final class FileDocument: Identifiable {
     }
 
     private func writeNotebook(_ notebook: any NotebookSaving, automatically: Bool) -> Bool {
+        if !automatically, changedSinceRead() {
+            notice = .changed
+            return false
+        }
         let data = notebook.notebookData
         do {
             try FileSave.write(data, to: url)
         } catch {
-            if automatically { autoSaveFailed(error.localizedDescription) }
-            else {
-                let window = NSApp.keyWindow
-                let message = error.localizedDescription
-                Task { @MainActor in await KoreAsk.tell("“\(self.name)” couldn't be saved.", detail: message, key: "save-failed", in: window) }
-            }
+            if automatically { autoSaveFailed(error.localizedDescription) } else { tellSaveFailed(error.localizedDescription) }
             return false
         }
         savedHash = FileRestore.sha256(data)
@@ -675,6 +688,13 @@ final class FileDocument: Identifiable {
         notebook.notebookSaved()
         if automatically { UILog.event("file-auto-save", ["id": id.uuidString, "result": "saved"]) }
         return true
+    }
+
+    private func changedSinceRead() -> Bool {
+        guard let stamp = TextFile.Stamp.of(url) else { return false }
+        if stamp != file.stamp { return true }
+        guard let savedHash else { return false }
+        return FileBytes.sha256(url) != savedHash
     }
 
     private func notebookDiskChanged() {
@@ -729,6 +749,8 @@ final class FileDocument: Identifiable {
             return Task {}
         }
         if activeNotebook != nil {
+            cancelAutoSave()
+            notebookDiscards += 1
             isDirty = false
             notice = nil
             revision += 1
@@ -782,10 +804,12 @@ final class FileDocument: Identifiable {
     func keepMine() {
         if box != nil {
             notice = nil
-            return saveToBox(automatically: false)
+            saveToBox(automatically: false)
+            return
         }
         file.stamp = TextFile.Stamp.of(url)
         diskStamp = file.stamp
+        savedHash = nil
         notice = nil
         let url = url
         Task { [weak self] in

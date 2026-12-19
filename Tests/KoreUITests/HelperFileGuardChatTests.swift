@@ -6,6 +6,7 @@ import Testing
 @testable import KoreUI
 @testable import src
 
+extension HostOverrideTests {
 @MainActor
 @Suite("Helper file guard: the card and who allows it", .serialized)
 struct HelperFileGuardChatTests {
@@ -70,7 +71,7 @@ struct HelperFileGuardChatTests {
         parent.setMode("auto", remember: false)
         helper.opener = ArsenalOpener(by: parent.arsenalKey, turn: nil)
         helper.approvals.apply(.approvalRequested(card))
-        let said = helper.arsenalAnswer("r-del", [], deny: false, allow: true, by: parent, tier: .own)
+        let said = helper.arsenalAnswer("r-del", [], deny: false, allow: true, by: parent, opened: true, tier: .own)
         #expect((try? said.get()) == "Ran once.", "\(said)")
         for _ in 0..<200 where backend.answered.isEmpty { await Task.yield() }
         #expect(backend.answered == ["r-del allow"] && helper.approvals.pending.isEmpty)
@@ -102,3 +103,6 @@ struct HelperFileGuardChatTests {
         #expect(ClaudeBackend.askHook(for: "auto", pass: pass, guardFiles: true) == "'k' hook pretool --guard-files --once " + pass.argument)
     }
 }
+}
+
+typealias HelperFileGuardChatTests = HostOverrideTests.HelperFileGuardChatTests

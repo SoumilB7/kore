@@ -61,7 +61,7 @@ enum LinkSnapshot {
             let sections = board.board.sections.map { section in
                 LinkTab.Section(
                     id: section.id.uuidString, name: section.name,
-                    chatIds: section.tiles.compactMap { board.chats[$0.id]?.id.uuidString })
+                    chatIds: section.tiles.compactMap { board.chats[$0.id]?.id.uuidString }, swatch: section.swatch?.rawValue)
             }
             return LinkTab(id: id, kind: .board, title: tab.title, board: .init(sections: sections))
         }
@@ -236,13 +236,14 @@ enum LinkSnapshot {
         .of(agents: chat.transcriptView.runningAgents.count, commands: chat.commands.stoppable.count)
     }
 
-    static let planReadyID = "planReady"
 
     static func kind(_ approval: Approval) -> LinkCard.Kind {
-        if approval.signIn { return .signIn }
-        if approval.plan != nil { return .plan }
-        if !approval.questions.isEmpty { return .questions }
-        return .permission
+        switch approval.ask {
+        case .signIn: .signIn
+        case .plan: .plan
+        case .question: .questions
+        case .permission, .planReady: .permission
+        }
     }
 
     static var fullControl: Bool { LinkHost.current?.run.control == .full }
@@ -256,8 +257,12 @@ enum LinkSnapshot {
         if chat.approvals.offerImplementPlan {
             let actions = implementActions
             let title = CardLabels.Implement.title
-            let digest = LinkCardDigest(kind: .planReady, title: title, detail: nil, body: nil, plan: nil, questions: nil, actions: actions).digest
-            out.append(LinkCard(id: planReadyID, kind: .planReady, title: title, actions: actions, digest: digest))
+            let plan = chat.readyPlan
+            let body = plan.map { capped($0, bodyCap) }
+            let digest = LinkCardDigest(kind: .planReady, title: title, detail: nil, body: nil, plan: plan, questions: nil, actions: actions).digest
+            out.append(LinkCard(
+                id: chat.approvals.planReadyCard, kind: .planReady, title: title, body: body?.text, bodyLen: body?.cut == true ? body?.length : nil,
+                actions: actions, digest: digest))
         }
         return out
     }
@@ -271,7 +276,7 @@ enum LinkSnapshot {
             case .sub(let id): chat.transcript.agent(id)?.name ?? id
             }
         let kind = kind(approval)
-        let body = approval.body.map { capped($0, bodyCap) }
+        let body = (kind == .plan ? fullContent(approval) : approval.body).map { capped($0, bodyCap) }
         let actions: [CardAction]
         var plan: [Block]?
         var questions: [LinkQuestion]?

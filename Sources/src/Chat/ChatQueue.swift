@@ -99,7 +99,14 @@ extension Chat {
     }
 
     func heldAfter(_ event: ChatEvent) {
-        if case .turnStarted = event, !ChatEngine.isReplay(event) { heldPaused = false }
+        if !ChatEngine.isReplay(event) {
+            if case .userMessage = event { heldPausedPastStart = false }
+            if case .turnStarted = event, heldPausedPastStart {
+                heldPausedPastStart = false
+            } else if event.unpausesHeld || endedUnseen(event) {
+                heldPaused = false
+            }
+        }
         guard !arsenalRecordKept.queue.isEmpty || event.isHistoryIn else { return }
         switch event {
         case .replayed, .historyReplaced:
@@ -149,9 +156,13 @@ extension Chat {
 
     private func sendHeld(_ item: HeldSend) {
         heldPaused = false
-        arsenalNewMessage()
-        arsenalReportTo = item.reportTo.flatMap { senderChat($0)?.id }
-        keepReportTo(item.reportTo)
+        if item.sender == nil {
+            arsenalOwnerTyped()
+        } else {
+            arsenalNewMessage()
+            arsenalReportTo = item.reportTo.flatMap { senderChat($0)?.id }
+            keepReportTo(item.reportTo)
+        }
         arsenalCardsReported = []
         if let sender = item.sender { bindSender(sender, to: item.id, text: item.text, startsTurn: true) }
         deliver(item.text, services.attachments(item.files.map { URL(fileURLWithPath: $0) }), id: item.id, note: item.note, giveBack: false, held: item)
@@ -165,13 +176,19 @@ extension Chat {
     }
 
     func heldFailed(_ item: HeldSend) {
-        heldPaused = true
+        heldPaused = !interruptedForResources
         changeArsenalRecord { record in
             record.queue.removeAll { $0.id == item.id }
             record.queue.insert(item, at: 0)
             return true
         }
         showQueuedRows()
+        if !heldPaused { releaseHeldSoon() }
+    }
+
+    private func endedUnseen(_ event: ChatEvent) -> Bool {
+        guard case .turnFinished(_, let outcome, _) = event, outcome != .interrupted else { return false }
+        return transcriptView.log.endedUnseen
     }
 
     package func sendHeldNow(_ id: String) {
@@ -220,6 +237,62 @@ extension Chat {
 
     package func held(_ id: String) -> HeldSend? { heldSends.first { $0.id == id } }
 
+    static var sendingNow: Set<String> = []
+    static let sendLifetime: TimeInterval = 24 * 3600
+    static let keptLine = "The chat closed before its CLI took the message: Kore keeps it and sends it when the chat opens again."
+
+    func noteSending(_ item: HeldSend) {
+        Self.sendingNow.insert(item.id)
+        changeArsenalRecord { record in
+            record.sending.removeAll { $0.id == item.id }
+            record.sending.append(item)
+            return true
+        }
+    }
+
+    func sendSettled(_ id: String, keep: Bool) {
+        Self.sendingNow.remove(id)
+        guard !keep else { return }
+        changeArsenalRecord { record in
+            let had = record.sending.contains { $0.id == id }
+            record.sending.removeAll { $0.id == id }
+            return had
+        }
+    }
+
+    func sendDropped(
+        _ id: String, _ text: String, _ sent: [Attachment], queued: String?, held: HeldSend?, giveBack: Bool, done: CallOnce?, current: Bool
+    ) {
+        guard queued == nil else { return }
+        sendSettled(id, keep: closed)
+        if closed {
+            done?(.failure(CallRefusal(Self.keptLine)))
+            return
+        }
+        if current {
+            transcriptView.sending(false)
+            status.setRunning(false)
+        }
+        if let held { heldFailed(held) } else if giveBack { giveBackToComposer(text, sent, id: id) }
+        done?(.failure(CallRefusal("Not sent: it was stopped first.")))
+    }
+
+    func takeUnsent() -> Bool {
+        let left = arsenalRecordKept.sending.filter { !Self.sendingNow.contains($0.id) }
+        guard !left.isEmpty else { return false }
+        let ids = Set(left.map(\.id))
+        arsenalRecordKept.sending.removeAll { ids.contains($0.id) }
+        for item in left.reversed() where !arsenalRecordKept.queue.contains(where: { $0.id == item.id }) {
+            if item.sender == nil, Date().timeIntervalSince(item.at) >= Self.sendLifetime {
+                draft = draft.isEmpty ? item.text : item.text + "\n" + draft
+                attachments = services.attachments(item.files.map { URL(fileURLWithPath: $0) }) + attachments
+            } else {
+                arsenalRecordKept.queue.insert(item, at: 0)
+            }
+        }
+        return true
+    }
+
     func keepWaitingOnClose(_ waiting: [(id: String, text: String, files: [Attachment], at: Date)]) {
         for message in waiting { holdAgain(id: message.id, text: message.text, files: message.files, at: message.at) }
     }
@@ -231,5 +304,28 @@ extension ChatEvent {
         case .replayed, .historyReplaced: true
         default: false
         }
+    }
+
+    var unpausesHeld: Bool {
+        if case .turnStarted = self { return true }
+        if case .notice(let text, true) = self { return GuardLines.isStop(text) }
+        return false
+    }
+}
+
+final class CallOnce: @unchecked Sendable {
+    private var done: (@MainActor (Result<Bool, Error>) -> Void)?
+
+    init(_ done: @escaping @MainActor (Result<Bool, Error>) -> Void) { self.done = done }
+
+    @MainActor func callAsFunction(_ result: Result<Bool, Error>) {
+        let done = self.done
+        self.done = nil
+        done?(result)
+    }
+
+    deinit {
+        guard let done else { return }
+        Task { @MainActor in done(.failure(CallRefusal("The message didn't go: the chat started again."))) }
     }
 }

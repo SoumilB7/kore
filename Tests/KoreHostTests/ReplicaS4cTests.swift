@@ -82,6 +82,26 @@ struct ReplicaS4cTests {
         #expect(lines.count("reminder fired") == 1)
     }
 
+    @Test(arguments: ["claude", "codex"])
+    func aReminderMovedInWithAChatIsArmedOnABoxThatKeepsThem(_ provider: String) throws {
+        let (clock, put) = clocked()
+        defer { put() }
+        let rig = try HostRig()
+        defer { rig.finish() }
+        try rig.host.start()
+        rig.host.layoutStore.commit(.active)
+        let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: provider, modelId: nil))
+        let lines = Lines(hc.id)
+        rig.host.adoptReminder(hc, nil)
+        #expect(hc.record.reminderGen == nil && lines.count("reminder") == 0)
+        let at = clock.now.addingTimeInterval(600)
+        rig.host.adoptReminder(hc, LinkReminder(at: Self.ms(at), note: "standup"))
+        #expect(hc.record.reminderGen == 1 && rig.host.boxReminders.waitsUntil == at)
+        #expect(HostMeta.meta(hc).reminder?.note == "standup")
+        clock.move(600)
+        #expect(hc.record.reminder?.firedAt == Self.ms(at) && lines.count("reminder fired") == 1)
+    }
+
     @Test func aBoxReminderFiresOnceClaimedFirstAndLateAfterADownTime() throws {
         let (clock, put) = clocked()
         defer { put() }
@@ -116,8 +136,9 @@ struct ReplicaS4cTests {
         let write = HostChat.write
         defer { HostChat.write = write }
         let failing = Flag()
+        let mine = rig.root.lastPathComponent
         HostChat.write = { data, url in
-            if failing.value, url.lastPathComponent == "meta.json" { throw CocoaError(.fileWriteNoPermission) }
+            if failing.value, url.lastPathComponent == "meta.json", url.path.contains(mine) { throw CocoaError(.fileWriteNoPermission) }
             try write(data, url)
         }
         #expect(rig.host.setReminder(third, LinkReminder(at: Self.ms(clock.now) + 1000)))

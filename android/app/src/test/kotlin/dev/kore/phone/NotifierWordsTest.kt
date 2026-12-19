@@ -12,4 +12,11 @@ class NotifierWordsTest {
         assertEquals("Waiting for you", Notifier.ask(null))
         assertEquals("3 chats need you", Notifier.folded(3))
     }
+
+    @Test fun notificationsAreAskedForOnceOnAndroid13AndLater() {
+        assertEquals(true, Notifier.askFirst(33, granted = false, asked = false))
+        assertEquals(false, Notifier.askFirst(33, granted = false, asked = true))
+        assertEquals(false, Notifier.askFirst(35, granted = true, asked = false))
+        assertEquals(false, Notifier.askFirst(32, granted = false, asked = false))
+    }
 }

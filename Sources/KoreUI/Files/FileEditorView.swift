@@ -92,7 +92,7 @@ struct FileEditorView: View {
                 if case .tooLarge(let bytes) = document.boxCopy {
                     FileState(
                         symbol: "doc", title: "\(document.name) is \(Self.size(Int(bytes))).", line: "Too large to preview here.",
-                        buttons: [("Download", document.downloadFromBox)])
+                        buttons: [("Download", { document.downloadFromBox(window: workspace.transferKey) })])
                 } else if case .failed(let why) = document.boxCopy {
                     FileState(symbol: "doc", title: "Kore can't preview this file.", line: why, buttons: [("Try Again", { document.load() })])
                 } else {
@@ -342,7 +342,9 @@ private struct StatusRow: View {
     var body: some View {
         HStack(spacing: Space.xl) {
             Spacer(minLength: 0)
-            if document.readOnly {
+            if document.frozen {
+                StatusText("Switching · read-only")
+            } else if document.readOnly {
                 StatusText(document.boxCut.map { "Read-only · first \(FileEditorView.size(LinkFiles.readMax)) of \(FileEditorView.size(Int($0)))" } ?? "Read-only")
             }
             let caret = document.caret

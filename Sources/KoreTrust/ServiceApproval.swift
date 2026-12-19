@@ -118,9 +118,11 @@ package enum ServiceWire {
         package var signature: String?
         package var approvalKey: String?
         package var keyProof: String?
+        var ok: Bool?
+        var line: String?
 
-        package init(id: String, by: UUID?, signature: Data?, approvalKey: Data? = nil, keyProof: Data? = nil) {
-            (self.id, self.by, self.signature) = (id, by, signature?.base64EncodedString())
+        package init(id: String, by: UUID?, signature: Data?, approvalKey: Data? = nil, keyProof: Data? = nil, ok: Bool? = nil, line: String? = nil) {
+            (self.id, self.by, self.signature, self.ok, self.line) = (id, by, signature?.base64EncodedString(), ok, line)
             (self.approvalKey, self.keyProof) = (approvalKey?.base64EncodedString(), keyProof?.base64EncodedString())
         }
     }

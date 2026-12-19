@@ -330,7 +330,19 @@ struct ActiveCommandsTests {
         t.terminalsListed([], owner: .main)
         #expect(Self.ends(t.take().events).isEmpty)
         t.terminalsListed([], owner: .main)
-        #expect(Self.ends(t.take().events) == [.completed])
+        #expect(Self.ends(t.take().events) == [.ended])
+        Self.codex(t, "item/completed", Self.codexItem("i1", "failed", process: "31", exit: 2))
+        #expect(Self.ends(t.take().events) == [.failed(exit: 2)])
+        Self.codex(t, "item/completed", Self.codexItem("i1", "failed", process: "31", exit: 2))
+        #expect(Self.ends(t.take().events).isEmpty)
+    }
+
+    @Test func aRowEndedUnheardTakesItsLateOutcome() {
+        let store = CommandsStore()
+        store.apply(.commandStarted(Self.shell("c1", owner: .main)))
+        store.apply(.commandEnded(id: "c1", .ended, at: Date()))
+        store.apply(.commandEnded(id: "c1", .failed(exit: 2), at: Date()))
+        #expect(store.command("c1")?.state == .failed(exit: 2))
     }
 
     @Test func theAppServerEndingEndsItsTerminals() {

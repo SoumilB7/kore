@@ -601,7 +601,7 @@ struct MessageHeader: View {
         }
         .padding(Inset.userBox)
         .panel(.userBox)
-        .modifier(OpenBox(on: opened, box: box))
+        .modifier(OpenBox(on: opened, box: box)).storyMark(StoryID.Transcript.user(entry.id).part(.card))
     }
 
     private var peer: some View {

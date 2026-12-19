@@ -109,7 +109,7 @@ extension AgentChannel {
         }
         if let box = window.boxName {
             Task { @MainActor in
-                switch await window.closeOnBox(force: false) {
+                switch await window.closeOnBox(force: false, holds: true) {
                 case .closed?: self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: own.id.uuidString, message: "Closed \(target) on \(box).")))
                 case .asks?: self.fail(client, id, .refused, "A chat in that window is working on \(box): it stays open until that's done.")
                 case .refused(let line)?: self.fail(client, id, .refused, line)

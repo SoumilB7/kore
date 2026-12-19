@@ -75,8 +75,8 @@ struct ClaudeFullAccessTests {
         #expect(ClaudeBackend.askHook(for: ClaudeModes.fullAccess, pass: nil, guardFiles: true)?.contains(HelperFileGuard.flag) == true)
     }
 
-    private func chat(_ mode: String) -> Chat {
-        let chat = Chat(provider: .claude, folder: URL(fileURLWithPath: "/tmp/kore-full-access"), modeMemory: ModeMemory(defaults: nil))
+    private func chat(_ mode: String, _ provider: ProviderDescriptor = .claude) -> Chat {
+        let chat = Chat(provider: provider, folder: URL(fileURLWithPath: "/tmp/kore-full-access"), modeMemory: ModeMemory(defaults: nil))
         chat.controls.mode = mode
         return chat
     }
@@ -91,13 +91,24 @@ struct ClaudeFullAccessTests {
         let other = chat("default")
         #expect(!other.arsenalMayMove(to: ClaudeModes.fullAccess, under: caller))
         guard case .failure(let raise) = other.arsenalMode(ClaudeModes.fullAccess, under: caller) else { Issue.record("raised past the caller"); return }
-        #expect(raise.message == "Full access would let this chat do more on its own than Auto lets the chat asking: only you can.")
+        #expect(raise.message == "Only you can set Full access: other chats stop at Auto.")
         #expect(other.controls.mode == "default")
         for (mode, cap) in [(ClaudeModes.fullAccess, "auto"), (ClaudeModes.fullAccess, "acceptEdits"), (CodexModes.fullAccess, "auto")] {
             #expect(!Chat.noFreer(mode, unreviewed: false, than: cap, unreviewed: false), "\(mode) under \(cap)")
         }
         #expect(Chat.noFreer(ClaudeModes.fullAccess, unreviewed: false, than: CodexModes.fullAccess, unreviewed: false))
-        #expect(other.arsenalMayMove(to: ClaudeModes.fullAccess, under: chat(ClaudeModes.fullAccess)))
+        for full in [chat(ClaudeModes.fullAccess), chat(CodexModes.fullAccess, .codex)] {
+            #expect(!other.arsenalMayMove(to: ClaudeModes.fullAccess, under: full))
+            guard case .failure(let refused) = other.arsenalMode(ClaudeModes.fullAccess, under: full) else { Issue.record("a Full chat raised another to Full"); return }
+            #expect(refused.message == "Only you can set Full access: other chats stop at Auto.")
+            let codex = chat("askForApproval", .codex)
+            #expect(!codex.arsenalMayMove(to: CodexModes.fullAccess, under: full))
+            #expect(codex.arsenalMayMove(to: "approveForMe", under: full))
+        }
+        #expect(!Chat.mayGive(ClaudeModes.fullAccess, under: CodexModes.fullAccess, unreviewed: false))
+        #expect(!Chat.mayGive(CodexModes.fullAccess, under: ClaudeModes.fullAccess, unreviewed: false))
+        #expect(Chat.mayGive("auto", under: ClaudeModes.fullAccess, unreviewed: false))
+        #expect(chat(CodexModes.fullAccess, .codex).arsenalMayMove(to: "plan", under: chat(ClaudeModes.fullAccess)))
     }
 
     @Test func arsenalMayLowerOutOfIt() {

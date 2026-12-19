@@ -24,7 +24,7 @@ class DeviceListTest {
         "chats":[
             {"id":"two","title":"Kore-2","provider":"claude","state":"idle","lastAt":${now - 14 * min},"last":"Landed 3 commits on main"},
             {"id":"main","title":"Kore-main","provider":"claude","state":"working","lastAt":${now - 30 * min},"last":"You: land it"},
-            {"id":"three","title":"Kore-3","provider":"claude","state":"needsYou","lastAt":${now - 90 * min},"cards":[{"id":"c","title":"Allow Bash: swift test\nmore"}]},
+            {"id":"three","title":"Kore-3","provider":"claude","state":"needsYou","lastAt":${now - 90 * min},"cards":[{"id":"c","kind":"permission","title":"Allow Bash: swift test\nmore"}]},
             {"id":"design","title":"Kore-notes","provider":"codex","state":"idle","lastAt":${now - 2 * min}}]}""")
 
     @Test fun aWindowListedTwiceIsOnePill() {
@@ -68,13 +68,32 @@ class DeviceListTest {
 
     @Test fun oneCuePerRowAndIdleSaysNothing() {
         val rows = DeviceList.rows(mac, null, now, none).associateBy { it.title }
-        assertEquals("Allow Bash: swift test", rows.getValue("Kore-3").line)
+        assertEquals("Asks to go ahead", rows.getValue("Kore-3").line)
         assertEquals("Working", rows.getValue("Kore-main").line)
         assertEquals("now", rows.getValue("Kore-main").age)
         assertEquals("Landed 3 commits on main", rows.getValue("Kore-2").line)
         assertEquals("14 m", rows.getValue("Kore-2").age)
         assertEquals("", rows.getValue("Kore-notes").line)
         assertTrue(rows.values.none { "idle" in it.line || "idle" in it.age })
+    }
+
+    @Test fun aChatWaitingOnACardSaysWhatItWaitsForInTheNotificationsWords() {
+        val kinds = listOf("permission", "questions", "plan", "planReady", "signIn")
+        val chats = kinds.mapIndexed { i, k -> """{"id":"$k","sessionId":"s$i","title":"$k","provider":"codex","state":"working","lastAt":$now,"cards":[{"id":"c","kind":"$k","title":"Card"}]}""" }
+        val snap = o("""{"windows":[{"id":"w","name":"kore","tabs":[]}],"chats":[${chats.joinToString(",")},
+            {"id":"left","sessionId":"s9","title":"Left","provider":"claude","state":"needsYou","lastAt":$now},
+            {"id":"quiet","sessionId":"s8","title":"Quiet","provider":"claude","state":"idle","lastAt":$now}]}""")
+        val rows = snap.objs("chats").associate { it["id"].toString().trim('"') to DeviceList.chatRow(it, "w", "", false, now, none)!! }
+        val words = listOf("Asks to go ahead", "Has a question", "Has a plan to approve", "Plan ready to build", "Needs a sign-in on the Mac")
+        assertEquals(words, kinds.map { rows.getValue(it).line })
+        assertEquals(kinds.map { dev.kore.phone.background.Notifier.ask(if (it == "questions") "question" else it) }, words)
+        assertTrue(kinds.all { rows.getValue(it).cue == Cue.NEEDS })
+        assertEquals(Cue.NEEDS, rows.getValue("left").cue)
+        assertEquals("Waiting for you", rows.getValue("left").line)
+        assertEquals(Cue.NONE, rows.getValue("quiet").cue)
+        val byKey = words.mapIndexed { i, w -> "s$i" to w }.toMap() + kinds.zip(words).toMap() + mapOf("s9" to "Waiting for you", "left" to "Waiting for you")
+        assertEquals(byKey, DeviceList.needsByKey(snap))
+        assertEquals(emptyMap<String, String>(), DeviceList.needsByKey(null))
     }
 
     private val box = o("""{
@@ -168,17 +187,38 @@ class DeviceListTest {
     }
 
     @Test fun aChatPinsByItsSessionThenItsId() {
-        assertEquals(listOf("s:abc", "c:x"), DeviceList.pinKeys(o("""{"id":"x","sessionId":"abc"}""")))
-        assertEquals(listOf("c:x"), DeviceList.pinKeys(o("""{"id":"x"}""")))
-        assertEquals(listOf("c:x"), DeviceList.pinKeys(o("""{"id":"x","sessionId":""}""")))
-        assertEquals("s:abc", DeviceList.historyPinKey("abc"))
+        assertEquals(listOf("s:abc", "c:x", "s:x"), DeviceList.pinKeys(o("""{"id":"x","sessionId":"abc"}""")))
+        assertEquals(listOf("c:x", "s:x"), DeviceList.pinKeys(o("""{"id":"x"}""")))
+        assertEquals(listOf("c:x", "s:x"), DeviceList.pinKeys(o("""{"id":"x","sessionId":""}""")))
+        assertEquals(listOf("s:abc", "c:abc"), DeviceList.historyPinKeys(o("""{"id":"abc"}""")))
+    }
+
+    @Test fun aBoxChatsPinAndItsNeedsYouAgreeBetweenHomeAndHistory() {
+        val chat = o("""{"id":"H1","sessionId":"S1","title":"T","state":"idle","cards":[{"id":"c","kind":"permission","title":"Run"}]}""")
+        val closedRow = o("""{"id":"H1","sessionId":"S1","title":"T"}""")
+        val legacy = o("""{"id":"H2","title":"Old"}""")
+        val book = HashSet<String>()
+        fun pinned(keys: List<String>) = keys.any { it in book }
+        fun pin(keys: List<String>) { book += keys.first() }
+        pin(DeviceList.pinKeys(chat))
+        assertTrue(pinned(DeviceList.historyPinKeys(closedRow)))
+        book.clear()
+        pin(DeviceList.historyPinKeys(closedRow))
+        assertTrue(DeviceList.chatRow(chat, null, "", false, now, none, DeviceList.Pins { it in book })!!.pinned)
+        book.clear()
+        book += "s:H2"
+        assertTrue(DeviceList.chatRow(o("""{"id":"H2","sessionId":"S2","title":"Old","state":"idle"}"""), null, "", false, now, none, DeviceList.Pins { it in book })!!.pinned)
+        assertTrue(pinned(DeviceList.historyPinKeys(legacy)))
+        val needs = DeviceList.needsByKey(o("""{"chats":[$chat]}"""))
+        assertEquals("Asks to go ahead", DeviceList.historyKeys(closedRow).firstNotNullOfOrNull { needs[it] })
+        assertEquals("Asks to go ahead", DeviceList.historyKeys(o("""{"id":"S1"}""")).firstNotNullOfOrNull { needs[it] })
     }
 
     @Test fun aPinByIdHoldsOnceTheSessionComes() {
         val pins = DeviceList.Pins { it == "c:x" }
         val later = DeviceList.chatRow(o("""{"id":"x","sessionId":"abc","title":"T","state":"idle"}"""), null, "", false, now, none, pins)
         assertTrue(later!!.pinned)
-        assertEquals(listOf("s:abc", "c:x"), later.pinKeys)
+        assertEquals(listOf("s:abc", "c:x", "s:x"), later.pinKeys)
     }
 
     @Test fun theSessionIsReadAsTheLinkSendsIt() {

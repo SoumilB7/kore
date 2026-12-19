@@ -39,11 +39,12 @@ struct HostUpdateFlowTests {
     }
 
     func flow(
-        tty: Bool = true, offline: Bool = false, chats: (working: Int, open: Int)? = (0, 2), asked: Asked = Asked(),
-        unpack: (@Sendable (URL, URL) throws -> Void)? = nil, said: Said
+        tty: Bool = true, offline: Bool = false, chats: (working: Int, open: Int, terminals: Int)? = (0, 2, 0), asked: Asked = Asked(),
+        unpack: (@Sendable (URL, URL) throws -> Void)? = nil, current: String = "0.2.3", running: String? = nil,
+        restarted: (running: Bool, line: String) = (true, ""), said: Said
     ) -> UpdateFlow {
         var updater = HostUpdate(target: target)
-        updater.current = "0.2.3"
+        updater.current = current
         updater.platform = "linux-x86_64"
         updater.key = key.publicKey.rawRepresentation.base64EncodedString()
         updater.unpack = unpack ?? { from, to in try FileManager.default.copyItem(at: from, to: to) }
@@ -64,9 +65,10 @@ struct HostUpdateFlowTests {
         }
         var flow = UpdateFlow(
             updater: updater, paths: paths, base: HostUpdate.latest, scratch: scratch, tty: tty, say: { said.lines.append($0) },
-            chats: { chats }, restart: { asked.restarts += 1; return (true, "") })
+            chats: { chats }, restart: { asked.restarts += 1; return restarted })
         let now = at
         flow.now = { now }
+        flow.running = { running }
         return flow
     }
 
@@ -116,8 +118,14 @@ struct HostUpdateFlowTests {
         try publish("0.3.0")
         said = Said()
         let asked = Asked()
-        #expect(flow(chats: (2, 3), asked: asked, said: said).update() == 1)
+        #expect(flow(chats: (2, 3, 0), asked: asked, said: said).update() == 1)
         #expect(said.lines == ["2 chats are working · run again when they finish, or --now"])
+        said = Said()
+        #expect(flow(chats: (0, 3, 1), asked: asked, said: said).update() == 1)
+        #expect(said.lines == ["1 terminal is running a command · run again when they finish, or --now"])
+        said = Said()
+        #expect(flow(tty: false, chats: (1, 3, 2), asked: asked, said: said).update() == 1)
+        #expect(said.lines == ["error: 1 chat working, 2 terminals busy"])
         #expect(asked.urls.isEmpty)
 
         said = Said()
@@ -229,6 +237,42 @@ struct HostUpdateFlowTests {
         state.save(paths)
         #expect(flow(tty: false, said: Said()).update() == 0)
         #expect(UpdateState.load(paths).pushed == nil)
+    }
+
+    @Test func aDaemonLeftOnTheOldVersionIsRestartedNotCalledLatest() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try publish("0.3.0")
+        var said = Said(), asked = Asked()
+        #expect(flow(asked: asked, current: "0.3.0", running: "0.2.3", said: said).update() == 0)
+        #expect(said.lines == ["kore-host 0.2.3 is still running, 0.3.0 is installed · restarting", "kore-host 0.3.0 is running"])
+        #expect(asked.restarts == 1)
+
+        said = Said()
+        asked = Asked()
+        #expect(flow(asked: asked, current: "0.3.0", running: "0.3.0", said: said).update() == 0)
+        #expect(said.lines == ["kore-host 0.3.0 is the latest"])
+        #expect(asked.restarts == 0)
+
+        said = Said()
+        #expect(flow(chats: (1, 2, 0), current: "0.3.0", running: "0.2.3", said: said).update() == 1)
+        #expect(said.lines == ["1 chat is working · run again when they finish, or --now"])
+    }
+
+    @Test func aRestartThatFailedIsAFailureNotDone() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try publish("0.3.0")
+        var said = Said()
+        #expect(flow(tty: false, restarted: (false, "restart it: systemctl --user restart kore-host"), said: said).update() == 1)
+        #expect(said.lines.last == "error: restart it: systemctl --user restart kore-host")
+
+        said = Said()
+        #expect(flow(current: "0.3.0", running: "0.2.3", restarted: (false, "restart it: kore-host start"), said: said).update() == 1)
+        #expect(said.lines.last == "  ✗ restart it: kore-host start")
+
+        said = Said()
+        try HostUpdateTests.binary(says: "0.2.3").write(to: target)
+        #expect(flow(tty: false, restarted: (false, "kore-host restarts on the new one (its service starts it again)"), said: said).update() == 0)
+        #expect(said.lines.last == "restart: kore-host restarts on the new one (its service starts it again)")
     }
 }
 
