@@ -1076,7 +1076,7 @@ final class LinkClient {
         guard syncs.count < Self.maxWatches else {
             return .init(id: id, ok: false, code: .busy, message: "Too many folders are syncing on this connection.")
         }
-        syncs[folder] = SyncWatch(folder: folder) { [weak self] data in self?.sendSync(data) }
+        syncs[folder] = SyncWatch(folder: folder, gitEnv: host.sessionEnv) { [weak self] data in self?.sendSync(data) }
         return .init(id: id, ok: true)
     }
 

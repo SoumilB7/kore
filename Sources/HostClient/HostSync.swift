@@ -386,6 +386,7 @@ package final class HostSync {
         folder = files.manifest.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         manifest = SyncManifest(url: files.manifest)
+        if let data = try? Data(contentsOf: Self.gitFile(files.manifest)), let git = try? JSONDecoder().decode(SyncGitFacts.self, from: data) { tree.use(git) }
         scratch = files.scratch
         let alias = pair.alias
         chatsBehind = { ChatMirrors.shared.behind(alias) }
@@ -445,6 +446,7 @@ package final class HostSync {
         return (folder.appendingPathComponent(name + ".tsv"), folder.appendingPathComponent(name + ".work", isDirectory: true))
     }
 
+    static func gitFile(_ manifest: URL) -> URL { manifest.deletingPathExtension().appendingPathExtension("git.json") }
     private var key: String { "sync:" + pair.mac }
 
     package func start() {
@@ -643,6 +645,7 @@ package final class HostSync {
             resumeFrom = changed.watch ?? resumeFrom
             return kick()
         }
+        if changed.all == true, let git = changed.git, tree.use(git) { try? JSONEncoder().encode(git).write(to: Self.gitFile(manifest.url), options: .atomic) }
         if changed.all == true, let root = changed.tree {
             listing?.close()
             listing = nil
@@ -662,7 +665,7 @@ package final class HostSync {
             if let capped = changed.capped {
                 listing?.close()
                 listing = nil
-                notice = "Sync paused · over \(capped.formatted()) files on \(NodeNames.name(pair.alias))"
+                notice = "Sync paused · over \(capped.formatted()) files on \(NodeNames.name(pair.alias))" + (changed.biggest.map { " · most in \($0)" } ?? "")
                 return
             }
             if listing == nil { listing = SyncLines.Writer(scratch.appendingPathComponent("box-\(UUID().uuidString).tsv")) }
@@ -1487,6 +1490,7 @@ extension HostSync {
     private static func forget(_ pair: SyncPair, root: URL) {
         let files = files(pair, root: root)
         try? FileManager.default.removeItem(at: files.manifest)
+        try? FileManager.default.removeItem(at: gitFile(files.manifest))
         try? FileManager.default.removeItem(at: files.scratch)
     }
 }

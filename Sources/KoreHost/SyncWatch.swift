@@ -34,8 +34,11 @@ final class SyncWatch {
 
     nonisolated static let piece = 2000
 
-    init(folder: String, settle: TimeInterval = 0.3, push: @escaping (Data) -> Void) {
+    private let gitEnv: [String: String]
+
+    init(folder: String, settle: TimeInterval = 0.3, gitEnv: [String: String] = [:], push: @escaping (Data) -> Void) {
         self.folder = folder
+        self.gitEnv = gitEnv
         gather = SyncGather(steps: [settle] + SyncGather.steps.dropFirst())
         self.push = push
         tree = SyncTree(root: URL(fileURLWithPath: folder))
@@ -54,21 +57,24 @@ final class SyncWatch {
             }
         }
         #endif
-        let tree = tree
+        let tree = tree, env = gitEnv
         Task.detached(priority: .utility) { [weak self] in
             guard tree.rootExists else {
                 await self?.done([], missing: true)
                 return
             }
+            let git = await Self.learn(tree, env)
             #if canImport(Darwin)
             let files = tree.list(cap: Self.fileCap)
-            await self?.begin(files)
+            await self?.begin(files, git: git, biggest: files == nil ? tree.heaviest(cap: Self.fileCap) : nil)
             #else
             let limit = Inotify.limit()
             let half = limit.map { $0 / 2 } ?? Inotify.defaultCap
             let scan = tree.scan(fileCap: Self.fileCap, folderCap: half + 1)
             let inotify = scan.folderCount > half ? nil : Inotify(tree: tree, folders: scan.folders, cap: half)
-            await self?.begin(scan.files, inotify: inotify, unwatched: inotify == nil ? (limit, scan.folderCount) : nil)
+            await self?.begin(
+                scan.files, git: git, biggest: scan.files == nil ? tree.heaviest(cap: Self.fileCap) : nil, inotify: inotify,
+                unwatched: inotify == nil ? (limit, scan.folderCount) : nil)
             #endif
         }
     }
@@ -79,20 +85,26 @@ final class SyncWatch {
         emit(message([], all: true, more: false, extra: ["missing": true]))
     }
 
+    nonisolated static func learn(_ tree: SyncTree, _ env: [String: String]) async -> SyncGitFacts {
+        let git = await SyncGitFacts.read(tree, env: env)
+        tree.use(git)
+        return git
+    }
+
     #if canImport(Darwin)
-    private func begin(_ files: [String: SyncStat]?) {
+    private func begin(_ files: [String: SyncStat]?, git: SyncGitFacts, biggest: String?) {
         guard !stopped else { return }
-        sendAll(files)
+        sendAll(files, git: git, biggest: biggest)
     }
     #else
-    private func begin(_ files: [String: SyncStat]?, inotify: Inotify?, unwatched: (limit: Int?, folders: Int)?) {
+    private func begin(_ files: [String: SyncStat]?, git: SyncGitFacts, biggest: String?, inotify: Inotify?, unwatched: (limit: Int?, folders: Int)?) {
         guard !stopped else { return inotify?.stop() ?? () }
         if let unwatched { watching = (false, unwatched.limit, unwatched.folders) }
         self.inotify = inotify
         inotify?.resume { [weak self] paths in
             for relative in paths { self?.noted(relative) }
         }
-        sendAll(files)
+        sendAll(files, git: git, biggest: biggest)
     }
     #endif
 
@@ -153,18 +165,20 @@ final class SyncWatch {
             everything = false
             pending = []
             working = true
-            let hashes = hashes, id = id
+            let hashes = hashes, id = id, env = gitEnv
             Task.detached(priority: .utility) { [weak self] in
                 guard tree.rootExists else {
                     await self?.done([], missing: true)
                     return
                 }
+                let git = await Self.learn(tree, env)
                 let files = tree.list(cap: Self.fileCap)
                 if let hashes, let built = Self.hashTree(files, tree: tree, hashes: hashes) {
-                    await self?.done([Self.rootMessage(built, folder: folder, watching: watching, id: id)], folders: built)
+                    await self?.done([Self.rootMessage(built, folder: folder, watching: watching, id: id, git: git)], folders: built)
                     return
                 }
-                await self?.done(Self.all(files, folder: folder, watching: watching))
+                let biggest = files == nil ? tree.heaviest(cap: Self.fileCap) : nil
+                await self?.done(Self.all(files, folder: folder, watching: watching, git: git, biggest: biggest))
             }
             return
         }
@@ -238,19 +252,21 @@ final class SyncWatch {
         schedule(gather.delay(at: now()))
     }
 
-    private func sendAll(_ files: [String: SyncStat]?) {
+    private func sendAll(_ files: [String: SyncStat]?, git: SyncGitFacts, biggest: String?) {
         let folder = folder, watching = watching, id = id, tree = tree
         working = true
         if let hashes {
             Task.detached(priority: .utility) { [weak self] in
                 let built = Self.hashTree(files, tree: tree, hashes: hashes)
-                let messages = built.map { [Self.rootMessage($0, folder: folder, watching: watching, id: id)] } ?? Self.all(nil, folder: folder, watching: watching)
+                let messages =
+                    built.map { [Self.rootMessage($0, folder: folder, watching: watching, id: id, git: git)] }
+                    ?? Self.all(nil, folder: folder, watching: watching, git: git, biggest: biggest)
                 await self?.done(messages, folders: built)
             }
             return
         }
         Task.detached(priority: .utility) { [weak self] in
-            let messages = Self.all(files, folder: folder, watching: watching, id: id)
+            let messages = Self.all(files, folder: folder, watching: watching, id: id, git: git, biggest: biggest)
             await self?.done(messages)
         }
     }
@@ -262,8 +278,10 @@ final class SyncWatch {
         return folders
     }
 
-    nonisolated static func rootMessage(_ folders: SyncFolders, folder: String, watching: (on: Bool, limit: Int?, folders: Int?), id: String) -> Data {
-        message([], folder: folder, all: true, more: false, watching: watching, extra: ["watch": id, "tree": folders.root, "files": folders.count])
+    nonisolated static func rootMessage(
+        _ folders: SyncFolders, folder: String, watching: (on: Bool, limit: Int?, folders: Int?), id: String, git: SyncGitFacts? = nil
+    ) -> Data {
+        message([], folder: folder, all: true, more: false, watching: watching, extra: (["watch": id, "tree": folders.root, "files": folders.count] as [String: Any]).merging(json(git)) { $1 })
     }
 
     func treeListing(_ asked: [String]) -> [String: Any]? {
@@ -304,18 +322,31 @@ final class SyncWatch {
         }
     }
 
-    nonisolated static func all(_ files: [String: SyncStat]?, folder: String, watching: (on: Bool, limit: Int?, folders: Int?), id: String? = nil) -> [Data] {
-        guard let files else { return [message([], folder: folder, all: true, more: false, watching: watching, extra: ["capped": fileCap])] }
+    nonisolated static func all(
+        _ files: [String: SyncStat]?, folder: String, watching: (on: Bool, limit: Int?, folders: Int?), id: String? = nil, git: SyncGitFacts? = nil,
+        biggest: String? = nil
+    ) -> [Data] {
+        guard let files else {
+            var extra: [String: Any] = ["capped": fileCap]
+            if let biggest { extra["biggest"] = biggest }
+            return [message([], folder: folder, all: true, more: false, watching: watching, extra: extra)]
+        }
         let extra: [String: Any] = id.map { ["watch": $0] } ?? [:]
         let entries = files.keys.sorted().map { entry($0, files[$0]!) }
         var messages: [Data] = []
         var start = 0
         repeat {
             let end = min(start + piece, entries.count)
-            messages.append(message(Array(entries[start..<end]), folder: folder, all: true, more: end < entries.count, watching: watching, extra: extra))
+            let first = start == 0 ? extra.merging(json(git)) { $1 } : extra
+            messages.append(message(Array(entries[start..<end]), folder: folder, all: true, more: end < entries.count, watching: watching, extra: first))
             start = end
         } while start < entries.count
         return messages
+    }
+
+    nonisolated static func json(_ git: SyncGitFacts?) -> [String: Any] {
+        guard let git, let data = try? JSONEncoder().encode(git), let object = try? JSONSerialization.jsonObject(with: data) else { return [:] }
+        return ["git": object]
     }
 
     private nonisolated static func entry(_ path: String, _ stat: SyncStat) -> [String: Any] {

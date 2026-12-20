@@ -150,6 +150,8 @@ package enum HostWire {
         package var resumed: Bool?
         package var tree: String?
         package var files: Int?
+        var git: SyncGitFacts?
+        var biggest: String?
     }
 
     static func syncChanged(_ raw: Data) -> SyncChanged? { try? JSONDecoder().decode(SyncChanged.self, from: raw) }

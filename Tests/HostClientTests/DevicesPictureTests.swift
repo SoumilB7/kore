@@ -223,6 +223,55 @@ struct DevicesPictureTests {
         #expect(Self.picture(boxes: [refused]).devices[0].status == .needsAllow)
     }
 
+    @Test func aBoxThatNeedsAnUpdateOffersItAndKeepsOneLineWhileItRuns() {
+        func row(_ listed: BoxList.Status, online: Bool = true, older: Bool = true, work: BoxUpdates.Work? = nil, paused: Bool = false) -> DeviceRow {
+            var box = Self.box(online: online, listed: listed)
+            box.entry = nil
+            box.older = older
+            box.update = work
+            box.paused = paused
+            return Self.picture(boxes: [box]).devices[0]
+        }
+        func line(_ row: DeviceRow) -> String? { DevicesWords.detail(row, now: Self.now) }
+        #expect(row(.ready).upgradeFix == .update && line(row(.ready)) == "needs an update")
+        #expect(row(.ready).upgradeFix?.title == "Update")
+        #expect(row(.stale, online: false).upgradeFix == .update)
+        #expect(row(.ready, older: false).upgradeFix == nil)
+        #expect(row(.ready, paused: true).upgradeFix == nil)
+        let running = row(.working("Updating mybox to 0.3.16…"))
+        #expect(running.upgradeFix == nil && line(running) == "Updating mybox to 0.3.16…")
+        let restarting = row(.working("Updating mybox to 0.3.16…"), online: false)
+        #expect(restarting.upgradeFix == nil && line(restarting) == "Updating mybox to 0.3.16…")
+        let auto = row(.ready, work: BoxUpdates.Work(to: "0.3.16", since: Self.now))
+        #expect(auto.upgradeFix == nil && line(auto) == "Updating mybox…")
+        let refused = row(.failed("mybox didn't update · no room for it", .update))
+        #expect(refused.upgradeFix == .update && line(refused) == "mybox didn't update · no room for it")
+        let busy = row(.failed("1 chat is working on mybox", .updateAnyway))
+        #expect(busy.upgradeFix == .updateAnyway && busy.upgradeFix?.title == "Update anyway" && line(busy) == "1 chat is working on mybox")
+        #expect(row(.ready, older: false, work: BoxUpdates.Work(to: "0.3.16", since: Self.now, done: Self.now)).upgradeFix == nil)
+    }
+
+    @Test func aBoxUpdatedOnItsOwnReadsCurrentAsSoonAsItsLinkWelcomesAgain() {
+        func welcome(_ version: String) -> LinkMessage.Welcome {
+            .init(
+                proto: HostWire.proto, epoch: "e", host: .init(name: "mybox", koreVersion: version, kind: "box"), providers: [],
+                policy: .init(sendMaxLevel: .danger), caps: [])
+        }
+        #expect(HostWire.older(welcome("0.3.14.1"), mine: "0.3.15") && !HostWire.older(welcome("0.3.15"), mine: "0.3.15"))
+        func row(probed: Bool, online: Bool, link version: String) -> DeviceRow {
+            var box = Self.box(online: online)
+            box.entry = nil
+            box.older = BoxFacts.older(probed: probed, online: online, linkOlder: HostWire.older(welcome(version), mine: "0.3.15"))
+            return Self.picture(boxes: [box]).devices[0]
+        }
+        let before = row(probed: true, online: true, link: "0.3.14.1")
+        #expect(before.status == .needsUpdate && before.upgradeFix == .update)
+        let after = row(probed: true, online: true, link: "0.3.15")
+        #expect(after.status == .connected && after.upgradeFix == nil && DevicesWords.detail(after, now: Self.now) != "needs an update")
+        #expect(row(probed: false, online: true, link: "0.3.14.1").status == .needsUpdate)
+        #expect(BoxFacts.older(probed: true, online: false, linkOlder: false))
+    }
+
     @Test func takenOfflineSaysSoAndNeverDims() {
         var box = Self.box(online: false)
         box.paused = true

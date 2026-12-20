@@ -38,8 +38,8 @@ file-size:Sources/KoreUI/WorkspaceView.swift	1849
 file-size:Sources/src/Chat/Chat.swift	2138
 menus:native	8
 package-surface:Sources/AgentTools	208
-package-surface:Sources/HostClient	2205
-package-surface:Sources/KoreCore	2116
+package-surface:Sources/HostClient	2206
+package-surface:Sources/KoreCore	2119
 package-surface:Sources/KoreHost	874
 package-surface:Sources/KoreLink	388
 package-surface:Sources/KoreModel	198

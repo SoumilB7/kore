@@ -197,7 +197,7 @@ package final class Devices {
         var facts = BoxFacts(key: key, name: NodeNames.name(key))
         let connection = HostConnection.live(key) ?? box.flatMap { $0.alias == key ? nil : HostConnection.live($0.alias) }
         facts.listed = box?.status
-        facts.older = box?.older == true || connection?.hostOlder == true
+        facts.older = BoxFacts.older(probed: box?.older == true, online: connection?.isOnline == true, linkOlder: connection?.hostOlder == true)
         facts.online = connection?.isOnline ?? false
         facts.route = connection?.route
         facts.linkNode = connection.flatMap { KoreNetSwitch.shared?.linkNode[$0.alias] }

@@ -304,7 +304,7 @@ struct DevicesPopup: View {
             items.append(OptionItem(BoxFix.relogin.title) { devices.relogin(row) })
         case .tryAgain? where !row.canJoin:
             items.append(OptionItem("Try again") { join(row) })
-        case .update?, .setUp?:
+        case .update?, .setUp?, .updateAnyway?, .updateOlder?:
             let fix = row.upgradeFix!
             items.append(OptionItem(fix.title) { Task { await BoxList.shared.act(fix, on: row.id) } })
         default:

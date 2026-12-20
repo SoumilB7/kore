@@ -54,13 +54,16 @@ package final class SyncTree: @unchecked Sendable {
     private var rules: [String: RuleSet] = [:]
     private var folderVerdicts: [String: Bool] = [:]
     private static let verdictsMax = 200_000
+    private var git = SyncGitFacts()
+    private var trackedFiles: Set<String> = []
+    private var trackedFolders: Set<String> = []
 
-    package static let skipped: Set<String> = [".git", ".build", "node_modules", ".DS_Store"]
+    package static let skipped: Set<String> = [".git", ".build", ".DS_Store"]
 
     package static let overrides = ".koresync"
 
     static let noisyFolders: Set<String> = [
-        "build", "dist", "DerivedData", ".next", ".nuxt", ".turbo", ".parcel-cache", ".gradle", ".cache", ".sass-cache",
+        "node_modules", "venv", "target", "build", "dist", "DerivedData", ".next", ".nuxt", ".turbo", ".parcel-cache", ".gradle", ".cache", ".sass-cache",
         "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".venv",
     ]
     static let noisySuffixes = [".log", ".tmp", ".temp", ".swp", ".swo", ".pyc", "~"]
@@ -92,6 +95,88 @@ package final class SyncTree: @unchecked Sendable {
         return true
     }
 
+    var facts: SyncGitFacts { lock.withLock { git } }
+
+    @discardableResult
+    package func use(_ facts: SyncGitFacts) -> Bool {
+        guard facts != self.facts else { return false }
+        var folders: Set<String> = []
+        for path in facts.tracked {
+            var at = path
+            while let slash = at.lastIndex(of: "/") {
+                at = String(at[..<slash])
+                guard folders.insert(at).inserted else { break }
+            }
+        }
+        let files = Set(facts.tracked)
+        lock.withLock {
+            (git, trackedFiles, trackedFolders) = (facts, files, folders)
+            rules = [:]
+            folderVerdicts = [:]
+        }
+        return true
+    }
+
+    private func tracked(_ relative: String, dir: Bool) -> Bool {
+        lock.withLock { dir ? trackedFolders.contains(relative) : trackedFiles.contains(relative) }
+    }
+
+    private struct Entry {
+        let path: String
+        let info: Glue.Info
+        let dir: Bool
+        let inside: Bool
+    }
+
+    private func entries(_ folder: String, inside: Bool, sorted: Bool = false) -> (entries: [Entry], complete: Bool)? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: url(folder).path) else { return nil }
+        var out: [Entry] = []
+        var complete = true
+        for name in sorted ? names.sorted() : names {
+            let relative = folder.isEmpty ? name : folder + "/" + name
+            var info = Glue.statInfo()
+            guard lstat(url(relative).path, &info) == 0 else {
+                if errno != ENOENT { complete = false }
+                continue
+            }
+            let dir = isDirectory(info)
+            guard !Self.skipped.contains(name), !SyncPath.isLanding(name) else { continue }
+            let ruled = inside || ignoredHere(relative, isDirectory: dir)
+            guard !ruled || tracked(relative, dir: dir) else { continue }
+            out.append(Entry(path: relative, info: info, dir: dir, inside: ruled))
+        }
+        return (out, complete)
+    }
+
+    package func heaviest(cap: Int) -> String? {
+        var counts: [String: Int] = [:]
+        var total = 0
+        var queue: [(String, Bool)] = [("", false)]
+        walking: while let (folder, inside) = queue.popLast() {
+            for entry in entries(folder, inside: inside)?.entries ?? [] {
+                if entry.dir {
+                    queue.append((entry.path, entry.inside))
+                } else if isRegular(entry.info) {
+                    total += 1
+                    var at = entry.path
+                    while let slash = at.lastIndex(of: "/") {
+                        at = String(at[..<slash])
+                        counts[at, default: 0] += 1
+                    }
+                    if total >= cap { break walking }
+                }
+            }
+        }
+        var best = ""
+        while true {
+            let prefix = best.isEmpty ? "" : best + "/", within = best.isEmpty ? total : counts[best] ?? 0
+            let child = counts.filter { $0.key.hasPrefix(prefix) && !$0.key.dropFirst(prefix.count).contains("/") }.max { $0.value < $1.value }
+            guard let child, best.isEmpty || child.value * 2 >= within else { break }
+            best = child.key
+        }
+        return best.isEmpty ? nil : best
+    }
+
     package func list() -> [String: SyncStat] {
         var out: [String: SyncStat] = [:]
         walk("", into: &out)
@@ -106,21 +191,15 @@ package final class SyncTree: @unchecked Sendable {
         var over = false
         var folders = [""]
         var count = 1
-        var queue = [""]
-        while let folder = queue.popLast() {
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: url(folder).path)) ?? []
-            for name in names {
-                let relative = folder.isEmpty ? name : folder + "/" + name
-                var info = Glue.statInfo()
-                guard lstat(url(relative).path, &info) == 0 else { continue }
-                let dir = isDirectory(info)
-                guard !ignoredHere(relative, isDirectory: dir) else { continue }
-                if dir {
+        var queue: [(String, Bool)] = [("", false)]
+        while let (folder, inside) = queue.popLast() {
+            for entry in entries(folder, inside: inside)?.entries ?? [] {
+                if entry.dir {
                     count += 1
-                    if folders.count < folderCap { folders.append(relative) }
-                    queue.append(relative)
-                } else if isRegular(info) {
-                    if files.count >= fileCap { over = true } else { files[relative] = Self.stat(of: info) }
+                    if folders.count < folderCap { folders.append(entry.path) }
+                    queue.append((entry.path, entry.inside))
+                } else if isRegular(entry.info) {
+                    if files.count >= fileCap { over = true } else { files[entry.path] = Self.stat(of: entry.info) }
                 }
             }
             if over { break }
@@ -173,7 +252,7 @@ package final class SyncTree: @unchecked Sendable {
         var info = Glue.statInfo()
         guard lstat(url(relative).path, &info) == 0 else { return ([:], errno == ENOENT || errno == ENOTDIR) }
         if isDirectory(info) {
-            let complete = walk(relative) { out[$0] = $1 }
+            let complete = walk(relative, inside: folderIgnored(relative)) { out[$0] = $1 }
             return (out, complete)
         }
         return (isRegular(info) ? [relative: Self.stat(of: info)] : [:], true)
@@ -217,22 +296,14 @@ package final class SyncTree: @unchecked Sendable {
     }
 
     @discardableResult
-    private func walk(_ folder: String, _ visit: (String, SyncStat) -> Void) -> Bool {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: url(folder).path) else { return absentFolder(folder) }
-        var complete = true
-        for name in names.sorted() {
-            let relative = folder.isEmpty ? name : folder + "/" + name
-            var info = Glue.statInfo()
-            guard lstat(url(relative).path, &info) == 0 else {
-                if errno != ENOENT { complete = false }
-                continue
-            }
-            let dir = isDirectory(info)
-            guard !ignoredHere(relative, isDirectory: dir) else { continue }
-            if dir {
-                if !walk(relative, visit) { complete = false }
-            } else if isRegular(info) {
-                visit(relative, Self.stat(of: info))
+    private func walk(_ folder: String, inside: Bool = false, _ visit: (String, SyncStat) -> Void) -> Bool {
+        guard let (list, read) = entries(folder, inside: inside, sorted: true) else { return absentFolder(folder) }
+        var complete = read
+        for entry in list {
+            if entry.dir {
+                if !walk(entry.path, inside: entry.inside, visit) { complete = false }
+            } else if isRegular(entry.info) {
+                visit(entry.path, Self.stat(of: entry.info))
             }
         }
         return complete
@@ -240,9 +311,12 @@ package final class SyncTree: @unchecked Sendable {
 
     package func ignored(_ relative: String) -> Bool {
         guard !relative.isEmpty else { return false }
-        guard let slash = relative.lastIndex(of: "/") else { return ignoredHere(relative, isDirectory: isDirectoryNow(relative)) }
-        if folderIgnored(String(relative[..<slash])) { return true }
-        return ignoredHere(relative, isDirectory: isDirectoryNow(relative))
+        let name = relative.split(separator: "/").last.map(String.init) ?? relative
+        if Self.skipped.contains(name) || SyncPath.isLanding(name) { return true }
+        let dir = isDirectoryNow(relative)
+        if tracked(relative, dir: dir) { return false }
+        if let slash = relative.lastIndex(of: "/"), folderIgnored(String(relative[..<slash])) { return true }
+        return ignoredHere(relative, isDirectory: dir)
     }
 
     private func folderIgnored(_ folder: String) -> Bool {
@@ -306,7 +380,8 @@ package final class SyncTree: @unchecked Sendable {
         let key = file == Self.overrides ? Self.overridesKey : folder
         if let known = lock.withLock({ rules[key] }) { return known }
         let text = (try? String(contentsOf: url(folder).appendingPathComponent(file), encoding: .utf8)) ?? ""
-        let read = RuleSet(Self.parse(text))
+        let below = file == Self.overrides ? "" : lock.withLock { git.rules[folder] } ?? ""
+        let read = RuleSet(Self.parse(below + "\n" + text))
         lock.withLock { rules[key] = read }
         return read
     }

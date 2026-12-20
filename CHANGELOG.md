@@ -2,6 +2,15 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
+## [0.3.15.1] - 2026-12-20
+
+### Added
+- A box that needs an update has "Update" in its "…" menu in Devices: it installs the latest release, or this Mac's build when that's newer, and the row shows how it's going.
+
+### Fixed
+- A box's row in Devices stops saying "needs an update" as soon as the box comes back on the new kore-host, however it was updated.
+- A synced box window no longer copies what git ignores: every `.gitignore`, the repo's `.git/info/exclude` and your global excludes, plus node_modules, .venv, venv, __pycache__, .next, dist, build and target unless git tracks files there. Both sides skip the same files and never delete each other's, the file limit counts only what syncs, and "Sync paused · over … files" now names the folder holding most of them.
+
 ## [0.3.15] - 2026-12-19
 
 ### Added

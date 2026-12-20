@@ -205,6 +205,10 @@ package struct BoxFacts: Equatable, Sendable {
     }
 }
 
+extension BoxFacts {
+    package static func older(probed: Bool, online: Bool, linkOlder: Bool) -> Bool { online ? linkOlder : probed || linkOlder }
+}
+
 package struct NetFacts: Equatable, Sendable {
     package var on: Bool
     package var state: NetState
@@ -239,6 +243,7 @@ extension DevicesPicture {
                 row.ssh = sshRoute(box)
                 row.paused = box.paused
                 row.update = updateLine(box)
+                row.upgradeFix = updateFix(box)
                 row.lastSeen = box.lastHeard
                 picture.devices.append(row)
             }
@@ -293,6 +298,7 @@ extension DevicesPicture {
             row.koreTailnet = box.entry?.tailnet == "kore"
             row.own = box.entry?.own
             row.ownStep = net.on ? box.ownStep : nil
+            if row.upgradeFix == nil { row.upgradeFix = updateFix(box) }
             if row.tailscaleOff, row.upgradeFix == nil, !row.macOS, !row.koreTailnet { row.upgradeFix = .copy(BoxNetJoin.sudoLine) }
             if box.online {
                 switch box.route {
@@ -382,7 +388,24 @@ extension DevicesPicture {
     }
 
     static func updateLine(_ box: BoxFacts) -> String? {
-        box.update.map { $0.done == nil ? "Updating \(box.name)…" : "updated to \($0.to)" }
+        switch box.listed {
+        case .working(let step)?: return step
+        case .failed(let why, _)? where boxStatus(box) == .needsUpdate: return why
+        default: return box.update.map { $0.done == nil ? "Updating \(box.name)…" : "updated to \($0.to)" }
+        }
+    }
+
+    static func updateFix(_ box: BoxFacts) -> BoxFix? {
+        guard !box.paused, boxStatus(box) == .needsUpdate, box.update.map({ $0.done != nil }) ?? true else { return nil }
+        switch box.listed {
+        case .working?: return nil
+        case .failed(_, let fix?)?:
+            switch fix {
+            case .updateAnyway, .updateOlder: return fix
+            default: return .update
+            }
+        default: return .update
+        }
     }
 
     static func boxStatus(_ box: BoxFacts) -> DeviceRow.Status {
