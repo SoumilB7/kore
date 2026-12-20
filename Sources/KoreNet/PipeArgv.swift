@@ -13,7 +13,7 @@ package struct PipeArgv: Equatable, Sendable {
         "--dirs", "--relative", "--delete", "--delete-before", "--delete-during", "--delete-after", "--delete-delay",
         "--partial", "--from0", "--compress", "--checksum", "--numeric-ids", "--size-only", "--ignore-times", "--inplace", "--append",
         "--mkpath", "--existing", "--ignore-existing", "--force", "--omit-dir-times", "--omit-link-times", "--prune-empty-dirs",
-        "--whole-file", "--sparse", "--update", "--one-file-system", "--no-specials", "--no-devices",
+        "--whole-file", "--sparse", "--update", "--one-file-system", "--no-specials", "--no-devices", "--safe-links",
     ]
     static let longValues: [String: @Sendable (String) -> Bool] = [
         "--timeout": { Int($0).map { (0...86_400).contains($0) } ?? false },

@@ -19,6 +19,16 @@ struct PipeArgvTests {
         #expect(argv.sender == words.contains("--sender"))
     }
 
+    @Test(arguments: [
+        ["rsync", "--server", "--sender", "-g", "-l", "-o", "-p", "-t", "-z", "--relative", "--dirs", "--safe-links", "--bwlimit=512", "--files-from=-", "--from0", ".", "/home/u/w/"],
+        ["rsync", "--server", "-g", "-l", "-o", "-p", "-D", "-t", "-z", "--relative", "--dirs", "--ignore-times", "--bwlimit=512", ".", "/home/u/w/"],
+        ["rsync", "--server", "--sender", "--delete-before", "-g", "-l", "-o", "-p", "-r", "-t", "--dirs", "--safe-links", ".", "/home/u/w/"],
+    ])
+    func takesTheMacsSyncAsItsRsyncSendsIt(_ words: [String]) throws {
+        let argv = try PipeArgv.parse(words)
+        #expect(argv.options == Array(words.dropFirst(2).dropLast(2).filter { $0 != "--sender" }) && argv.paths == ["/home/u/w/"])
+    }
+
     @Test func unquotesAsTheShellWould() throws {
         #expect(try PipeArgv.parse(["rsync", "--server", "-r", ".", "'/home/u/a b/'"]).paths == ["/home/u/a b/"])
         #expect(try PipeArgv.parse(["rsync", "--server", "-r", ".", "/home/u/a\\ b"]).paths == ["/home/u/a b"])

@@ -2,6 +2,11 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
+## [0.3.15.2] - 2026-12-20
+
+### Fixed
+- Box sync stopped at once over Kore's network (the box refused an rsync option).
+
 ## [0.3.15.1] - 2026-12-20
 
 ### Added

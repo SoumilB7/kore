@@ -1,5 +1,5 @@
 import Foundation
-import HostClient
+@testable import HostClient
 import KoreCore
 import KoreHost
 import KoreNet
@@ -85,11 +85,11 @@ final class PipeRig: @unchecked Sendable {
 
     func eCommand() throws -> String { try broker().eCommand(helper: try #require(Self.helper)) }
 
-    func rsync(_ arguments: [String]) async throws -> (status: Int32, said: String) {
-        let e = try eCommand()
+    func rsync(_ arguments: [String], pipe: Bool = true) async throws -> (status: Int32, said: String) {
+        let e = pipe ? ["-e", try eCommand()] : []
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/rsync")
-        process.arguments = ["-e", e] + arguments
+        process.arguments = e + arguments
         let errors = Pipe()
         process.standardError = errors
         process.standardOutput = FileHandle.nullDevice
@@ -171,6 +171,35 @@ struct PipeTests {
         #expect(rig.asked.withLock { $0.count } == 4)
         #expect(rig.asked.withLock { $0.first?.first } == "rsync" && rig.asked.withLock { $0.last?.contains("--sender") } == true)
         #expect(rig.pipes.running == 0 && rig.pipes.held(by: rig.mac.device) == 0)
+    }
+
+    @MainActor @Test func theMacsOwnSyncOptionsGoOverARealPipe() async throws {
+        let rig = try PipeRig()
+        defer { rig.finish() }
+        let mac = rig.root.appendingPathComponent("mac/sync", isDirectory: true), there = rig.home.appendingPathComponent("work", isDirectory: true)
+        for (folder, name) in [(mac, "pushed.txt"), (there, "pulled.txt")] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
+            try Data("\(name)\n".utf8).write(to: folder.appendingPathComponent("sub/" + name))
+        }
+        let box = rig.syncBox(), list = rig.root.appendingPathComponent("list.txt")
+        let sync = HostSync.rsyncArguments(box, low: false) + HostSync.converge, pace = SyncPace().arguments(catchingUp: true)
+        let (remote, local, carried) = (box.spec(there.path + "/"), mac.path + "/", rig.root.appendingPathComponent("mac/carried", isDirectory: true))
+        func run(_ name: String, _ arguments: [String]) async throws {
+            try Data("sub/\(name)\n".utf8).write(to: list)
+            let ran = try await rig.rsync(arguments, pipe: false)
+            #expect(ran.status == 0, "\(name): \(ran.said)")
+        }
+        try await run("pulled.txt", sync + BoxLanding.rsyncSafety + ["--files-from=" + list.path, remote, local] + pace)
+        try await run("pushed.txt", sync + ["--files-from=" + list.path, local, remote] + pace)
+        try await run("pushed.txt", sync + ["--ignore-existing", "--files-from=" + list.path, local, remote])
+        let carry = ["-a", "--partial", "--timeout=60", "--progress", "--delete"] + BoxLanding.rsyncSafety + box.rsyncOptions(false) + [remote, carried.path + "/"]
+        let ran = try await rig.rsync(carry, pipe: false)
+        #expect(ran.status == 0, "carry: \(ran.said)")
+        #expect(FileManager.default.fileExists(atPath: mac.appendingPathComponent("sub/pulled.txt").path))
+        #expect(FileManager.default.fileExists(atPath: there.appendingPathComponent("sub/pushed.txt").path))
+        #expect(FileManager.default.fileExists(atPath: carried.appendingPathComponent("sub/pushed.txt").path))
+        let asked = rig.asked.withLock { $0 }
+        #expect(asked.count == 4 && asked[0].contains("--safe-links") && asked[0].contains { $0.hasPrefix("--bwlimit=") }, "\(asked)")
     }
 
     @MainActor @Test func sixCopiesAtOnceAllLand() async throws {
